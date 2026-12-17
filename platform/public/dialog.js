@@ -22,8 +22,19 @@ function show(role,content){
  el('log').append(p)
  el('log').scrollTop=el('log').scrollHeight
 }
+const brainKey=()=>value(value('provider')==='giga'?'giga':'brain')
+el('provider').onchange=()=>{
+ interrupt()
+ messages.length=0
+ el('log').replaceChildren()
+ const giga=value('provider')==='giga'
+ el('brain').hidden=giga
+ el('giga').hidden=!giga
+ el('info').textContent=giga?'До 24 сообщений и задача отправляются в GigaChat. Персональная квота только для некоммерческих тестов.':'До 24 сообщений и задача отправляются в OpenAI. API оплачивается отдельно.'
+ status('История очищена')
+}
 function ready(preview=false){
- if(!preview&&!value('brain')){status('Введите ключ OpenAI');return false}
+ if(!preview&&!brainKey()){status('Введите ключ выбранной модели');return false}
  if(value('tts')==='eleven'&&(!value('eleven')||!value('voice'))){
   status('Укажите ключ ElevenLabs и Voice ID или выберите Милену');return false
  }
@@ -44,8 +55,8 @@ async function respond(text){
   let answer='Здравствуйте! Удобно сейчас обсудить цену пшеницы за тонну?'
   if(text){
    show('user',text)
-   status('GPT-5.4 отвечает…')
-   const res=await post('dialog',{messages,task:value('task'),key:value('brain')},signal)
+   status(value('provider')==='giga'?'GigaChat отвечает…':'GPT-5.4 отвечает…')
+   const res=await post('dialog',{messages,task:value('task'),key:brainKey(),provider:value('provider')},signal)
    answer=(await res.json()).text
    signal.throwIfAborted()
    show('assistant',answer)
@@ -72,6 +83,7 @@ document.querySelector('form').onsubmit=e=>{
 function closeMic(reason){
  const s=session
  session=null
+ clearTimeout(s?.flush)
  s?.stream?.getTracks().forEach(t=>t.stop())
  s?.input?.disconnect()
  s?.node?.disconnect()
@@ -93,9 +105,9 @@ el('mic').onclick=async()=>{
   if(session!==s)return
   s.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})
   if(session!==s)return s.stream.getTracks().forEach(t=>t.stop())
-  const ws=s.ws=new WebSocket('wss://streaming.nexara.ru/v1/transcribe?encoding=pcm_f32le&sample_rate=16000&delay_ms=240&turn_detection=smart',['nexara-key',value('key')])
+  const ws=s.ws=new WebSocket('wss://streaming.nexara.ru/v1/transcribe?encoding=pcm_f32le&sample_rate=16000&delay_ms=480&turn_detection=smart',['nexara-key',value('key')])
   ws.onclose=()=>{if(session===s)closeMic('Nexara отключена. Проверьте сеть, ключ и баланс.')}
-  let latest=-1
+  let latest=-1,parts=[]
   ws.onmessage=e=>{
    if(session!==s)return
    const event=JSON.parse(e.data)
@@ -111,10 +123,15 @@ el('mic').onclick=async()=>{
     s.input.connect(s.node).connect(ctx.destination)
     status('Слушаю')
    }
-   if(event.type==='speech.started'){latest=event.turn;interrupt();status('Слушаю…')}
+   if(event.type==='speech.started'){clearTimeout(s.flush);latest=event.turn;interrupt();status('Слушаю…')}
    if(event.type==='turn.end'&&event.text?.trim()){
-    if(event.turn<latest)show('user',event.text)
-    else respond(event.text)
+    parts.push(event.text.trim())
+    clearTimeout(s.flush)
+    if(event.turn<latest)return
+    s.flush=setTimeout(()=>{
+     if(session===s)respond(parts.join(' '))
+     parts=[]
+    },350)
    }
   }
  }catch{if(session===s)closeMic('Проверьте разрешение на микрофон и ключ Nexara.')}

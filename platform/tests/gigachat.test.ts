@@ -20,3 +20,17 @@ test('GigaChat получает историю поправок и переис�
  for(const key of ['first','first','second'])await gigaChat(key,history,signal,post)
  assert.equal(logins,2)
 })
+
+import {callerTerms,checkedReply} from '../server/terms.ts'
+test('Поправка объёма не меняет цену без НДС',()=>{
+ const history=[
+  {role:'user',content:'Есть 200 тонн по 15 тысяч рублей за тонну без НДС.'},
+  {role:'assistant',content:'Цена 13 500 руб./тонна.'},
+  {role:'user',content:'Нет, поправка. 120 тонн. Цена тоже.'}
+ ]
+ assert.deepEqual(callerTerms(history),{volume:'120',price:'15000'})
+ assert.match(checkedReply(history,'Цена 13 500 руб./тонна.'),/Уточните/)
+ assert.match(checkedReply(history,'200 тонн.'),/Уточните/)
+ const answer='120 тонн по 15 000 рублей.'
+ assert.equal(checkedReply(history,answer),answer)
+})

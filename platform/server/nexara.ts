@@ -1,3 +1,4 @@
+import {callerTerms,checkedReply} from './terms.ts'
 import {gigaChat} from './gigachat.ts'
 import type {FastifyInstance} from 'fastify'
 import {z} from 'zod'
@@ -23,7 +24,9 @@ export function conversation(app:FastifyInstance){
   if(!(giga?/^[a-zA-Z0-9+/=_-]{16,1024}$/:/^[a-zA-Z0-9_.-]{16,512}$/).test(key))
    return res.code(400).send({error:'Проверьте ключ '+name})
   try{
-   const instructions=task+'\nОтвечай на русском от женского лица, до двух коротких предложений без разметки. Не додумывай данные. Помни исправления. Не обещай сделку. Задавай только один вопрос. На прямой вопрос сначала дай ответ. При отказе попрощайся.'
+   const {price,volume}=callerTerms(messages)
+   const facts=[volume&&('Объём '+volume+' тонн'),price&&('Цена '+price+' рублей за тонну')].filter(Boolean).join('. ')
+   const instructions=task+'\nПоследние явно названные числа собеседника: '+facts+'. Никаких расчётов НДС, скидок и округлений. При поправке объёма сохраняй цену. Не называй сумму, если её не спросили. Цены и объёмы пиши цифрами с единицами. За раз спрашивай только одно недостающее поле. Не больше 14 слов.'+'\nОтвечай на русском от женского лица, до двух коротких предложений без разметки. Не додумывай данные. Помни исправления. Не обещай сделку. Задавай только один вопрос. На прямой вопрос сначала дай ответ. При отказе попрощайся.'
    const history=[{role:'system',content:instructions},...messages]
    const response=giga?await gigaChat(key,history,signal):await fetch('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
@@ -35,7 +38,7 @@ export function conversation(app:FastifyInstance){
    }
    const result=await response.json()
    const text=z.string().trim().min(1).max(2000).parse(result.choices[0].message.content)
-   return {text}
+   return {text:checkedReply(messages,text)}
   }catch{return res.code(503).send({error:name+' недоступен. Проверьте соединение и сертификат.'})}
  })
  app.post('/api/eleven',async(req,res)=>{

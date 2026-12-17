@@ -1,0 +1,18 @@
+{
+  "name": "local-sip-lab",
+  "type": "module",
+  "private": true,
+  "engines": {"node": ">=26"},
+  "scripts": {
+    "start": "python3 -B lab.py start",
+    "status": "python3 -B lab.py status",
+    "call": "python3 -B lab.py call",
+    "omni": "python3 -B voice/omnivoice.py",
+    "probe": "python3 -B lab.py probe",
+    "realtime": "python3 -B lab.py realtime",
+    "voice": "node control.ts realtime",
+    "voice-probe": "node control.ts probe",
+    "stop": "python3 -B lab.py stop",
+    "check": "npm --prefix voice run check && voice/node_modules/.bin/tsc --noEmit --allowImportingTsExtensions --target es2023 --module nodenext --strict --skipLibCheck --types node --typeRoots ./voice/node_modules/@types control.ts"
+  }
+}

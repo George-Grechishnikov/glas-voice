@@ -1,0 +1,7 @@
+# From sip-lab, use an isolated virtual environment outside source control.
+# python3.12 -m venv .runtime/stt-venv
+# .runtime/stt-venv/bin/python -m pip install --only-binary=:all: -r voice/requirements-speechkit.txt
+# .runtime/stt-venv/bin/python -IB voice/test_speechkit_stream.py
+yandexcloud==0.420.0
+grpcio==1.86.1
+protobuf==6.33.6

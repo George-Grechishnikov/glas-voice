@@ -1,0 +1,26 @@
+name: Проверки Гласа
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm --prefix sip-lab/voice ci --ignore-scripts
+      - run: npm --prefix platform ci --ignore-scripts
+      - run: npm --prefix sip-lab run check
+      - run: npm --prefix platform run check
+      - run: node --check platform/public/dialog.js && node --check platform/public/pcm.js
+      - run: npm --prefix platform run build
+      - run: node --test sip-lab/voice/*.test.ts
+      - run: npm --prefix platform test

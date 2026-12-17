@@ -1,0 +1,21 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Глас · Диалог</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:5vh 18px;max-width:780px;background:#f3f5f1;color:#172e27;font:16px/1.5 system-ui}a{color:#166450}h1{margin:16px 0;font-size:32px}section{background:white;border-radius:20px;padding:22px;margin:14px 0}input,button,textarea{font:inherit;padding:12px;border:1px solid #d6ddd8;border-radius:12px;min-width:0}input,textarea{width:100%}button{cursor:pointer;background:#175844;color:white;white-space:nowrap}button:disabled{opacity:.45}form,header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}input{flex:1 1 160px}small{display:block;color:#50665d;margin:10px 0}#log{max-height:38vh;overflow:auto}p{border-radius:14px;background:#edf1eb;padding:12px;max-width:88%;white-space:pre-wrap}p.user{margin-left:auto;background:#def2e7}#status{font-weight:600;color:#175844}#stop{background:#fff;color:#175844}summary{cursor:pointer}textarea{margin-top:12px}
+</style>
+<a href="/">← Глас</a><h1>Разговор через микрофон</h1>
+<section><strong>GPT-5.4 · диалог</strong>
+<input type="password" id="brain" autocomplete="off" placeholder="Ключ OpenAI API" aria-label="Ключ OpenAI">
+<small>Задача и последние 24 сообщения отправляются в OpenAI. API оплачивается отдельно.</small>
+<strong>Озвучка</strong> <select id="tts"><option value="eleven">ElevenLabs Flash v2.5</option><option value="milena">Милена · на Mac</option></select>
+<div id="settings"><input type="password" id="eleven" autocomplete="off" placeholder="Ключ ElevenLabs" aria-label="Ключ ElevenLabs"><input id="voice" placeholder="Voice ID из библиотеки ElevenLabs" aria-label="Voice ID"><small>Текст ответа отправляется в ElevenLabs для платной озвучки.</small></div>
+<button id="preview">Послушать голос</button></section>
+<details><summary>Задача помощницы</summary><textarea id="task" rows="4" maxlength="2000">Ты ИИ-помощница по закупке зерна. Выясни культуру, объём, цену за тонну, НДС и откуда отгрузка. Не переспрашивай известное. Если тебя поправили, используй новое значение.</textarea></details>
+<section><header><input id="key" type="password" autocomplete="off" placeholder="Ключ Nexara · nx-…" aria-label="Ключ Nexara"><button id="mic">Включить микрофон</button></header>
+<small>При включении звук передаётся в Nexara и оплачивается по вашему тарифу. Ключ остаётся в памяти вкладки и передаётся только Nexara. Для разговора лучше надеть наушники.</small>
+<a href="https://app.nexara.ru/realtime" target="_blank" rel="noreferrer">Личный кабинет Nexara ↗</a></section>
+<section><header><span id="status" role="status">Для текста нужен ключ OpenAI</span><button id="stop">Прервать ответ</button></header>
+<div id="log" aria-live="polite"></div>
+<form><input id="msg" maxlength="2000" required placeholder="Напишите реплику…" aria-label="Реплика"><button>Отправить</button></form>
+<small>Ключи не сохраняются на сервере. Обновите страницу, чтобы очистить разговор.</small></section>
+<script type="module" src="/dialog.js"></script></html>

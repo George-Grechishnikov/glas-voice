@@ -3,12 +3,49 @@ const status=text=>el('status').textContent=text
 const value=id=>el(id).value.trim()
 const messages=[]
 let ctx,source,request,session
+const playing=new Set()
+async function playStream(res,signal){
+ const reader=res.body.getReader()
+ let next=0,carry=new Uint8Array(0)
+ while(true){
+  const {done,value}=await reader.read()
+  signal.throwIfAborted()
+  const data=new Uint8Array(carry.length+(value?.length||0))
+  data.set(carry)
+  if(value)data.set(value,carry.length)
+  if(!done&&data.length<1920){carry=data;continue}
+  const n=Math.floor(data.length/2)
+  carry=data.slice(n*2)
+  if(n){
+   const sample=new Int16Array(data.buffer,0,n)
+   const buffer=ctx.createBuffer(1,n,16000)
+   const dst=buffer.getChannelData(0)
+   for(let i=0;i<n;i++)dst[i]=sample[i]/32768
+   const part=ctx.createBufferSource()
+   part.buffer=buffer
+   part.connect(ctx.destination)
+   playing.add(part)
+   part.onended=()=>playing.delete(part)
+   next=Math.max(next,ctx.currentTime+0.02)
+   part.start(next)
+   next+=buffer.duration
+   status('Говорю…')
+  }
+  if(done)break
+ }
+ if(!next)throw Error('Нет аудио')
+ await new Promise(resolve=>setTimeout(resolve,Math.max(0,next-ctx.currentTime)*1000))
+ signal.throwIfAborted()
+ status(session?'Слушаю':'Готово')
+}
 function unlock(){
  ctx??=new AudioContext({sampleRate:16000})
  return ctx.resume()
 }
 function interrupt(){
  request?.abort()
+ for(const part of playing)part.stop()
+ playing.clear()
  source?.stop()
  source=null
  request=null
@@ -56,13 +93,17 @@ async function respond(text){
   if(text){
    show('user',text)
    status(value('provider')==='giga'?'GigaChat отвечает…':'GPT-5.4 отвечает…')
-   const res=await post('dialog',{messages,task:value('task'),key:brainKey(),provider:value('provider')},signal)
+   const res=await post('dialog',{messages,task:value('task'),grain:el('grain').checked,key:brainKey(),provider:value('provider')},signal)
    answer=(await res.json()).text
    signal.throwIfAborted()
    show('assistant',answer)
   }
   status('Готовлю голос…')
-  const res=await post(value('tts'),value('tts')==='eleven'?{text:answer,key:value('eleven'),voice:value('voice')}:{text:answer},signal)
+  const res=await post(value('tts'),value('tts')==='eleven'?{pcm:true,text:answer,key:value('eleven'),voice:value('voice')}:{text:answer},signal)
+  if(res.headers.get('content-type')?.includes('application/octet-stream')){
+   await playStream(res,signal)
+   return
+  }
   const audio=await ctx.decodeAudioData(await res.arrayBuffer())
   signal.throwIfAborted()
   source=ctx.createBufferSource()
@@ -105,7 +146,7 @@ el('mic').onclick=async()=>{
   if(session!==s)return
   s.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})
   if(session!==s)return s.stream.getTracks().forEach(t=>t.stop())
-  const ws=s.ws=new WebSocket('wss://streaming.nexara.ru/v1/transcribe?encoding=pcm_f32le&sample_rate=16000&delay_ms=480&turn_detection=smart',['nexara-key',value('key')])
+  const ws=s.ws=new WebSocket('wss://streaming.nexara.ru/v1/transcribe?encoding=pcm_f32le&sample_rate=16000&delay_ms=240&turn_detection=smart',['nexara-key',value('key')])
   ws.onclose=()=>{if(session===s)closeMic('Nexara отключена. Проверьте сеть, ключ и баланс.')}
   let latest=-1,parts=[]
   ws.onmessage=e=>{
@@ -131,7 +172,7 @@ el('mic').onclick=async()=>{
     s.flush=setTimeout(()=>{
      if(session===s)respond(parts.join(' '))
      parts=[]
-    },350)
+    },/(?:^|\s)(?:поправка|точнее|то есть|нет|но)[.,]?$/iu.test(event.text.trim())?340:25)
    }
   }
  }catch{if(session===s)closeMic('Проверьте разрешение на микрофон и ключ Nexara.')}

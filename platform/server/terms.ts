@@ -1,7 +1,8 @@
+import {spokenUnits} from './quantities.ts'
 // Extract explicit quantities from the caller only. Never derive prices from VAT.
 type Message={role:string,content:string}
 function units(raw:string){
- return raw.toLowerCase().replace(/(\d)[\s\u00a0]+(?=\d{3}(?!\d))/gu,'$1')
+ return spokenUnits(raw.toLowerCase()).replace(/(\d)[\s\u00a0]+(?=\d{3}(?!\d))/gu,'$1')
   .replace(/(\d+(?:[.,]\d+)?)\s*тыс(?:яч[аиу]?|\.)?(?![а-я])/gu,(_,n)=>String(Number(n.replace(',','.'))*1000))
 }
 export function callerTerms(history:Message[]){

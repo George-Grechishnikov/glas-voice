@@ -1,3 +1,4 @@
+import {conversation} from './nexara.ts'
 import {readFileSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {withCallback,clearPlan} from './follow-up.ts'
@@ -33,7 +34,7 @@ app.addHook('onRequest',async(req,reply)=>{
  if(req.headers.origin)ensure(req.headers.origin==='http://'+name,'Запрос с другого сайта запрещён',403)
  if(!['GET','HEAD'].includes(req.method))ensure(req.headers['content-type']?.startsWith('application/json'),'Ожидается JSON',415)
  reply.header('X-Content-Type-Options','nosniff').header('X-Frame-Options','DENY')
- reply.header('Content-Security-Policy',"default-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+ reply.header('Content-Security-Policy',"default-src 'self'; connect-src 'self' wss://streaming.nexara.ru; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
  if(req.url.startsWith('/api/'))reply.header('cache-control','no-store')
 })
 app.setErrorHandler((e,req,reply)=>{
@@ -47,6 +48,7 @@ function safeTools(c:Config){
  catch(e){throw new Problem(e instanceof Error?e.message:'Неверные настройки инструментов')}
 }
 const ident=z.object({id:z.string().regex(/^[a-zA-Z0-9-]+$/)})
+conversation(app)
 app.get('/api/state',state)
 app.get('/api/phone',()=>status(true))
 app.get('/api/campaigns/:id/versions',async req=>{

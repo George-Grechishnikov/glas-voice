@@ -4,23 +4,39 @@ import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {createHash} from 'node:crypto'
 import {existsSync, lstatSync, readFileSync} from 'node:fs'
-import {botName, fixedPhrases, hello, profileName} from './local-profile.ts'
-import {pcma} from './pcma.ts'
-import {localSpeech,localTempo} from './tempo.ts'
+import {fixedPhrasesFor, helloFor, initialPhrases, profileName, spokenName, voiceLabels, type LocalVoice} from './local-profile.ts'
+import {hasSound,pcma} from './pcma.ts'
+import {localSpeech,localTempo,softenRoomTone} from './tempo.ts'
 export {hello} from './local-profile.ts'
 
 const local=join(import.meta.dirname,'../.runtime/omnivoice')
-const profilePath=join(local,'profile.json')
+const directories={omni:local,eva:join(local,'eva')}
+const profilePath=(voice:LocalVoice)=>join(directories[voice],'profile.json')
 const snapshot='c5fdb5ccb189668d56333f77ba2629f4cd7535f4'
 const digest=(bytes:string|Buffer)=>createHash('sha256').update(bytes).digest('hex')
 // Preserve 80 ms before the first active frame, except for up to 40 ms
 // of near silence. Never trim pauses inside a phrase or the end of a word.
 export function trimLead(data:Buffer){
   const frame=80 // 10 ms PCMA
-  for(let offset=0;offset+frame<=Math.min(data.length,8000);offset+=frame){
-    let sum=0
-    for(let i=offset;i<offset+frame;i++)sum+=pcma[data[i]]**2
-    if(sum>frame*32768**2*10**(-48/10)){
+  // An isolated tick before a long stretch of digital quiet is not a
+  // syllable. Ignore it only if the next 200 ms stay below -50 dBFS.
+  // Once continuous activity starts, do not inspect or cut inside speech.
+  const power=(at:number)=>{
+    let energy=0
+    for(let i=at;i<at+frame;i++)energy+=pcma[data[i]]**2
+    return energy/(frame*32768**2)
+  }
+  // An otherwise valid clip can cross the old one-second search limit
+  // during its leading silence. Look ahead, still remove at most one second.
+  const maxCut=8000
+  for(let offset=0;offset+frame<=Math.min(data.length,maxCut+20*frame);offset+=frame){
+    const level=power(offset)
+    if(level>10**(-48/10)){
+      if(offset<40*8&&level<10**(-44/10)&&offset+21*frame<=data.length){
+        let quiet=true
+        for(let i=1;i<=20;i++)if(power(offset+i*frame)>1e-5){quiet=false;break}
+        if(quiet)continue
+      }
       const start=Math.max(0,offset-8*frame)
       let cut=start
       while(cut<offset-4*frame){
@@ -29,40 +45,74 @@ export function trimLead(data:Buffer){
         if(energy>=frame*32768**2*1e-6)break
         cut+=frame
       }
-      return data.subarray(cut)
+      return data.subarray(Math.min(cut,maxCut))
     }
   }
   return data
 }
-function privateFile(file:string, limit:number){
+function checkPrivateFile(file:string, limit:number){
   const stat=lstatSync(file)
-  if(!stat.isFile()||stat.uid!==process.getuid?.()||(stat.mode&0o077)||stat.size>limit)throw Error('omni_permissions')
+  if(!stat.isFile()||stat.nlink!==1||stat.uid!==process.getuid?.()||(stat.mode&0o077)||!stat.size||stat.size>limit)throw Error('omni_permissions')
+}
+function privateFile(file:string, limit:number){
+  checkPrivateFile(file,limit)
   return readFileSync(file)
 }
 // No model loading, network, or audio processing in a dashboard poll.
-export function omniConfigured(){
+export function omniConfigured(voice:LocalVoice='omni'){
   try{
-    const profile=JSON.parse(privateFile(profilePath,16_384).toString())
-    return profile.name===profileName&&profile.botName===botName&&typeof profile.transcript==='string'&&!!profile.transcript.trim()&&
-      existsSync(profile.source)&&existsSync(join(homedir(),'Library/Application Support/VoiceStudio/runtime/project/.venv/bin/python'))&&
+    if(voice!=='omni'&&voice!=='eva')return false
+    const directory=directories[voice]
+    if(!lstatSync(directory).isDirectory())return false
+    const profile=JSON.parse(privateFile(profilePath(voice),16_384).toString())
+    if(profile.name!==(voice==='eva'?voiceLabels.eva:profileName)||profile.botName!==spokenName(voice))return false
+    if(voice==='eva'){
+      if(profile.local_audition_only!==true||profile.source!==join(directory,'reference.wav'))return false
+      checkPrivateFile(profile.source,2_000_000)
+    }else if(!lstatSync(profile.source).isFile())return false
+    return typeof profile.transcript==='string'&&!!profile.transcript.trim()&&/^[a-f0-9]{64}$/.test(profile.sha256)&&
+      Number.isInteger(profile.seed)&&Number.isFinite(profile.guidance)&&
+      existsSync(join(homedir(),'Library/Application Support/VoiceStudio/runtime/project/.venv/bin/python'))&&
       existsSync(join(homedir(),'.cache/huggingface/hub/models--k2-fsa--OmniVoice/snapshots',snapshot,'model.safetensors'))
   }catch{return false}
 }
-export const cachePath=join(local,'local-phrases.json')
-export function cacheVersion(engine:string){
-  return digest(JSON.stringify([snapshot,engine,digest(privateFile(profilePath,16_384)),fixedPhrases,
-    ...['omnivoice.py','local_inference.py','local-prepare.ts'].map(f=>digest(readFileSync(join(import.meta.dirname,f))))]))
+export const cachePathFor=(voice:LocalVoice)=>join(directories[voice],voice==='eva'?'eva-phrases.json':'local-phrases.json')
+export const cachePath=cachePathFor('omni')
+const synthesisFiles=()=>['omnivoice.py','local_inference.py'].map(f=>digest(readFileSync(join(import.meta.dirname,f))))
+function bankVersion(engine:string,voice:LocalVoice,builder:string){
+  // The text is already part of each key. Adding another approved line
+  // must not invalidate unrelated clips of the same model and speaker.
+  return digest(JSON.stringify(['pcma-v3',voice,snapshot,engine,digest(privateFile(profilePath(voice),16_384)),
+    ...synthesisFiles(),builder]))
 }
-export function readPhraseBank(engine:string){
+export function cacheVersion(engine:string,voice:LocalVoice='omni'){
+  return bankVersion(engine,voice,digest(readFileSync(join(import.meta.dirname,'local-prepare.ts'))))
+}
+export function compatibleBank(version:unknown,engine:string,voice:LocalVoice){
+  // The earlier generator used identical PCMA and voice settings but
+  // did not retry clips with a long lead. Still require the same profile.
+  return version===cacheVersion(engine,voice)||
+    version===bankVersion(engine,voice,'c24a82992ad07be24d66dd5faa1eae5c76cc7ef642d4efdb4e4290ee47e602fe')
+}
+function initialCacheVersion(engine:string){
+  // SHA256 of the previous local-prepare.ts only, never a user's bank.
+  // Recreate the old digest with the *current* profile and model files.
+  const builder='7a0d982859d2fff3176106949f7c2bfaaa6feffc8e88b7dd9fb0a2b29f0793e7'
+  return digest(JSON.stringify([snapshot,engine,digest(privateFile(profilePath('omni'),16_384)),initialPhrases,
+    ...synthesisFiles(),builder]))
+}
+export function readPhraseBank(engine:string,path?:string,voice:LocalVoice='omni'){
   const bank=new Map<string,Buffer>()
   try{
-    const doc=JSON.parse(privateFile(cachePath,4_000_000).toString())
-    if(doc.version!==cacheVersion(engine))return bank
-    for(const text of fixedPhrases){
+    const doc=JSON.parse(privateFile(path??cachePathFor(voice),4_000_000).toString())
+    const allowed=compatibleBank(doc.version,engine,voice)?fixedPhrasesFor(voice):
+      voice==='omni'&&doc.version===initialCacheVersion(engine)?initialPhrases:[]
+    for(const text of allowed){
       const clip=doc.clips?.[digest(text)]
-      if(!clip||typeof clip.audio!=='string')continue
+      if(!clip||typeof clip.audio!=='string'||clip.audio.length>320000)continue
       const data=Buffer.from(clip.audio,'base64')
-      if(data.length>=1200&&data.length<=240000&&digest(data)===clip.sha256)bank.set(text,data)
+      if(data.length>=1200&&data.length<=240000&&data.toString('base64')===clip.audio&&
+        digest(data)===clip.sha256&&hasSound(data))bank.set(text,data)
     }
   }catch{ /* The optional bank is disposable. Dynamic synthesis still works. */ }
   return bank
@@ -73,9 +123,8 @@ type Pending = {id:number,resolve:(b:Buffer)=>void,reject:(err:Error)=>void,time
 // Own one local model per call. Only one utterance can be in Python at a time.
 // The interpreter never receives the caller's audio, credentials or conversation history.
 export class OmniVoice {
-  private proc = spawn('python3',['-B',join(import.meta.dirname,'omnivoice.py'),'--worker'],{
-    stdio:['pipe','pipe','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'en_US.UTF-8',PYTHONUTF8:'1'}
-  })
+  private proc:ReturnType<typeof spawn>
+  readonly voice:LocalVoice
   private task?:Pending
   private next=0
   private stopped=false
@@ -90,16 +139,22 @@ export class OmniVoice {
   hits=0
   timings:number[]=[]
 
-  // The offline bank builder always gets original-speed audio. Transform
-  // once at playback, including the greeting and uncached replies.
-  readonly tempo:number
-  static forCall(log:Log){return new OmniVoice(log,'call')}
+  // Both the greeting and uncached replies use the same playback speed.
+  readonly tempo:1|1.05
+  static forCall(log:Log,voice:LocalVoice='omni'){return new OmniVoice(log,'call',voice)}
+  private soften=false
   private playback(data:Buffer){
     const raw=trimLead(data)
-    return this.tempo===1?Buffer.from(raw):localSpeech(raw)
+    return this.soften?softenRoomTone(raw):localSpeech(raw,this.tempo)
   }
-  constructor(log:Log,mode:'original'|'call'='original') {
-    this.tempo=mode==='call'?localTempo:1
+  constructor(log:Log,mode:'original'|'call'='original',voice:LocalVoice='omni') {
+    if(!omniConfigured(voice))throw Error('omni_unavailable')
+    this.voice=voice
+    this.proc=spawn('python3',['-B',join(import.meta.dirname,'omnivoice.py'),'--worker','--voice',voice],{
+      stdio:['pipe','pipe','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'en_US.UTF-8',PYTHONUTF8:'1'}
+    })
+    this.tempo=voice==='omni'&&mode==='call'?localTempo:1
+    this.soften=voice==='eva'&&mode==='call'
     this.log=log
     this.ready=this.awaitAudio(0,55_000)
     const input=createInterface({input:this.proc.stdout!})
@@ -109,7 +164,8 @@ export class OmniVoice {
       try {
         const e=JSON.parse(line)
         if(task.id===0 && e.ready===true) {
-          this.engine=e.engine==='mlx'?'mlx':'torch'
+          if(e.voice!==this.voice||(e.engine!=='mlx'&&e.engine!=='torch'))throw Error()
+          this.engine=e.engine
           return this.complete(Buffer.alloc(0))
         }
         if(e.id!==task.id||!task.id)throw Error()
@@ -142,8 +198,9 @@ export class OmniVoice {
   }
   async prepare(useCache=true) {
     await this.ready
-    if(useCache)this.cached=readPhraseBank(this.engine)
-    this.greeting=await this.render(hello,()=>true,16)
+    // Both the file and its fingerprint are specific to this voice.
+    this.cached=useCache?readPhraseBank(this.engine,undefined,this.voice):new Map()
+    this.greeting=await this.render(helloFor(this.voice),()=>true,this.voice==='eva'?24:16)
     this.warmupMs=Math.round(performance.now()-this.start)
     this.hits=0
     this.log('omni_ready',{engine:this.engine,warmup_ms:this.warmupMs,cached:this.cached.size,tempo:this.tempo})
@@ -155,7 +212,7 @@ export class OmniVoice {
     task.cancelled=true
     this.proc.stdin!.write(JSON.stringify({cancel:task.id})+'\n')
   }
-  async render(text:string,current:()=>boolean,steps=8) {
+  async render(text:string,current:()=>boolean,steps=this.voice==='eva'?24:8) {
     // Callers sequence phrases within a turn. A new turn may hit the bank
     // while the previous, cancelled GPU pass is still unwinding.
     if(!current())return Buffer.alloc(0)
@@ -172,7 +229,10 @@ export class OmniVoice {
       if(this.stopped)throw Error('omni_closed')
       const id=++this.next
       const result=this.awaitAudio(id,18_000)
-      this.proc.stdin!.write(JSON.stringify({id,text,steps})+'\n')
+      // The spoken form separates the two roots in the buyer's name.
+      // Keep the original text for the transcript, guard and playback receipt.
+      const spoken=this.voice==='omni'?text.replace('из отдела закупок «Агроцентр»','из отдела закупок «Агро-центр»'):text
+      this.proc.stdin!.write(JSON.stringify({id,text:spoken,steps})+'\n')
       const data=await result
       if(current())return data
       data.fill(0)

@@ -37,6 +37,17 @@ for (const [words, step] of [
 ] as const) words.split(' ').forEach((word, i) => { if (word !== '_') values.set(word, i * step) })
 for (const word of ['одна', 'одну', 'одно', 'одной']) values.set(word, 1)
 values.set('две', 2)
+// Nominative whole tonnes only. Reuse the parser's canonical spellings
+// and verify they parse back to the exact input before speaking them.
+const canonical=new Map<number,string>()
+for(const [word,n] of values)if(!canonical.has(n))canonical.set(n,word)
+export function spokenTonnes(digits:string){
+  if(!/^[1-9]\d{0,2}$/u.test(digits))return digits
+  const n=Number(digits),tail=n%100,unit=tail%10
+  const parts=[n-tail,tail<20?tail:tail-unit,tail<20?0:unit]
+  const words=parts.filter(Boolean).map(p=>p===1?'одна':p===2?'две':canonical.get(p)).join(' ')
+  return numericText(words)===digits?words:digits
+}
 for (const word of ['полторы', 'полтора', 'полутора']) values.set(word, 1.5)
 
 const halfUnits = new Map([
@@ -85,7 +96,7 @@ function numericTokens(text: string) {
         continue
       }
     }
-    const factor = /^(тыс|тысяч[аиу]?)$/u.test(token) ? 1000 : /^(млн|миллион(а|ов)?)$/u.test(token) ? 1e6 : 0
+    const factor = /^(тыс|тысяч[аиуе]?)$/u.test(token) ? 1000 : /^(млн|миллион(а|ов)?)$/u.test(token) ? 1e6 : 0
     const literal = /^[-−]?\d/u.test(token)
     const v = literal ? Number(token.replaceAll(' ', '').replace(',', '.').replace('−', '-')) : values.get(token)
     if (factor) {
@@ -203,10 +214,26 @@ export function tradeNumbers(text:string):TradeNumber[] {
 type ReadingDifference={label:string,field:'quality'|'price'|'volume',ms:number,live:string,local:ListeningSegment}
 const qualityTerm=/(?:протеин|влажност|клейковин|сорност|масличност|белок|белка|натур[аыуе](?!\p{L}))/u
 
+// Local ASR often drops the pause before the next «за <товар> <сумма>».
+// Only disregard a punctuation artefact if the same next item occurs in
+// both transcripts, in the same list of rouble amounts. Never infer units.
+function missingPriceBoundary(text:string,live:string,n:TradeNumber,x:TradeNumber){
+  if(n.unit!=='incompatible'||x.unit!=='missing'||n.basis||x.basis||
+     n.currency!=='RUB'||x.currency!=='RUB'||n.value!==x.value)return false
+  const rates=(s:string)=>tradeNumbers(s).filter(a=>a.role==='price'&&!a.superseded)
+  const a=rates(text),b=rates(live)
+  if(a.length<2||a.length!==b.length||!a.every((v,i)=>v.value===b[i].value&&v.currency==='RUB'&&b[i].currency==='RUB'))return false
+  const boundary=/(\d+) (?:рублей|рубля|рубль|руб|₽) за (\p{L}+) (\d+) (?:рублей|рубля|рубль|руб|₽)/gu
+  for(const [,value,word,next] of numericText(text).matchAll(boundary)){
+    if(Number(value)===x.value&&numericText(live).includes('за '+word+' '+next+' '))return true
+  }
+  return false
+}
+
 // Two recognizers split a long utterance at different points. Only match
 // nearby caller speech with a numeric anchor. Never merge drafts into proof.
-export function compareReadings(call:Call):ReadingDifference[]{
-  const second=call.transcriptState?.secondPass
+export function compareReadings(call:Pick<Call,'transcript'|'transcriptState'|'analysis'|'metrics'>):ReadingDifference[]{
+  const second=[...call.transcriptState?.secondPass??[],...call.transcriptState?.focusedPass??[]].filter(s=>s.text)
   if(!second?.length)return []
   const reviewed=call.transcriptState?.gaps.filter(g=>g.speaker==='user'&&g.reviewed)??[]
   const ends=new Map<number,number>()
@@ -225,10 +252,25 @@ export function compareReadings(call:Call):ReadingDifference[]{
     if(reviewed.some(g=>g.ms<=local.ms&&g.endMs>=local.endMs))continue
     const distance=(l:typeof live[number])=>l.end==null?Math.abs(l.ms-local.ms):
       Math.max(0,l.ms-local.endMs,local.ms-l.end)
-    const nearby=live.filter(l=>l.end==null?l.ms<=local.endMs+500&&l.ms>=local.ms-7500:distance(l)<=350)
+    const focused=call.transcriptState?.focusedPass?.includes(local)
+    const nearby=live.filter(l=>focused?l.ms===local.ms:l.end==null?l.ms<=local.endMs+500&&l.ms>=local.ms-7500:distance(l)<=350)
       .sort((a,b)=>distance(a)-distance(b)||Math.abs(a.ms-local.ms)-Math.abs(b.ms-local.ms))
     const term=norm(local.text).match(qualityTerm)?.[0]
-    for(const n of tradeNumbers(local.text)){
+    const secondary=tradeNumbers(local.text)
+    // A bare amount is meaningful only in a price exchange and only when
+    // both engines cover the same utterance. Do not compare dates or lot counts.
+    const single=(ns:TradeNumber[])=>ns.length===1&&ns[0].role==='other'&&
+      !ns[0].superseded&&Number.isInteger(ns[0].value)&&ns[0].value>=1000
+    if(!term&&single(secondary)){
+      const aligned=nearby.filter(l=>l.end!=null&&l.ms<local.endMs&&l.end>local.ms)
+      const l=aligned[0]
+      if(aligned.length===1&&single(l.numbers)&&!l.term&&secondary[0].value!==l.numbers[0].value){
+        const prev=call.transcript.findLast(x=>x.ms<l.ms&&x.source!=='local')
+        if(prev?.speaker==='assistant'&&/за тонну|рубл|цена|сумма/u.test(norm(prev.text)))
+          differences.push({label:'Цена',field:'price',ms:l.ms,live:l.text,local})
+      }
+    }
+    for(const n of secondary){
       const quality=term&&(n.role==='other'||n.role==='percent')
       if(!quality&&n.role!=='price'&&n.role!=='volume')continue
       const sameRole=(x:TradeNumber)=>quality?x.role==='other'||x.role==='percent':x.role===n.role
@@ -241,7 +283,7 @@ export function compareReadings(call:Call):ReadingDifference[]{
       const label=quality?(term!==l.term||n.value!==x.value?'Показатель качества':'')
         :n.value!==x.value?(n.role==='price'?'Цена':'Объём')
         :n.unit!==x.unit||n.basis!==x.basis||n.currency!==x.currency?(n.role==='price'?'Валюта и единица цены':'Единица объёма'):''
-      if(!label)continue
+      if(!label||n.role==='price'&&missingPriceBoundary(local.text,l.text,n,x))continue
       const key=[label,term,n.value,l.ms].join('/')
       if(local.ms-(last.get(key)??-Infinity)<2500)continue
       last.set(key,local.ms)
@@ -334,7 +376,7 @@ export function appointment(text: string, started: string, phone: Config['phone'
     if (match) {
       let hour = Number(match[1])
       if (hour < 12 && evening) hour += 12
-      if (hour < 12 && /дня|днем|пополудни/u.test(clean)) hour += 12
+      if (hour < 12 && /(?<!\p{L})(?:дня|днем|пополудни)(?!\p{L})/u.test(clean)) hour += 12
       time = Temporal.PlainTime.from({hour, minute:Number(match[2] ?? 0)}, {overflow:'reject'})
     }
     const target = date.toPlainDateTime(time).toZonedDateTime(phone.timezone, {disambiguation:'reject'})

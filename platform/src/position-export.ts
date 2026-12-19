@@ -1,0 +1,95 @@
+import type { Campaign,Contact,Fact,Result } from '../shared.ts'
+import {actionText,nextStep,permitted,stageId,manualStage,type Card} from './activity.ts'
+import {cell,evidenceClips,factStatus,indicators,isPrice,itemAmount,projectedMentions,rowsFor,unassigned as unassignedMentions} from './position-data.ts'
+
+export const refusalText = {active:'Без отказа',refused_non_target:'Нецелевой',refused_do_not_call:'Не звонить'}
+export const fmt = (v:Fact['value']|undefined) => v == null ? '—' : typeof v==='boolean' ? v?'Да':'Нет' : String(v)
+export const timestamp = (ms:number) => Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
+export const source = (f:Fact|undefined) => f?.toolCallId ? 'API · '+f.toolCallId :
+  f?.quote ? [f,...(f.related??[])].map(q=>(q.ms!=null ? timestamp(q.ms)+' · ' : '')+'«'+q.quote+'»').join(' / ') : ''
+function csvCell(value:unknown){
+  let s = value == null ? '' : String(value)
+  if (typeof value==='string' && /^(?:[\t\r\n]|[\s\u0000-\u001f\u200b-\u200f]*[=+@\-＝＋＠－])/u.test(s)) s="'"+s
+  return '"'+s.replaceAll('"','""')+'"'
+}
+export const stageLabel = (campaign:Campaign,r:Result|null,p?:Contact)=>campaign.config.stages.find(s=>s.id===stageId(p,r))?.label ?? 'Без этапа'
+export const stepLabel = (c:Card) => {
+  const action=nextStep(c.contact,c.result)
+  return action?actionText[action]:'—'
+}
+export const enabled=(campaign:Campaign,p?:Contact)=>!!p?.scheduled&&!campaign.paused&&permitted(campaign,p)
+
+export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json'){
+  const fields = campaign.config.fields
+  // Keep the original result intact. Add a human-readable price status and
+  // the source clips even for drafts. Shared notes belong to the call once.
+  const pending=(result:Card['result'],call:Card['call'],item:ReturnType<typeof rowsFor>[number],index:number)=>
+    indicators(result,call,item,call?.schema?.fields??fields)
+      .filter(v=>v.kind==='check'&&(!index||v.field?.scope!=='contact'))
+      .map(({id,label,text,note,ms,clips,field})=>
+        ({itemId:field?.scope==='contact'?null:item?.itemId??null,id,label,text,note,ms,clips}))
+  let body:string
+  if(format==='json') {
+    body=JSON.stringify({
+      campaignId:campaign.id,fields,stages:campaign.config.stages,timezone:campaign.config.phone.timezone,
+      records:cards.map(({company,phone,contact,call,attempt,result})=>({company,phone,
+        contactId:contact?.id ?? call?.contactId,callId:call?.id??attempt?.id,version:call?.version??attempt?.version,
+        started:call?.started??attempt?.started,status:contact?.status ?? call?.status,
+        lastCallId:contact?.lastCallId??call?.id,lastAttemptAt:attempt?.started??call?.started,
+        resultCallId:call?.id??null,schema:call?.schema,attempts:contact?.attempts,scheduled:contact?.scheduled,
+        nextAction:nextStep(contact,result)??null,paused:contact?.paused,campaignPaused:!!campaign.paused,
+        autoScheduled:enabled(campaign,contact),result,stageId:stageId(contact,result),stageOverride:manualStage(contact),
+        callbackJob:contact?.callbackJob,retryJob:contact?.retryJob,
+        prices:result?.items.flatMap(item=>Object.entries(item.fields).flatMap(([id,fact])=>
+          isPrice(id)&&fact.value!=null?[{itemId:item.itemId,id,status:factStatus(id,fact),...fact}]:[]))??[],
+        amounts:result?.items.flatMap(item=>{
+          const amount=itemAmount(call,item)
+          return amount?[{itemId:item.itemId,...amount}]:[]
+        })??[],
+        sources:rowsFor(result).flatMap((item,i)=>Object.entries({...item?.fields,...(!i?result?.fields:{})})
+          .flatMap(([id,fact])=>fact.value==null?[]:[{itemId:item?.fields[id]?item.itemId:null,
+            id,status:factStatus(id,fact),clips:evidenceClips(call,fact)}])),
+        mentions:projectedMentions(call),
+        unassigned:unassignedMentions(call,call?.schema?.fields??fields),
+        unconfirmed:rowsFor(result).flatMap((item,i)=>pending(result,call,item,i))}))
+    },null,2)
+  } else {
+    const header=['Звонок','Контакт','Версия','Начало','Предприятие','Телефон','Статус','Этап',
+      'Действие','Статус отказа','Причина по разговору','Источник отказа','Запрос перезвона','Перезвон UTC','План UTC',
+      'Последняя попытка','Время попытки UTC','Попыток','Контакт на паузе','Кампания на паузе','Автоповтор разрешён','ID позиции',
+      'Названная сумма, ₽','За что названа сумма','Сумма · цитаты с ролями',
+      ...fields.flatMap(f=>{
+        const label=f.scope==='contact'?'По контакту · '+f.label:f.label
+        return [label,label+' · источник',label+' · пересказ робота, мс',label+' · подтверждение продавца, мс',label+' · цитаты с ролями',
+          label+' · статус',label+' · источник, мс']
+      }),
+      'Черновики','Цитаты к черновикам','Без привязки к партии · по звонку']
+    const data=cards.flatMap(card=>{
+      const {company,phone,call,attempt,contact,result:r}=card
+      return rowsFor(r).map((item,index)=>{
+        const drafts=pending(r,call,item,index)
+        const amount=itemAmount(call,item)
+        return [
+          call?.id??attempt?.id,contact?.id ?? call?.contactId,call?.version??attempt?.version,call?.started??attempt?.started,
+          company,phone,contact?.status ?? call?.status,stageLabel(campaign,r,contact),stepLabel(card),
+          r?.conversationDeclined?'Отказ от разговора':r?refusalText[r.refusal]:null,r?.reason,source(r?.evidence?.refusal??r?.evidence?.declined),
+          source(r?.evidence?.callback),r?.callbackAt,contact?.scheduled,contact?.lastCallId??call?.id,attempt?.started??call?.started,contact?.attempts,
+          contact&&fmt(contact.paused),fmt(!!campaign.paused),fmt(enabled(campaign,contact)),item?.itemId,
+          amount?.rubles,amount?.basisLabel,
+          amount?.clips.map(q=>q.label+' · '+timestamp(q.ms)+' · «'+q.text+'»').join(' | '),
+          ...fields.flatMap(f=>{
+            const v=cell(index&&f.scope==='contact'?null:r,item,f)
+            if(v.value==null)return Array(7).fill('')
+            return [v.value,source(v),v.readbackMs,v.confirmedMs,
+              evidenceClips(call,v).map(q=>q.label+' · '+timestamp(q.ms)+' · «'+q.text+'»').join(' | '),factStatus(f.id,v),v.ms]
+          }),
+          drafts.map(v=>[v.itemId===null?'По контакту':'',v.label,v.text,v.note,v.ms!=null?timestamp(v.ms):''].filter(Boolean).join(' · ')).join(' | '),
+          drafts.flatMap(v=>v.clips.map(q=>[v.itemId===null?'По контакту':'',v.label,q.label,timestamp(q.ms),'«'+q.text+'»'].filter(Boolean).join(' · '))).join(' | '),
+          index===0?unassignedMentions(call,call?.schema?.fields??fields).map(m=>m.label+' · '+timestamp(m.ms)+' · '+m.quote).join(' | '):''
+        ]
+      })
+    })
+    body='\uFEFF'+[header,...data].map(line=>line.map(csvCell).join(';')).join('\r\n')
+  }
+  return body
+}

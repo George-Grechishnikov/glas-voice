@@ -3,19 +3,29 @@
 // https://aistudio.yandex.ru/ru/docs/ai-studio/operations/generation/completions-function
 import {EventEmitter} from 'node:events'
 import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,type Stats} from 'node:fs'
+import {Agent,request,type RequestOptions} from 'node:https'
+import {connect,TLSSocket} from 'node:tls'
 import {join} from 'node:path'
+import {Readable} from 'node:stream'
 import {WebSocket} from 'ws'
+import {isNetworkFailure} from './gigachat.ts'
+import {introductionFor,optOutFor,type LocalVoice} from './local-profile.ts'
+import {pickupGreeting,repeatOpening} from './intro-state.ts'
 
-type Fields=Record<string,unknown>
-type Tool={name:string,description:string,parameters:Fields}
+export type Fields=Record<string,unknown>
+export type Tool={name:string,description:string,parameters:Fields}
 type Call={id:string,type:'function',function:{name:string,arguments:string}}
-type Message={role:'user'|'assistant'|'system'|'tool',content:string|null,tool_calls?:Call[],tool_call_id?:string}
-type Completion={messages:Message[],tools?:{type:'function',function:Tool}[],tool_choice?:'auto'}
-type Transport=(body:Completion,signal:AbortSignal)=>Promise<Response>
+export type Message={role:'user'|'assistant'|'system'|'tool',content:string|null,tool_calls?:Call[],tool_call_id?:string}
+export type Completion={messages:Message[],temperature?:number,tools?:{type:'function',function:Tool}[],tool_choice?:'auto'}
+export type Transport=((body:Completion,signal:AbortSignal)=>Promise<Response>)&{close?:()=>void,prepare?:()=>void,normalize?:(chunk:Fields)=>Fields}
+type ConnectionTiming={reusedSocket:boolean,tlsReadyMs?:number}
+const connections=new WeakMap<Response,ConnectionTiming>()
 type Job={id:string,controller:AbortController}
+type Backup={text:string,afterMs:number}
 const runtime=join(import.meta.dirname,'../.runtime')
 const file=join(runtime,'yandex-llm.json')
 const endpoint='https://ai.api.cloud.yandex.net/v1/chat/completions'
+const llmHost=new URL(endpoint).hostname
 export const yandexDialogModel='yandexgpt-5.1'
 
 function check(test:unknown):asserts test{
@@ -33,7 +43,54 @@ export function yandexDialogConfigured(){
   catch{return false}
 }
 
-function transport():Transport{
+// An interrupted POST can take its keep-alive socket down with it. While
+// the caller speaks, establish at most one new TLS connection. No HTTP,
+// request body or API credentials are sent until the normal POST below.
+export class YandexAgent extends Agent{
+  private spare?:TLSSocket
+  private expiry?:NodeJS.Timeout
+  private disposed=false
+  private proxied:boolean
+  constructor(){
+    const proxied=process.env.NODE_USE_ENV_PROXY==='1'||process.execArgv.includes('--use-env-proxy')
+    super({keepAlive:true,maxSockets:1,maxFreeSockets:1,timeout:25_000,
+      proxyEnv:proxied?process.env:undefined})
+    this.proxied=proxied
+  }
+  prepare(){
+    if(this.disposed||this.proxied||this.spare||Object.values(this.freeSockets).some(pool=>pool?.some(s=>!s.destroyed)))return
+    try{
+      const socket=connect({host:llmHost,port:443,servername:llmHost,rejectUnauthorized:true})
+      this.spare=socket
+      this.expiry=setTimeout(()=>{if(this.spare===socket)this.release()?.destroy()},8000)
+      this.expiry.unref()
+      socket.once('error',()=>{if(this.spare===socket)this.release()?.destroy()})
+      socket.once('close',()=>{if(this.spare===socket)this.release()})
+    }catch{ /* The standard agent will still handle the actual request. */ }
+  }
+  private release(){
+    const socket=this.spare
+    this.spare=undefined
+    clearTimeout(this.expiry)
+    return socket
+  }
+  override createConnection(options:RequestOptions,callback?:Parameters<Agent['createConnection']>[1]){
+    if(this.spare&&options.host===llmHost&&Number(options.port)===443&&
+       (!options.servername||options.servername===llmHost)){
+      const socket=this.release()
+      if(socket&&!socket.destroyed&&socket.writable&&!socket.readableEnded)return socket
+      socket?.destroy()
+    }
+    return super.createConnection(options,callback)
+  }
+  override destroy(){
+    this.disposed=true
+    this.release()?.destroy()
+    super.destroy()
+  }
+}
+
+function credentials(){
   check(yandexDialogConfigured())
   const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try{
@@ -42,17 +99,66 @@ function transport():Transport{
     check(typeof folder==='string'&&/^[a-z0-9-]{8,64}$/.test(folder))
     check(typeof key==='string'&&/^[A-Za-z0-9._-]{20,512}$/.test(key)&&!key.startsWith('sk-'))
     const model='gpt://'+folder+'/'+yandexDialogModel
-    return (input,signal)=>fetch(endpoint,{
-      method:'POST',redirect:'error',signal,
-      headers:{'content-type':'application/json',accept:'text/event-stream',
-        authorization:'Api-Key '+key,'x-data-logging-enabled':'false'},
-      body:JSON.stringify({model,stream:true,max_tokens:240,temperature:0.2,...input})
-    })
+    return {folder,model,key}
   }finally{closeSync(fd)}
 }
 
-export function yandexDialog(instructions:string,tools:Tool[]):WebSocket{
-  try{return new YandexDialog(instructions,tools,transport()).asSocket()}
+// Separate non-streaming request after hang-up. Never share credentials
+// with the UI or use a caller-provided endpoint, model, tools or headers.
+export function postYandexAnalysis(system:string,input:string,schema:object,signal:AbortSignal){
+  const {folder,model,key}=credentials()
+  const body=JSON.stringify({model,stream:false,temperature:0,max_tokens:3200,
+    messages:[{role:'system',content:system},{role:'user',content:input}],
+    response_format:{type:'json_schema',json_schema:{name:'post_call',schema}}})
+  if(Buffer.byteLength(body)>60_000)throw Error('yandex_analysis_input_limit')
+  return fetch(endpoint,{method:'POST',redirect:'error',signal,body,headers:{
+    authorization:'Api-Key '+key,'OpenAI-Project':folder,'content-type':'application/json',
+    'x-data-logging-enabled':'false'
+  }})
+}
+
+function transport():Transport{
+    const {model,key}=credentials()
+    // Voice turns commonly exceed the default fetch pool's idle window.
+    // One TLS pool per call. Honour shorter server keep-alive hints, never
+    // retry a POST, follow a redirect or issue an extra warm-up request.
+    const agent=new YandexAgent()
+    const post:Transport=(input,signal)=>new Promise<Response>((resolve,reject)=>{
+      const start=performance.now()
+      const data=JSON.stringify({model,stream:true,max_tokens:240,temperature:0.2,...input})
+      let tlsReadyMs:number|undefined
+      const req=request(endpoint,{agent,method:'POST',signal,headers:{
+        'content-type':'application/json','content-length':Buffer.byteLength(data),
+        accept:'text/event-stream','accept-encoding':'identity',
+        authorization:'Api-Key '+key,'x-data-logging-enabled':'false'
+      }},incoming=>{
+        try{
+          const status=incoming.statusCode??0
+          const type=incoming.headers['content-type']??''
+          const ok=status===200&&/^text\/event-stream(?:;|$)/i.test(type)
+          if(!ok)incoming.destroy()
+          // IncomingMessage is binary. Node and DOM differ in BYOB typings.
+          const stream=ok?Readable.toWeb(incoming) as ReadableStream<Uint8Array>:null
+          const response=new Response(stream,{status,headers:{'content-type':type}})
+          connections.set(response,{reusedSocket:req.reusedSocket,...(tlsReadyMs!=null?{tlsReadyMs}:{})})
+          resolve(response)
+        }catch(error){incoming.destroy();reject(error)}
+      })
+      req.once('error',reject)
+      req.once('socket',socket=>{
+        if(req.reusedSocket)return
+        if(socket instanceof TLSSocket&&socket.authorized)tlsReadyMs=0
+        else socket.once('secureConnect',()=>{tlsReadyMs=Math.round(performance.now()-start)})
+      })
+      req.end(data)
+    })
+    post.prepare=()=>agent.prepare()
+    post.close=()=>agent.destroy()
+    return post
+}
+
+export function yandexDialog(instructions:string,tools:Tool[],openingNotice?:string,voice:LocalVoice='omni'):WebSocket{
+  try{return new TextDialog(instructions,tools,transport(),openingNotice,voice).asSocket()}
   catch{throw Error('yandex_dialog_unavailable')}
 }
 
@@ -60,12 +166,14 @@ export function yandexDialog(instructions:string,tools:Tool[]):WebSocket{
 // Unexpected non-streaming responses and unbounded events fail closed.
 async function* chunks(response:Response){
   if(!response.ok||!response.body||!/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type')??'')){
-    await response.body?.cancel()
+    // A slow cancellation must not leave the local deadline racing a
+    // known rejection (e.g. HTTP 403).
+    void response.body?.cancel().catch(()=>{})
     throw Error('yandex_dialog_response')
   }
   const decoder=new TextDecoder('utf-8',{fatal:true})
   const reader=response.body.getReader()
-  let text='',total=0
+  let text='',total=0,ended=false
   try{
     while(true){
       const {value,done}=await reader.read()
@@ -79,7 +187,10 @@ async function* chunks(response:Response){
         text=text.slice(boundary.index+boundary[0].length)
         const data=lines.filter(x=>x.startsWith('data:')).map(x=>x.slice(5).trimStart()).join('\n').trim()
         if(!data)continue
-        if(data==='[DONE]')return
+        if(data==='[DONE]'){
+          ended=true
+          return
+        }
         const msg=JSON.parse(data)
         check(object(msg)&&!msg.error&&Array.isArray(msg.choices)&&msg.choices.length<=1)
         yield msg
@@ -88,9 +199,24 @@ async function* chunks(response:Response){
       if(done)return
     }
   }finally{
-    void reader.cancel().catch(()=>{})
-    reader.releaseLock()
+    if(ended)void drain(reader)
+    else{
+      void reader.cancel().catch(()=>{})
+      reader.releaseLock()
+    }
   }
+}
+
+// [DONE] may precede the terminating HTTP chunk. Immediate cancellation
+// there can destroy a reusable connection. Hand off the result immediately
+// and give that chunk a bounded chance to arrive in the background.
+async function drain(reader:ReadableStreamDefaultReader<Uint8Array>){
+  const timer=setTimeout(()=>{void reader.cancel().catch(()=>{})},250)
+  try{
+    const {done}=await reader.read()
+    if(!done)void reader.cancel().catch(()=>{})
+  }catch{ /* The caller can interrupt while the response is draining. */ }
+  finally{clearTimeout(timer);reader.releaseLock()}
 }
 
 function collectTools(calls:Map<number,Call>,updates:unknown){
@@ -123,9 +249,11 @@ function collectTools(calls:Map<number,Call>,updates:unknown){
 
 // Local wire protocol for conduct(). No socket to any other AI service.
 // The injectable transport keeps offline framing tests independent of credentials.
-export class YandexDialog extends EventEmitter{
+export class TextDialog extends EventEmitter{
   readyState:number=WebSocket.OPEN
   readonly bufferedAmount=0
+  // Only monotonic timings and codes. Never copy a prompt, key or response body to metrics.
+  readonly timing:({id:string,tools:boolean,http?:number,headersMs?:number,firstTextMs?:number,doneMs?:number,issue?:string}&Partial<ConnectionTiming>)[]=[]
   private instructions:string
   private tools:Tool[]
   private post:Transport
@@ -135,8 +263,12 @@ export class YandexDialog extends EventEmitter{
   private pending=new Map<string,Message>()
   private seen=new Set<string>()
 
-  constructor(instructions:string,tools:Tool[],post:Transport){
+  private openingNotice?:string
+  private voice:LocalVoice
+  constructor(instructions:string,tools:Tool[],post:Transport,openingNotice?:string,voice:LocalVoice='omni'){
     super()
+    this.voice=voice
+    this.openingNotice=openingNotice
     check(typeof instructions==='string'&&instructions.trim()&&tools.length<=66)
     this.instructions=instructions
     this.tools=tools.map(({name,description,parameters})=>({name,description,parameters}))
@@ -144,6 +276,9 @@ export class YandexDialog extends EventEmitter{
   }
 
   asSocket(){return this as unknown as WebSocket}
+  prepareTurn(){
+    if(this.readyState===WebSocket.OPEN&&!this.current)this.post.prepare?.()
+  }
   private reply(event:Fields){
     if(this.readyState===WebSocket.OPEN)this.emit('message',Buffer.from(JSON.stringify(event)),false)
   }
@@ -214,15 +349,58 @@ export class YandexDialog extends EventEmitter{
     check(opts.tool_choice===undefined||opts.tool_choice==='none')
     const instructions=opts.instructions??this.instructions
     check(typeof instructions==='string'&&instructions.trim()&&(separate||!this.pending.size))
-    const messages:Message[]=[{role:'system',content:instructions}]
-    if(!separate)messages.push(...this.history.map(row=>row.message))
+    const purpose=opts.metadata.purpose
+    // A turn-specific instruction must not become a transcript entry, a
+    // supplier statement, or a persistent instruction for subsequent turns.
+    const guidance=opts.turnGuidance
+    check(guidance===undefined||purpose==='caller'&&!separate&&typeof guidance==='string'&&guidance.length<=700)
+    const messages:Message[]=[{role:'system',content:guidance?instructions+'\nБлижайшая реплика. '+guidance:instructions}]
+    const resume=opts.resumeNotice
+    const last=this.history.at(-1)?.message
+    const caller=purpose==='caller'&&last?.role==='user'?last.content??'':''
+    const greeting=pickupGreeting(caller)
+    // This is a local playback option, never part of metadata or Completion.
+    // Some sessions always declare the hangup tool. It too must be disabled
+    // for this turn. Never race a tool, a notice or a separate conversation.
+    let backup:Backup|undefined
+    if(opts.backup!==undefined){
+      const option=opts.backup
+      check(caller&&!separate&&resume===undefined&&opts.tool_choice==='none'&&
+        this.tools.every(t=>t.name==='end_call')&&object(option)&&Object.keys(option).length===2)
+      const {text,afterMs}=option
+      check(typeof text==='string'&&text.trim()&&text.length<=250&&
+        typeof afterMs==='number'&&Number.isInteger(afterMs)&&(afterMs===0||afterMs>=300&&afterMs<=900))
+      backup={text,afterMs}
+    }
+    check(resume===undefined||(purpose==='clarify'||greeting||repeatOpening(caller))&&!separate&&opts.tool_choice==='none'&&
+      typeof resume==='string'&&!!resume&&this.openingNotice?.endsWith(' '+resume))
+    // When no words were recognized, there is no new evidence for a new
+    // business question. Isolate that request but retain the real history.
+    const brief=opts.brief
+    check(opts.briefOnly===undefined||opts.briefOnly===true&&brief!==undefined&&opts.tool_choice==='none')
+    if(brief!==undefined){
+      // This projection lasts one request. It cannot change the persistent
+      // history, override disclosure or hide any business tool results.
+      check(typeof brief==='string'&&brief.length>0&&brief.length<=12000&&!separate&&
+        purpose==='caller'&&!resume&&!guidance&&this.tools.every(t=>t.name==='end_call')&&
+        last?.role==='user'&&typeof last.content==='string'&&!!last.content)
+      // Suppress damaged ASR tokens for a single clarification. The original
+      // transcript remains in history, including on cancellation.
+      messages.push({role:'user',content:opts.briefOnly?brief:brief+'\nСейчас собеседник сказал '+JSON.stringify(last.content)})
+    }else if(!separate&&purpose!=='clarify')messages.push(...this.history.map(row=>row.message))
     // First turn and an isolated wait prompt have no caller message. Give
     // the model a control instruction, which is not stored as caller speech.
-    const purpose=opts.metadata.purpose
     if(messages.length===1||purpose==='clarify')
       messages.push({role:'user',content:'Выполни текущую инструкцию. Верни только короткую реплику для озвучивания.'})
     const useTools=!!this.tools.length&&opts.tool_choice!=='none'&&purpose!=='opening'
     const body:Completion={messages}
+    // Let the model phrase conversational replies freely. Keep the low
+    // setting for sessions with business tools, as well as tool results.
+    // Identity, opt-out and after-call extraction are independent paths.
+    if(!separate&&this.tools.every(t=>t.name==='end_call')){
+      if(purpose==='caller')body.temperature=guidance?0.48:0.6
+      if(purpose==='clarify'&&!resume)body.temperature=0.55
+    }
     if(useTools){
       body.tools=this.tools.map(fn=>({type:'function',function:fn}))
       body.tool_choice='auto'
@@ -234,42 +412,96 @@ export class YandexDialog extends EventEmitter{
     queueMicrotask(()=>{
       if(this.current!==job)return
       this.reply({type:'response.created',response:{id:job.id,metadata}})
-      if(this.current===job)void this.run(job,body,separate)
+      if(this.current!==job)return
+      // Only a silent pickup or a bare greeting gets the local opening.
+      // Any substantive words, including a refusal, replace that opening.
+      // The scripted final acknowledgement is selected by the local
+      // refusal detector, never by model output or an empty transcript.
+      const bareGreeting=greeting&&this.history.length===1&&this.openingNotice?.startsWith(introductionFor(this.voice)+' ')
+      const notice=purpose==='opt_out'?optOutFor(this.voice):typeof resume==='string'?resume:
+        this.serial===1&&!separate&&(purpose==='opening'&&!this.history.length||bareGreeting)?this.openingNotice:undefined
+      if(notice)return this.local(job,notice)
+      if(backup?.afterMs===0)return this.local(job,backup.text,true)
+      void this.run(job,body,separate,backup)
     })
   }
 
-  private async run(job:Job,body:Completion,separate:boolean){
+  private local(job:Job,text:string,backup=false){
+    if(this.current!==job)return
+    const id=job.id,item='msg_'+id
+    this.history.push({item,message:{role:'assistant',content:text}})
+    this.current=undefined
+    this.reply({type:'response.done',response:{id,status:'completed',...(backup?{backup:true}:{}),output:[
+      {type:'message',role:'assistant',id:item,status:'completed',content:[{type:'output_text',text}]}
+    ]}})
+  }
+
+  private async run(job:Job,body:Completion,separate:boolean,backup?:Backup){
     const id=job.id,item='msg_'+id
     const envelope={item_id:item,response_id:id,output_index:0,content_index:0}
     const calls=new Map<number,Call>()
     const timer=setTimeout(()=>job.controller.abort(),8000)
-    let text='',finish='',usage:Fields|undefined
+    const start=performance.now()
+    const deltaMs=()=>Math.round(performance.now()-start)
+    const sample:typeof this.timing[number]={id,tools:!!body.tools}
+    this.timing.push(sample)
+    let text='',received=0,finish='',usage:Fields|undefined
+    // Timeout, empty completion and a network failure share one winner.
+    // Once TTS has seen text, switching could splice two utterances.
+    const useBackup=()=>{
+      if(!backup||this.current!==job||job.controller.signal.aborted||text||
+        body.tools||calls.size||finish==='tool_calls')return false
+      sample.issue='local_fallback'
+      sample.doneMs=deltaMs()
+      job.controller.abort()
+      this.local(job,backup.text,true)
+      return true
+    }
+    const deadline=backup?setTimeout(useBackup,backup.afterMs):undefined
+    const clear=()=>{clearTimeout(timer);clearTimeout(deadline)}
+    job.controller.signal.addEventListener('abort',clear,{once:true})
     try{
       const response=await this.post(body,job.controller.signal)
-      for await(const chunk of chunks(response)){
+      if(this.current!==job){
+        void response.body?.cancel().catch(()=>{})
+        return
+      }
+      sample.http=response.status
+      sample.headersMs=deltaMs()
+      Object.assign(sample,connections.get(response))
+      for await(const raw of chunks(response)){
         if(this.current!==job)return
+        const chunk=this.post.normalize?.(raw)??raw
         if(object(chunk.usage)&&Number.isSafeInteger(chunk.usage.total_tokens))
           usage={total_tokens:chunk.usage.total_tokens}
         const choice=(chunk.choices as unknown[])[0]
         if(choice===undefined)continue
-        check(!finish&&object(choice)&&(!choice.index||choice.index===0))
+        check(!finish&&object(choice)&&!choice.refusal&&(!choice.index||choice.index===0))
         const delta=choice.delta??{}
         check(object(delta)&&!delta.function_call&&!delta.refusal&&(!delta.role||delta.role==='assistant'))
+        if(choice.finish_reason!=null){
+          check(choice.finish_reason==='stop'||choice.finish_reason==='tool_calls'&&body.tools)
+          finish=choice.finish_reason
+        }
         if(delta.tool_calls!=null&&(!Array.isArray(delta.tool_calls)||delta.tool_calls.length)){
           check(body.tools)
           collectTools(calls,delta.tool_calls)
         }
         if(delta.content!=null){
-          check(typeof delta.content==='string'&&text.length+delta.content.length<=1500)
-          text+=delta.content
-          if(delta.content)this.reply({type:'response.output_text.delta',...envelope,delta:delta.content})
-        }
-        if(choice.finish_reason!=null){
-          check(choice.finish_reason==='stop'||choice.finish_reason==='tool_calls')
-          finish=choice.finish_reason
+          check(typeof delta.content==='string'&&received+delta.content.length<=1500)
+          received+=delta.content.length
+          // Ignore only leading whitespace events. Spaces between words
+          // must reach the synthesizer even if streamed on their own.
+          if(delta.content&&(text||delta.content.trim())){
+            clearTimeout(deadline)
+            text+=delta.content
+            sample.firstTextMs??=deltaMs()
+            this.reply({type:'response.output_text.delta',...envelope,delta:delta.content})
+          }
         }
       }
       if(this.current!==job)return
+      if((finish==='stop'||received)&&!text&&useBackup())return
       check(finish&&!job.controller.signal.aborted&&(text.trim()||calls.size))
       check(finish==='tool_calls'?calls.size:!calls.size)
       const list=Array.from(calls).sort(([a],[b])=>a-b).map(([index,call],i)=>{
@@ -297,26 +529,39 @@ export class YandexDialog extends EventEmitter{
         }
       }
       this.current=undefined
+      sample.doneMs=deltaMs()
       this.reply({type:'response.done',response:{id,status:'completed',output,usage}})
-    }catch{
+    }catch(error){
       if(this.current===job){
+        const unavailable=sample.http===502||sample.http===503||sample.http===504
+        if((unavailable||isNetworkFailure(error))&&useBackup())return
+        sample.issue=job.controller.signal.aborted?'timeout':!sample.http?'network':sample.http!==200?'http':'stream'
         this.current=undefined
         job.controller.abort()
         this.reply({type:'error',error:{code:'yandex_dialog_failed'}})
       }
-    }finally{clearTimeout(timer)}
+    }finally{
+      if(sample.doneMs===undefined)sample.issue??='cancelled'
+      job.controller.signal.removeEventListener('abort',clear)
+      clear()
+    }
   }
 
   close(){
     if(this.readyState!==WebSocket.OPEN)return
     this.readyState=WebSocket.CLOSED
     this.current?.controller.abort()
+    this.post.close?.()
     this.current=undefined
     this.history=[]
     this.instructions=''
+    this.openingNotice=undefined
     this.seen.clear()
     this.pending.clear()
     queueMicrotask(()=>this.emit('close',1000))
   }
   terminate(){this.close()}
 }
+
+// Compatibility for the Yandex test harness and historical imports.
+export {TextDialog as YandexDialog}

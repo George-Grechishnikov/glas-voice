@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {ChevronLeft,ChevronRight,Pause,Play,Plus,SlidersHorizontal,ArrowUpRight,Search,Ellipsis,PhoneOutgoing,ArrowRight,UsersRound,ChartNoAxesColumn} from 'lucide-react'
 import type {State,Campaign,Call} from '../shared.ts'
-import {profileName} from '../shared.ts'
+import {profileName,voiceName,voiceProblem} from '../shared.ts'
 import {Handset} from './Handset.tsx'
 import {activity,blockedLine} from './activity.ts'
 import {phases,pretty} from './ui.tsx'
@@ -26,8 +26,9 @@ export function Overview(p:Props){
  const logs=(id:string)=>callBuckets?callBuckets.get(id)??[]:s.calls.filter(a=>a.campaignId===id)
  const contacts=forCampaign(c.id),calls=logs(c.id)
  const {review,tried,spoken,items,label,running,live,scheduled}=activity(c,contacts,calls,s.active)
- const blocked=blockedLine(s.contacts)
+ const blocked=blockedLine(s.contacts,s.calls)
  const config=c.version?c.config:c.draft
+ const voiceWarning=voiceProblem(config.phone.voice,s.phone)
  const localOnly=contacts.every(p=>p.phone==='sip:labuser')
  const anyScheduled=scheduled.length>0
  const regular=calls.filter(a=>a.source==='platform')
@@ -61,7 +62,7 @@ export function Overview(p:Props){
    <div className="project-info">
     <div className="project-status"><i data-mode={c.paused?'paused':(running||live)?'running':'idle'}/>{label}{p.dirty&&!!c.version&&<span>Есть черновик</span>}</div>
     <h2>{config.name||'Новая кампания'}</h2>
-    <p>{config.manager}</p>
+    <p>{config.manager&&config.manager+' · '}{voiceName(config.phone.voice)}</p>
    </div>
    {!p.compact&&<Handset paused={p.pausedMotion}/>}
    <button className="context-more" onClick={p.more} aria-label="Действия с кампанией"><Ellipsis size={21}/></button>
@@ -79,11 +80,12 @@ export function Overview(p:Props){
    </div>
    {live&&c.paused?<p className="project-caption">Разговор продолжается. Новые попытки на паузе.</p>:
    blocked?<p className="project-caption">На внутренней линии зафиксирован отказ. Дозвон запрещён.</p>:
+   voiceWarning&&anyScheduled&&!c.paused&&!live?<p className="project-caption">{voiceWarning}</p>:
    anyScheduled?<p className="project-caption">{c.paused?'На паузе':Date.parse(scheduled[0].scheduled!)<=Date.now()?'Ожидает линии и рабочего окна с':'Следующая попытка'} · {pretty(scheduled[0].scheduled!,config.phone.timezone)}</p>:
-   contacts.length>0&&<p className="project-caption">{localOnly?'Учтена только локальная линия Linphone.':'Набор внешних номеров отключён.'}</p>}
+   contacts.length>0&&<p className="project-caption">{localOnly?'Учтена только внутренняя SIP-линия.':'Набор внешних номеров отключён.'}</p>}
   </section>
   <div className="overview-links">
-   <button onClick={p.phone}><UsersRound/><span>{contacts.length?'Очередь контактов':'Добавить контакты'}</span>{contacts.length?<small>{plural(contacts.length,'контакт','контакта','контактов')}</small>:<small>CSV</small>}<ChevronRight/></button>
+   <button onClick={p.phone}><UsersRound/><span>{contacts.length?'Очередь контактов':'Добавить контакты'}</span>{contacts.length?<small>{plural(contacts.length,'контакт','контакта','контактов')}</small>:<small>XLSX, CSV</small>}<ChevronRight/></button>
    <button onClick={()=>p.results(review?'review':undefined)}><ChartNoAxesColumn/><span>Результаты</span>{review>0&&<small>На проверку · {review}</small>}<ChevronRight/></button>
   </div>
   {calls.length>0&&<section className="recent-calls">

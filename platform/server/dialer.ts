@@ -1,21 +1,28 @@
 import {lstatSync,readFileSync,existsSync} from 'node:fs'
 import {join} from 'node:path'
-import {one,all,write,put,pool,recordings} from './store.ts'
-import {ensure,ensureVoice,ensureSpeechkit,contact,id,now,review,inWindow,nextContact,Problem} from './domain.ts'
+import {one,all,write,put,pool,recordings,blockedNumber,pauseNumber} from './store.ts'
+import {ensure,ensureVoice,ensureSpeechkit,ensureGiga,contact,id,now,review,inWindow,nextContact,stageForAttempt,Problem} from './domain.ts'
 import {dial,phoneStatus,voiceStatus} from './telephony.ts'
 import {asGap,mergeLines,markGaps,recover,checkedResult} from './transcript.ts'
-import {analyze,isDoNotCall} from './analysis.ts'
-import {procurement,supplierSpeech} from './commercial.ts'
-import {instructions} from './dialogue.ts'
+import {analyze,isDoNotCall,recipientRefusal,withConversationDecline} from './analysis.ts'
+import {endConversation} from './refusal-language.ts'
+import {analyzeYandex} from './yandex-analysis.ts'
+import {withCallback,planCallback,dueAppointment,dueGigaRetry,clearPlan} from './follow-up.ts'
+import {reviewRecording} from './local-review.ts'
+import {procurement,supplierSpeech,readbackParts,unavailableMessenger} from './commercial.ts'
+import {instructions,procurementOpening,procurementTurn,yandexInstructions} from './dialogue.ts'
+import {conversationFor,styleAvailable} from './live-conversation.ts'
+import {situationGuide} from './situations.ts'
+import {activeLesson} from './training.ts'
 export {instructions} from './dialogue.ts'
 import {toolDefs,executeTool,executeAfter} from './tools.ts'
 import {LAB} from './history.ts'
-import type {Config,Call,Contact,Campaign,State,PhoneStatus} from '../shared.ts'
-import {elevenMissing,omniMissing,voiceProblem} from '../shared.ts'
+import type {Config,Call,Contact,Campaign,State,PhoneStatus,CampaignVoice} from '../shared.ts'
+import {isCampaignVoice,voiceMissing,voiceName,voiceProblem} from '../shared.ts'
 export const destination='sip:labuser'
 let active:{call:Call,abort:AbortController}|undefined
 let starting:{id:string,abort:AbortController}|undefined
-let phone:PhoneStatus={online:false,busy:false,registered:false,callerIds:[],extension:'labuser',detail:'Проверяем связь',elevenConfigured:false,omniConfigured:false}
+let phone:PhoneStatus={online:false,busy:false,registered:false,callerIds:[],extension:'labuser',detail:'Проверяем связь',evaConfigured:false,omniConfigured:false}
 let until=0
 let checking:Promise<PhoneStatus>|undefined
 export async function status(refresh=false) {
@@ -50,40 +57,74 @@ export function stop(callId:string){
  active.abort.abort()
 }
 export function current(){return active?.call.id??starting?.id}
-export async function startCall(campaignId:string,request:string,kind:'once'|'auto'|'due',version:number,speechkit=false,yandexOnly=false){
+export async function startCall(campaignId:string,request:string,kind:'once'|'auto'|'due',version:number,speechkit=false,yandexOnly=false,yandexAnalysis=false,gigaVoice?:CampaignVoice,callbackOptIn=false,retryOptIn=false){
+ ensure(!retryOptIn||kind==='auto'&&isCampaignVoice(gigaVoice),'Нужно отдельное разрешение на серию звонков с выбранным голосом.')
+ ensure(!callbackOptIn||(kind==='once'||retryOptIn)&&gigaVoice!==undefined,'Нужно согласие на перезвон с выбранным голосом.')
+ if(gigaVoice!==undefined)ensure(isCampaignVoice(gigaVoice)&&(kind==='once'||retryOptIn)&&!yandexOnly&&!yandexAnalysis,'Несовместимые настройки GigaChat.',409)
+ ensure(!yandexAnalysis||yandexOnly,'Разбор Яндексом недоступен для этого маршрута.',409)
  ensure(!yandexOnly||speechkit&&kind==='once','YandexGPT доступен только для одного теста со SpeechKit.',409)
  // Reserve synchronously, before the status check or the transaction yields.
  // This also lets shutdown cancel a pending request before AMI origination.
  ensure(!active&&!starting,'Линия занята',409)
  const launch={id:id(),abort:new AbortController()}
  starting=launch
- try{return await openCall(launch,campaignId,request,kind,version,speechkit,yandexOnly)}
+ try{return await openCall(launch,campaignId,request,kind,version,speechkit,yandexOnly,yandexAnalysis,gigaVoice,callbackOptIn,retryOptIn)}
  finally{starting=undefined}
 }
-async function openCall(launch:{id:string,abort:AbortController},campaignId:string,request:string,kind:'once'|'auto'|'due',version:number,speechkit:boolean,yandexOnly:boolean){
+async function openCall(launch:{id:string,abort:AbortController},campaignId:string,request:string,kind:'once'|'auto'|'due',version:number,speechkit:boolean,yandexOnly:boolean,yandexAnalysis:boolean,gigaVoice:CampaignVoice|undefined,callbackOptIn:boolean,retryOptIn:boolean){
  const p=await status(true)
  ensure(!launch.abort.signal.aborted,'Вызов отменён',409)
  const record=await write(async q=>{
   ensure(!active,'Линия занята',409)
   const c=await one('campaigns',campaignId,q)
   ensure(c.version===version && c.version>0,'Обновите опубликованную версию',409)
-  // Never consume an attempt or re-arm retries with a missing synthesizer.
-  ensureVoice(c.config,p)
-  if(speechkit)ensureSpeechkit(c.config,p,kind,yandexOnly)
-  ensure(p.online&&p.registered&&!p.busy&&p.extension==='labuser','Откройте Linphone на iPhone в сети стенда. Линия должна быть свободна.',409)
+  ensure(p.online&&p.registered&&!p.busy&&p.extension==='labuser','Откройте Zoiper на iPhone в сети стенда. Линия должна быть свободна.',409)
   // A pause may have committed between tick's scan and the SIP health check.
   // Recheck under the same advisory transaction lock as POST /pause.
-  if(kind==='due')ensure(!c.paused,'Кампания на паузе. Автоматический повтор отложен.',409)
+  if(kind==='due'||retryOptIn)ensure(!c.paused,'Кампания на паузе. Автоматический повтор отложен.',409)
   ensure(p.callerIds.includes(c.config.phone.callerId),'Исходящая линия недоступна')
   const rows=await all('contacts',q)
   let person=rows.find(x=>x.campaignId===campaignId&&x.phone===destination)
-  ensure(!rows.some(x=>x.phone===destination && x.result && x.result.refusal!=='active'),'Этот контакт в базе отказов. Дозвон запрещён.',409)
-  const denied=await q.query("select 1 from calls where doc->>'phone'=$1 and doc->'result'->>'refusal' in ('refused_do_not_call','refused_non_target') limit 1",[destination])
-  ensure(!denied.rowCount,'В истории есть отказ. Дозвон запрещён.',409)
+  ensure(!await blockedNumber(destination,q),'Номер в базе отказов. Дозвон запрещён.',409)
+  ensure(kind==='once'||!person?.result?.conversationDeclined,'Собеседник завершил разговор. Автоповтор на паузе до решения менеджера.',409)
   if(kind==='due'){
     ensure(person && person.authorizedVersion===c.version&&!person.paused&&person.scheduled&&request===person.id+'-'+person.scheduled&&Date.parse(person.scheduled)<=Date.now()&&person.attempts<c.config.phone.attempts,'Задание очереди изменилось',409)
   }
-  if(kind==='once'&&person?.scheduled&&!person.paused&&person.authorizedVersion===c.version){
+  const job=kind==='due'?person?.callbackJob:undefined
+  const retry=kind==='due'?person?.retryJob:undefined
+  ensure(!job||!retry,'У контакта конфликтующие задания. Проверьте очередь.',409)
+  if(job){
+    ensure(person&&dueAppointment(c.config,person,c.version),'Запрос на перезвон просрочен или изменился.',409)
+    const source=await one('calls',job.callId,q)
+    ensure(person.planOverride===source.id||source.transcriptState?.complete&&
+      !source.transcriptState.gaps.some(g=>!g.reviewed),'Проверьте расшифровку и разрешите перезвон вручную.',409)
+    ensure(source.contactId===person.id&&source.campaignId===c.id&&source.version===c.version&&source.profile===job.voice&&
+      source.result?.refusal==='active'&&!source.result.conversationDeclined&&source.ended,'Изменился исходный разговор.',409)
+    if(job.route==='giga'||job.route==='giga-speechkit'){
+      ensure(source.giga&&!!source.gigaSpeechkit===(job.route==='giga-speechkit'),'Нельзя менять маршрут перезвона.',409)
+      speechkit=job.route==='giga-speechkit'
+      gigaVoice=job.voice
+    }else ensure(job.route==='realtime'&&!source.giga&&!source.yandexOnly,'Проверьте маршрут перезвона.',409)
+  }else if(kind==='due'){
+    ensure(person?.lastCallId,'Для повтора нужна исходная попытка.',409)
+    const source=await one('calls',person.lastCallId,q)
+    if(retry){
+      ensure(dueGigaRetry(c,person,source),'Разрешение или маршрут повтора GigaChat изменились.',409)
+      speechkit=retry.route==='giga-speechkit'
+      gigaVoice=retry.voice
+      retryOptIn=true
+      callbackOptIn=source.callbackOptIn===true
+    }else{
+      // Lost GigaChat metadata must never fall back to another provider.
+      ensure(!source.giga&&!source.yandexOnly&&source.campaignId===c.id&&source.contactId===person.id&&
+        source.version===c.version&&source.ended,'Проверьте маршрут и версию исходной попытки.',409)
+    }
+  }
+  if(gigaVoice)ensureGiga(p,kind,speechkit,!!job,retryOptIn)
+  const effective=gigaVoice?{...c.config,phone:{...c.config.phone,voice:gigaVoice}}:c.config
+  ensureVoice(effective,p)
+  if(speechkit)ensureSpeechkit(effective,p,kind,yandexOnly,!!job,retryOptIn)
+  if(kind!=='due'&&person?.scheduled&&!person.paused&&person.authorizedVersion===c.version){
    throw new Problem('На эту линию уже назначен автоповтор. Дождитесь его или отмените план в разделе «Телефония».',409)
   }
   if(kind!=='once')ensure(inWindow(c.config,new Date()),'Сейчас вне рабочего окна')
@@ -93,9 +134,15 @@ async function openCall(launch:{id:string,abort:AbortController},campaignId:stri
     and doc->>'status'='answered' and doc->>'ended' is not null
     and jsonb_array_length(doc->'transcript')>0 order by created desc limit 1`,[person.id])).rows[0]?.doc as Call|undefined
   const call:Call={id:launch.id,campaignId,version:c.version,contactId:person.id,company:person.company,phone:destination,
+   ...(gigaVoice?{giga:true,...(speechkit?{gigaSpeechkit:true}:{})}:{}),
+   ...(callbackOptIn?{callbackOptIn:true}:{}),
+   ...(retryOptIn?{retryOptIn:true}:{}),
+   ...(retry?{retryFrom:retry.callId}:{}),
+   ...(job?{callbackFrom:job.callId,callbackScheduled:person.scheduled!}:{}),
    ...(yandexOnly?{yandexOnly:true}:{}),
+   ...(yandexAnalysis?{yandexAnalysis:true}:{}),
    schema:{fields:c.config.fields,stages:c.config.stages,timezone:c.config.phone.timezone},
-   started:now(),ended:null,durationMs:0,recording:false,transcript:[],status:'dialing',tools:[],metrics:{},result:null,source:'platform',profile:c.config.phone.voice??'marin'}
+   started:now(),ended:null,durationMs:0,recording:false,transcript:[],status:'dialing',tools:[],metrics:{},result:null,source:'platform',profile:effective.phone.voice}
   const accepted=await q.query('insert into requests values ($1,$2) on conflict do nothing',[request,call.id])
   ensure(accepted.rowCount,'Попытка уже обработана',409)
   if(kind==='auto'&&c.paused){
@@ -103,10 +150,12 @@ async function openCall(launch:{id:string,abort:AbortController},campaignId:stri
    await put('campaigns',c,q)
   }
   person={...person,nextAction:undefined,lastCallId:call.id,attempts:kind==='due'?person.attempts+1:1,paused:kind==='once',status:'dialing',
-   scheduled:kind==='once'?person.scheduled:null,authorizedVersion:kind==='once'?undefined:c.version}
+   scheduled:kind==='once'&&!person.callbackJob&&!person.retryJob?person.scheduled:null,authorizedVersion:kind==='once'?undefined:c.version,
+   callbackJob:undefined,retryJob:undefined,stageOverride:stageForAttempt(person,call.id),
+   planOverride:kind==='once'&&!person.callbackJob&&!person.retryJob&&person.scheduled?call.id:undefined}
   await put('contacts',person,q);await put('calls',call,q)
   ensure(!launch.abort.signal.aborted,'Вызов отменён',409)
-  return {call,c,person,previous,speechkit}
+  return {call,c:{...c,config:effective},person,previous,speechkit}
  })
  const abort=launch.abort
  active={call:record.call,abort}
@@ -114,9 +163,10 @@ async function openCall(launch:{id:string,abort:AbortController},campaignId:stri
  return {id:record.call.id}
 }
 async function run({call,c,person,previous,speechkit}:{call:Call,c:Campaign,person:Contact,previous?:Call,speechkit:boolean},signal:AbortSignal){
- // Keep the published version intact. REST endpoints and after-call webhooks
- // are out of scope for a Yandex-only test. Local KB search remains available.
- const config=call.yandexOnly?{...c.config,tools:[]}:c.config
+ // No contact cards, supplier transcripts or tools are sent to GigaChat.
+ // Only generic examples from the approved index can supplement the script.
+ const textOnly=!!(call.giga||call.yandexOnly)
+ const config=call.giga?{...c.config,tools:[],knowledge:[]}:call.yandexOnly?{...c.config,tools:[]}:c.config
  let save=Promise.resolve()
  const inFlight=new Set<ReturnType<typeof executeTool>>()
  let endedAt:string|undefined
@@ -134,21 +184,37 @@ async function run({call,c,person,previous,speechkit}:{call:Call,c:Campaign,pers
   return write(async q=>{
    const current=await one('campaigns',c.id,q)
    if(current.version!==call.version)return false
+   if(call.callbackScheduled&&Date.now()>=Date.parse(call.callbackScheduled)+60_000)return false
    const rows=await all('contacts',q)
-   if(rows.some(x=>x.phone===destination&&x.result&&x.result.refusal!=='active'))return false
+   if(await blockedNumber(destination,q))return false
    const live=rows.find(x=>x.id===person.id)
    if(!live||live.phone!==destination||live.lastCallId!==call.id||
       live.paused!==person.paused||live.scheduled!==person.scheduled||
       live.authorizedVersion!==person.authorizedVersion)return false
+   if(call.retryOptIn&&(live.paused||live.planOverride||live.authorizedVersion!==call.version||
+      live.attempts!==person.attempts||live.attempts>config.phone.attempts||live.result?.conversationDeclined))return false
    // A single, explicitly confirmed internal test doesn't enable the scheduler.
    return !person.authorizedVersion||(!current.paused&&inWindow(config,new Date()))
   })
  }
  try{
-  const response=await dial({id:call.id,callerId:config.phone.callerId,voice:config.phone.voice??'marin',instructions:instructions(config,call.yandexOnly?undefined:previous,call.company),
+  // Use the same text-only policy for the stock procurement campaign on
+  // both engines. Never import an earlier supplier's terms into this test.
+  const guided=procurement(config)&&(textOnly||speechkit&&styleAvailable(c.config))
+  const lesson=guided&&textOnly&&styleAvailable(c.config)?await activeLesson(call):undefined
+  const situations=call.giga&&guided?situationGuide(c.config,lesson?.choose,true):undefined
+  const verifyRecipient=guided&&styleAvailable(c.config)
+  const voice=config.phone.voice
+  ensure(isCampaignVoice(voice)&&voice===call.profile,'Обновите голос в версии кампании.',409)
+  const response=await dial({id:call.id,callerId:config.phone.callerId,voice,
+   instructions:guided?yandexInstructions(config,call.giga?undefined:call.company):instructions(config,textOnly?undefined:previous,call.giga?undefined:call.company),
+   ...(call.giga?{giga:true}:{}),
    ...(speechkit?{speechkit:true}:{}),
    ...(call.yandexOnly?{yandexOnly:true}:{}),
-   ...(procurement(config)?{speechGuard:supplierSpeech,stopRequested:isDoNotCall}:{}),
+   ...(guided?{openingNotice:procurementOpening(c.config)}:{}),
+   ...(verifyRecipient?{verifyRecipient:true,localOpeningNotice:procurementOpening(c.config,call.company)}:{}),
+   ...(procurement(config)?{speechGuard:(phrase,user)=>supplierSpeech(phrase,user,voice),speechParts:readbackParts,stopRequested:isDoNotCall,endConversation,
+     ...(guided?{unavailableAction:unavailableMessenger,turnGuidance:procurementTurn,turnFocus:situations?.focus??conversationFor(c.config,lesson?.choose,!call.giga)}:{})}:{}),
    tools:toolDefs(config),recordingPath:audioPath(call),transcriptionHints:transcriptionHints(config),signal,
    onEvent(event,d){
     if(event==='end'){endedAt=typeof d.endedAt==='string'?d.endedAt:now();return}
@@ -165,7 +231,7 @@ async function run({call,c,person,previous,speechkit}:{call:Call,c:Campaign,pers
     persist()
    },
    async onTool(name,args,toolCallId){
-    if(call.yandexOnly&&name!=='search_kb')return {ok:false,error:'Внешние действия отключены'}
+    if(call.giga||call.yandexOnly&&name!=='search_kb')return {ok:false,error:'Внешние действия отключены'}
     if(!accepting||signal.aborted||config.tools.some(x=>x.name===name&&x.trigger==='after'))return {ok:false,error:'Операция недоступна'}
     const tool=config.tools.find(t=>t.enabled&&t.name===name)
     const transaction=tool&&tool.method!=='GET'
@@ -203,15 +269,17 @@ async function run({call,c,person,previous,speechkit}:{call:Call,c:Campaign,pers
   call.status=dropped?'answered':response.metrics.reason==='sip_rejected'?'rejected':response.status
   call.transcript=mergeLines(call.transcript,response.transcript)
   call.metrics=response.metrics
+  if(situations)Object.assign(call.metrics,situations.metrics())
+  if(lesson)Object.assign(call.metrics,{localModelVersion:lesson.version,localModelMatches:lesson.matches})
   if(dropped){call.metrics.sessionInterrupted=true;call.error='Связь прервалась. Сохранены полученные реплики.'}
-  if(call.profile==='elevenlabs'&&String(response.metrics.reason).startsWith('eleven_')){
-   call.error=response.metrics.reason==='eleven_unavailable'?elevenMissing:
-    'ElevenLabs не смог озвучить реплику. Проверьте подключение, доступ к голосу и остаток кредитов.'
+  if(String(response.metrics.reason).startsWith('omni_')){
+   call.error=response.metrics.reason==='omni_unavailable'?voiceMissing(voice):
+    'Прервалась озвучка голосом «'+voiceName(voice)+'». Проверьте OmniVoice на Mac.'
    if(call.status==='answered')call.metrics.sessionInterrupted=true
   }
-  if(call.profile==='omni'&&String(response.metrics.reason).startsWith('omni_')){
-   call.error=response.metrics.reason==='omni_unavailable'?omniMissing:
-    'Прервалась озвучка голосом «Локальный голос». Проверьте OmniVoice на Mac.'
+  if(call.giga&&String(response.metrics.reason).startsWith('giga')){
+   call.error=String(response.metrics.reason).startsWith('gigaam')?
+    'Не удалось обработать речь в GigaAM-v4 на Mac.':'GigaChat Pro недоступен. Проверьте проект и доступ к модели.'
    if(call.status==='answered')call.metrics.sessionInterrupted=true
   }
   if(call.yandexOnly&&String(response.metrics.reason).startsWith('yandex')){
@@ -221,7 +289,7 @@ async function run({call,c,person,previous,speechkit}:{call:Call,c:Campaign,pers
    if(call.status==='answered')call.metrics.sessionInterrupted=true
   }
   if(speechkit&&String(response.metrics.reason).startsWith('speechkit_')){
-   call.error=response.metrics.reason==='speechkit_unavailable'?'Проверьте настройку SpeechKit на Mac.':
+   call.error=response.metrics.reason==='speechkit_unavailable'?'Не удалось подключиться к SpeechKit. Набор отменён. Проверьте сеть и настройки SpeechKit на Mac.':
     'Прервалась обработка речи SpeechKit. Запись и доступный текст можно проверить в журнале.'
    if(call.status==='answered')call.metrics.sessionInterrupted=true
   }
@@ -239,13 +307,33 @@ async function run({call,c,person,previous,speechkit}:{call:Call,c:Campaign,pers
   if(call.status==='answered'){
     persist()
     await save
-    if(!signal.aborted)await recover(call,audioPath(call),signal)
-    persist()
-    // Analyze a completed snapshot, but keep the live record open until the
-    // final transaction so recovery can detect an interrupted analysis.
-    const key=call.yandexOnly || signal.aborted || !call.transcript.some(t=>t.speaker==='user') ? '' : analysisKey()
-    // The local fallback still detects a do-not-call request after manual stop.
-    call.result=checkedResult(call,await analyze(config,{...call,ended:endedAt},key,signal,r=>{call.analysis=r}))
+    const recovery=signal.aborted?Promise.resolve():recover(call,audioPath(call),signal)
+    if(call.yandexOnly&&call.yandexAnalysis){
+      // Only the original stream goes to Yandex. The verifier waits for
+      // recovery to flag missing speech before accepting any readback.
+      const report:Pick<Call,'analysis'>={}
+      const [attempt]=await Promise.all([
+        analyzeYandex(config,{...call,ended:endedAt},signal,r=>{report.analysis=r},recovery),recovery
+      ])
+      call.analysis=report.analysis
+      call.result=checkedResult(call,attempt)
+    }else if(call.giga&&!signal.aborted){
+      await recovery
+      persist()
+      // Processing stays local for both GigaChat routes. Use the exact
+      // published field schema, source lines and final media timestamps.
+      if(!signal.aborted){
+        const draft=await reviewRecording(config,{...call,ended:endedAt},audioPath(call),signal)
+        call.result=draft.result
+        call.analysis=draft.analysis
+      }
+      else call.result=recipientRefusal(config,call)??review('Вызов остановлен оператором')
+    }else{
+      await recovery
+      persist()
+      const key=textOnly || signal.aborted || !call.transcript.some(t=>t.speaker==='user') ? '' : analysisKey()
+      call.result=checkedResult(call,await analyze(config,{...call,ended:endedAt},key,signal,r=>{call.analysis=r}))
+    }
     call.analysisAt=now()
     if(signal.aborted&&call.result.refusal==='active')call.result=review('Вызов остановлен оператором')
   }
@@ -258,35 +346,48 @@ async function run({call,c,person,previous,speechkit}:{call:Call,c:Campaign,pers
     call.metrics.sessionInterrupted=true
     call.recording=existsSync(audioPath(call))
     call.transcriptState={...call.transcriptState,gaps:call.transcriptState?.gaps??[],complete:false}
-    call.result=review(call.error)
+    call.result=recipientRefusal(config,call)??review(call.error)
    }
  }
  call.ended=endedAt??now()
- if(!call.yandexOnly&&!signal.aborted&&call.transcriptState?.complete&&call.recording&&call.result?.action!=='manager_review' && call.status==='answered'&&call.transcript.some(t=>t.speaker==='user')&&['phone_closed','end_call','time_limit','silence_timeout'].includes(String(call.metrics.reason))){
+ if(call.result){
+   // Check the final transcript even when the generation, recording or
+   // post-call extractor was cancelled. No callback may trump a refusal.
+   const denial=recipientRefusal(config,call)
+   if(denial&&call.result.refusal==='active')call.result=denial
+   else call.result=signal.aborted?withConversationDecline(call,call.result):withCallback(config,call,call.result)
+ }
+ if(!textOnly&&!signal.aborted&&call.transcriptState?.complete&&call.recording&&call.result?.action!=='manager_review' && call.status==='answered'&&call.transcript.some(t=>t.speaker==='user')&&['phone_closed','end_call','time_limit','silence_timeout'].includes(String(call.metrics.reason))){
   try{call.tools.push(...await executeAfter(pool,config,call))}catch{call.error='Не удалось подтвердить webhook'}
  }
  await save
  await write(async q=>{
    const live=await one('contacts',person.id,q)
    await put('calls',call,q)
-   if(live.lastCallId!==call.id)return
-   const next=nextContact(config,live,call)
-   // A manually edited schedule is authoritative, even if it changed while a
-   // REST lookup or post-call analysis was running. Never re-arm it here.
-   if(live.paused && (live.scheduled!==null || !person.paused)){
-    next.scheduled=live.scheduled
-    if(live.nextAction)next.nextAction=live.nextAction
-    else if(live.scheduled)next.nextAction='schedule_date'
+   if(live.lastCallId!==call.id){
+     if(call.result&&call.result.refusal!=='active')await pauseNumber(call.phone,q)
+     return
    }
-   if(call.transcriptState&&!call.transcriptState.complete){next.scheduled=null;next.nextAction='manager_review';next.paused=true}
-   if(next.result&&next.result.refusal!=='active'){next.scheduled=null;next.nextAction='manager_review'}
-   if(signal.aborted||!live.authorizedVersion||live.paused||live.authorizedVersion!==(await one('campaigns',c.id,q)).version)next.paused=true
-   if(signal.aborted&&!live.scheduled){next.scheduled=null;next.nextAction='manager_review'}
+   const next=nextContact(config,live,call)
+   const manual=live.planOverride===call.id
+   if(call.transcriptState&&!call.transcriptState.complete)clearPlan(next)
+   if(!signal.aborted&&!manual){
+     const current=await one('campaigns',c.id,q)
+     const authorized=current.version===call.version&&
+       (!!call.callbackOptIn||!live.paused&&live.authorizedVersion===call.version&&!call.callbackFrom)
+     planCallback(config,next,call,authorized)
+     if(!next.callbackJob&&(!live.authorizedVersion||live.paused||live.authorizedVersion!==current.version))next.paused=true
+   }
+   if(signal.aborted)clearPlan(next)
+   if(manual){
+     next.scheduled=live.scheduled
+     next.nextAction=live.nextAction??(live.scheduled?'schedule_date':'manager_review')
+     next.paused=true
+   }
+   if(next.result&&(next.result.refusal!=='active'||next.result.conversationDeclined))clearPlan(next)
    if(next.paused)delete next.authorizedVersion
    await put('contacts',next,q)
-   if(call.result&&call.result.refusal!=='active'){
-    await q.query("update contacts set doc=(doc-'authorizedVersion') || jsonb_build_object('paused',true,'scheduled',null,'nextAction','manager_review') where doc->>'phone'=$1",[call.phone])
-   }
+   if(call.result&&call.result.refusal!=='active')await pauseNumber(call.phone,q)
  })
 }
 let scanning=false
@@ -297,10 +398,25 @@ export async function tick(){
   const due=(await pool.query("select doc from contacts where doc->>'paused'='false' and doc->>'scheduled' is not null and doc->>'phone'=$1 order by doc->>'scheduled'",[destination])).rows
   for(const row of due){
     const c=row.doc as Contact
-    if(!c.authorizedVersion||!c.scheduled||Date.parse(c.scheduled)>Date.now())continue
+    if(!c.authorizedVersion||!c.scheduled||Date.parse(c.scheduled)>Date.now()||c.result?.conversationDeclined)continue
+    if(await blockedNumber(c.phone))continue
     const campaign=await one('campaigns',c.campaignId)
+    if(c.callbackJob&&Date.now()>=Date.parse(c.scheduled)+60_000){
+      await write(async q=>{
+        const live=await one('contacts',c.id,q)
+        if(!live.paused&&live.scheduled===c.scheduled&&live.callbackJob?.callId===c.callbackJob?.callId&&live.callbackJob){
+          live.paused=true
+          live.callbackJob.hold='Время прошло. Требуется новое время.'
+          delete live.authorizedVersion
+          await put('contacts',live,q)
+        }
+      })
+      continue
+    }
     if(campaign.paused||campaign.version!==c.authorizedVersion||c.attempts>=campaign.config.phone.attempts)continue
-    if(voiceProblem(campaign.config.phone.voice,voiceStatus()))continue
+    const voices=voiceStatus()
+    if(voiceProblem(c.callbackJob?.voice??c.retryJob?.voice??campaign.config.phone.voice,voices))continue
+    if(c.retryJob&&(!voices.gigaChatConfigured||!(c.retryJob.route==='giga-speechkit'?voices.speechkitConfigured:voices.gigaamConfigured)))continue
     if(!inWindow(campaign.config,new Date()))continue
     if(!((await status()).registered))break
     await startCall(c.campaignId,c.id+'-'+c.scheduled,'due',c.authorizedVersion)

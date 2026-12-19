@@ -11,7 +11,15 @@ export const err=(e:unknown)=>e instanceof Error?e.message:'Ошибка под�
 export const uid=(prefix='v')=>prefix+'_'+crypto.randomUUID().slice(0,8)
 export const phases:Record<CallStatus,string>={answered:'Ответили',busy:'Занято',queued:'В очереди',ringing:'Идёт вызов',failed:'Ошибка',no_answer:'Нет ответа',rejected:'Вызов отклонён',dialing:'Набор'}
 export function pretty(d:string,zone?:string){return new Date(d).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:zone})}
-export function lineStatus(p:PhoneStatus){return !p.online?'АТС недоступна':p.busy?'Линия занята':p.registered?'Linphone на связи':'Linphone не в сети'}
+export const zoiperSetup='Если профиль стенда включён в Linphone, отключите его без удаления. Откройте Zoiper на iPhone в той же сети Wi-Fi, что и Mac.'
+export function sipClient(p:PhoneStatus){
+ return p.registered&&(p.client==='Zoiper'||p.client==='Linphone')?p.client:'SIP-телефон'
+}
+export function lineStatus(p:PhoneStatus){
+ if(!p.online)return p.registered||/голосовой сервер/i.test(p.detail)?'Голосовой сервер отключён':'АТС недоступна'
+ if(p.busy)return 'Линия занята'
+ return p.registered?sipClient(p)+' на связи':'SIP-телефон не в сети'
+}
 export function Dialog({title,children,onClose,wide=false,locked=false}:{title:string,children:ReactNode,onClose:()=>void,wide?:boolean,locked?:boolean}){
  const ref=useRef<HTMLDialogElement>(null)
  useEffect(()=>{const node=ref.current!;node.showModal();return()=>node.close()},[])

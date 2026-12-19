@@ -109,3 +109,11 @@ tokens.json
 !package-lock.json
 !tsconfig.json
 !tsconfig.*.json
+
+# Bundled campaign template, aggregate classifier and public TLS root
+!/platform/server/procurement.json
+!/platform/server/procurement-style.json
+!/sip-lab/voice/gigachat-root.pem
+# Public aggregate statistics used by the import tests
+!/platform/examples/stat-gov-kz-2026-12-01-table-1.csv
+!/platform/examples/stat-gov-kz-2026-12-01-table-1-import.csv

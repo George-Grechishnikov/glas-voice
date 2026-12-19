@@ -23,6 +23,11 @@
 .pos-contact b{display:block;font-weight:590;letter-spacing:-.025em}
 .pos-contact small,.pos-peek small{display:block;font-size:12px;margin-top:3px;line-height:1.4;color:var(--p-muted)}
 .pos-peek small,.pos-indicator.pos-check .pos-status{color:var(--warm)}
+.pos-peek small.pos-stated{color:var(--p-muted)}
+.pos-status .pos-unclear{color:var(--warm)}
+.pos-peek .pos-amount-label{margin:0 0 3px}
+.pos-rate .pos-preview{padding-bottom:0}
+.pos-rate>.pos-audio{margin:0 10px 8px}
 .pos-expand button{display:inline-grid;place-items:center;min-height:34px;width:34px;border-radius:50%;background:#f3f2ef}
 .pos-expand button:hover,.pos-expand button[aria-expanded=true]{background:#e8e7e2}
 .pos-name{display:none}
@@ -69,6 +74,7 @@
   .pos-overview:hover,.pos-indicator:hover,.pos-indicator.pos-selected{background:#fbfaf7}
 }
 @container(max-width:900px){
+  .pos-peek .pos-amount-label{display:none}
   .pos-table,.pos-table>tbody,.pos-expanded,.pos-expanded>td{display:block}
   .pos-table>thead,.pos-table>colgroup{display:none}
   .pos-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));position:relative;gap:14px 16px;padding:18px 20px}
@@ -76,6 +82,7 @@
   .pos-overview:not(:first-child){border-top:1px solid var(--p-line)}
   .pos-overview .pos-contact{grid-column:1/-1;padding:0 42px 12px 0;border-bottom:1px solid var(--p-line)}
   .pos-contact>button,.pos-preview{padding:0}
+  .pos-rate>.pos-audio{margin:0}
   .pos-contact>button{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
   .pos-contact small{margin:0}
   .pos-contact b{font-size:16px}
@@ -83,6 +90,7 @@
   .pos-wrap .pos-peek .pos-value{font-size:15px}
   .pos-overview .pos-expand{position:absolute;top:11px;right:13px}
   .pos-overview .is-quality{grid-column:span 2}
+  .pos-overview .is-quality.is-empty{display:none}
   .pos-drill{padding-inline:14px}
 }
 @container(max-width:660px){

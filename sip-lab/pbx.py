@@ -19,22 +19,32 @@ def secret(file,length):
         f.write_text(''.join(secrets.choice('abcdefghijkmnpqrstuvwxyz23456789') for _ in range(length)))
     return f.read_text().strip()
 
-def config(ip,net):
-    passwd=secret('password',14)
-    ami=secret('ami',40)
-    (D/'Подключение.txt').write_text(f"""Linphone на iPhone  •  Сторонний SIP-аккаунт
+def connection_card(ip,passwd):
+    (D/'Подключение.txt').write_text(f"""Zoiper на iPhone  •  Локальный SIP-аккаунт
+
+Настройки → Учётные записи → + → Есть аккаунт → Вручную → SIP
+
+Название аккаунта    Глас
+Домен (Host)          {ip}
 
 Имя пользователя     labuser
 Пароль                {passwd}
-Домен                 {ip}
-Транспорт             TCP
-Порт                  5060 (стандартный, вводить не нужно)
+Транспорт             TCP (Дополнительно → Сеть)
+Порт сервера          5060
 
-Оставьте поле идентификатора аутентификации пустым.
-Тот же Wi-Fi, разрешения «Локальная сеть» и «Микрофон».
-Оставьте Linphone открытым, пока идёт проверка.
+Имя для авторизации, если нужно, — labuser. Прокси не нужен.
+На iPhone и Mac должен быть один Wi-Fi.
+Разрешите Zoiper доступ к локальной сети и микрофону.
+Отключите аккаунт в Linphone, не удаляя его. Оставьте Zoiper открытым.
+На линии может быть только одно приложение. Для возврата отключите
+регистрацию в Zoiper и включите в Linphone тот же аккаунт.
 Только для этой АТС. Пароль не публикуйте.
 """)
+
+def config(ip,net):
+    passwd=secret('password',14)
+    ami=secret('ami',40)
+    connection_card(ip,passwd)
     return {
 'subnet':net,
 'pjsip.conf':f"""[global]

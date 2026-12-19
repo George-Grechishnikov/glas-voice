@@ -7,19 +7,16 @@ import { dirname, isAbsolute } from 'node:path'
 import { WebSocket } from 'ws'
 import { LocalPhone, callerId, extension, localToken } from '../../sip-lab/voice/local-ami.ts'
 import { conduct, connectCampaign, notify, type Options, type Result } from '../../sip-lab/voice/campaign.ts'
-import { elevenConfig } from '../../sip-lab/voice/eleven.ts'
 import { omniConfigured } from '../../sip-lab/voice/omni.ts'
+import { gigaChatConfigured } from '../../sip-lab/voice/gigachat.ts'
+import { gigaamConfigured } from '../../sip-lab/voice/gigaam.ts'
 import { speechkitConfigured } from '../../sip-lab/voice/speechkit.ts'
 import { yandexDialogConfigured } from '../../sip-lab/voice/yandex-dialog.ts'
-import type { PhoneStatus, VoiceStatus } from '../shared.ts'
+import { isCampaignVoice, type PhoneStatus, type VoiceStatus } from '../shared.ts'
 
 // Only report local configuration. Network authentication happens on the call path.
-function elevenConfigured(){
-  try { elevenConfig(); return true }
-  catch { return false }
-}
 export function voiceStatus():VoiceStatus {
-  return {elevenConfigured:elevenConfigured(),omniConfigured:omniConfigured(),speechkitConfigured:speechkitConfigured(),yandexDialogConfigured:yandexDialogConfigured()}
+  return {gigaamConfigured:gigaamConfigured(),gigaChatConfigured:gigaChatConfigured(),omniConfigured:omniConfigured('omni'),evaConfigured:omniConfigured('eva'),speechkitConfigured:speechkitConfigured(),yandexDialogConfigured:yandexDialogConfigured()}
 }
 
 let dialing = false
@@ -44,6 +41,7 @@ export async function phoneStatus():Promise<PhoneStatus> {
     await phone.login(false)
     const sip = await phone.state()
     status.registered = sip.registered
+    if(sip.registered)status.client=await phone.client()
     status.busy ||= sip.busy
     status.detail = 'Голосовой сервер недоступен'
     const live = await health()
@@ -145,9 +143,11 @@ function ring(phone:LocalPhone,tag:string,media:WebSocket,api:WebSocket,opts:Opt
 export async function dial(opts:Options,stillAuthorized:()=>Promise<boolean>):Promise<Result> {
   if(dialing) return notAnswered('line_busy','busy')
   if(opts.signal.aborted) return notAnswered('aborted')
-  if(opts.voice==='elevenlabs'&&!elevenConfigured())return notAnswered('eleven_unavailable')
-  if(opts.voice==='omni'&&!omniConfigured())return notAnswered('omni_unavailable')
-  if(opts.speechkit&&(opts.voice!=='omni'||!speechkitConfigured()))return notAnswered('speechkit_unavailable')
+  if(!isCampaignVoice(opts.voice)||!omniConfigured(opts.voice))return notAnswered('omni_unavailable')
+  if(opts.giga&&(opts.yandexOnly||opts.tools.length))return notAnswered('giga_route_conflict')
+  if(opts.giga&&!opts.speechkit&&!gigaamConfigured())return notAnswered('gigaam_unavailable')
+  if(opts.giga&&!gigaChatConfigured())return notAnswered('gigachat_unavailable')
+  if(opts.speechkit&&!speechkitConfigured())return notAnswered('speechkit_unavailable')
   if(opts.yandexOnly&&(!opts.speechkit||!yandexDialogConfigured()))return notAnswered('yandex_dialog_unavailable')
   if(!opts.id || opts.callerId!==callerId) return notAnswered('invalid_caller')
   if(!isAbsolute(opts.recordingPath)||existsSync(opts.recordingPath)) return notAnswered('invalid_recording_path')
@@ -167,27 +167,21 @@ export async function dial(opts:Options,stillAuthorized:()=>Promise<boolean>):Pr
     if(opts.signal.aborted) return notAnswered('aborted')
     // The local voice can take a minute to warm up. Do not spend that
     // time inside the media relay's 225 s reservation for a 3-minute call.
-    if(opts.voice==='omni'){
-      stage=opts.yandexOnly?'yandex_dialog_unavailable':'realtime_unavailable'
-      api=await connectCampaign(opts)
-      if(opts.signal.aborted) return notAnswered('aborted')
-      stage='voice_offline'
-      if((await health()).busy)return notAnswered('line_busy','busy')
-    }
+    stage=opts.giga?'gigachat_unavailable':opts.yandexOnly?'yandex_dialog_unavailable':'realtime_unavailable'
+    api=await connectCampaign(opts)
+    if(opts.signal.aborted) return notAnswered('aborted')
+    stage='voice_offline'
+    if((await health()).busy)return notAnswered('line_busy','busy')
     const tag=randomBytes(16).toString('hex')
     stage='media_reservation_failed'
     media=await reserve(tag,opts.signal)
     if(opts.signal.aborted) return notAnswered('aborted')
-    stage=opts.yandexOnly?'yandex_dialog_unavailable':'realtime_unavailable'
-    api??=await connectCampaign(opts)
     stage='ami_unavailable'
     const check=await phone.state()
     if(!check.registered) return notAnswered('sip_not_registered')
     if(check.busy) return notAnswered('line_busy','busy')
-    if(opts.voice==='omni'){
-      stage='authorization_changed'
-      if(!await stillAuthorized())return notAnswered(stage)
-    }
+    stage='authorization_changed'
+    if(!await stillAuthorized())return notAnswered(stage)
     stage='media_failed'
     const result=await ring(phone,tag,media,api,opts)
     if(result.status==='answered')Object.assign(result.metrics,phone.quality.metrics())
@@ -195,8 +189,8 @@ export async function dial(opts:Options,stillAuthorized:()=>Promise<boolean>):Pr
   } catch (e) {
     if(opts.signal.aborted)return notAnswered('aborted')
     if(e instanceof Error){
-      if(opts.voice==='elevenlabs'&&e.message==='eleven_unavailable')return notAnswered(e.message)
-      if(opts.voice==='omni'&&e.message.startsWith('omni_'))return notAnswered('omni_unavailable')
+      if(e.message.startsWith('omni_'))return notAnswered('omni_unavailable')
+      if(opts.giga&&e.message.startsWith('gigaam'))return notAnswered('gigaam_unavailable')
       if(opts.speechkit&&e.message.startsWith('speechkit_'))return notAnswered('speechkit_unavailable')
       if(opts.yandexOnly&&e.message.startsWith('yandex'))return notAnswered(
         e.message==='yandex_dialog_failed'?'yandex_dialog_failed':'yandex_dialog_unavailable')

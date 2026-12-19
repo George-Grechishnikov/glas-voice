@@ -78,7 +78,7 @@ class Requests:
             raise Cancelled()
 
 
-def serve(output, synthesize, rate, requests, engine):
+def serve(output, synthesize, rate, requests, engine, voice):
     from local_inference import Cancelled
 
     def send(message):
@@ -87,7 +87,7 @@ def serve(output, synthesize, rate, requests, engine):
 
     alaw(synthesize("Секунду, уточню информацию.", 8), rate)
     threading.Thread(target=requests.read, daemon=True).start()
-    send({"ready": True, "engine": engine})
+    send({"ready": True, "engine": engine, "voice": voice})
     while (request := requests.queue.get()) is not None:
         request_id = None
         try:
@@ -114,11 +114,43 @@ def serve(output, synthesize, rate, requests, engine):
         send(reply)
 
 
+def private_file(path):
+    if path.is_symlink() or not path.is_file():
+        return False
+    info = path.stat()
+    return info.st_uid == os.getuid() and info.st_nlink == 1 and not info.st_mode & 0o077
+
+
+def load_profile(voice):
+    # Never substitute the other speaker, including in offline previews.
+    directory, name, bot = {
+        "omni": (PRIVATE, "Локальный голос", "Глас"),
+        "eva": (PRIVATE / "eva", "Ева", "Ева"),
+    }[voice]
+    path = directory / "profile.json"
+    if directory.is_symlink() or not private_file(path) or path.stat().st_size > 16_384:
+        sys.exit("Личный профиль не настроен или доступен другим пользователям.")
+    profile = json.loads(path.read_text())
+    if profile.get("name") != name or profile.get("botName") != bot:
+        sys.exit("Выбран другой голос. Синтез отменён.")
+    if not isinstance(profile.get("transcript"), str) or not profile["transcript"].strip():
+        sys.exit("Для локального профиля нужна расшифровка.")
+    source = Path(profile["source"])
+    if voice == "eva" and (profile.get("local_audition_only") is not True or
+                           source != directory / "reference.wav" or not private_file(source)):
+        sys.exit("Нет закрытого локального образца Ева для пробы.")
+    if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != profile["sha256"]:
+        sys.exit("Исходная запись отсутствует или изменилась. Синтез отменён.")
+    return directory, profile, source
+
+
 def build():
     parser = argparse.ArgumentParser(description="Синтез речи на этом Mac без звонка")
     parser.add_argument("text", nargs="?", help="Пробная реплика без звонка.")
     parser.add_argument("--preview", metavar="TEXT", help="Сохранить пробную реплику.")
     parser.add_argument("--worker", action="store_true", help="Локальный протокол JSON Lines.")
+    parser.add_argument("--voice", choices=("omni", "eva"), default="omni",
+                        help="omni — Глас, eva — Ева.")
     args = parser.parse_args()
     os.umask(0o077)
     if sum((args.worker, args.preview is not None, args.text is not None)) != 1:
@@ -128,13 +160,7 @@ def build():
     output = worker_output() if args.worker else None
     if args.text is not None and not 1 <= len(args.text.strip()) <= 250:
         parser.error("Нужна реплика от 1 до 250 символов.")
-    path = PRIVATE / "profile.json"
-    if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid():
-        sys.exit("Личный профиль не настроен или доступен другим пользователям.")
-    profile = json.loads(path.read_text())
-    source = Path(profile["source"])
-    if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != profile["sha256"]:
-        sys.exit("Исходная запись отсутствует или изменилась. Синтез отменён.")
+    directory, profile, source = load_profile(args.voice)
     if not MODEL.is_dir():
         sys.exit("Не найден установленный снимок OmniVoice.")
 
@@ -151,8 +177,6 @@ def build():
                                        dtype=getattr(torch, tts_dtype_name(device)), local_files_only=True,
                                        load_asr=False, allow_tokenizer_fallback=False)
     rate = int(model.sampling_rate)
-    if not isinstance(profile["transcript"], str) or not profile["transcript"].strip():
-        sys.exit("Для локального профиля нужна расшифровка.")
     # Use the same decoded PCM16 reference as the original WAV-based CLI, but
     # never put a copy on disk. Keep only the reusable prompt in the worker.
     reference = subprocess.run(
@@ -193,6 +217,8 @@ def build():
         else:
             result = model.generate(text=text, language="ru", voice_clone_prompt=prompt,
                                     seed=profile["seed"], num_step=steps,
+                                    speed=profile.get("speed"), denoise=profile.get("denoise", True),
+                                    duration=profile.get("audition_duration") if text == profile.get("audition_text") else None,
                                     guidance_scale=profile["guidance"])[0]
             audio = result.detach().cpu().float().numpy().reshape(-1)
         if not (0.25 < len(audio) / rate < 40 and np.isfinite(audio).all() and np.abs(audio).max() > .03):
@@ -200,18 +226,18 @@ def build():
         return audio / max(1.0, float(np.abs(audio).max()))
 
     if args.worker:
-        return serve(output, synthesize, rate, requests, engine)
+        return serve(output, synthesize, rate, requests, engine, args.voice)
 
     start = time.monotonic()
     audio = synthesize(args.text, profile["steps"])
-    with tempfile.TemporaryDirectory(dir=PRIVATE) as tmp:
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
         sample = Path(tmp) / "preview.wav"
         with wave.open(str(sample), "wb") as w:
             w.setparams((1, 2, rate, 0, "NONE", ""))
             w.writeframes(np.rint(audio * 32767).astype("<i2").tobytes())
-        sample.replace(PRIVATE / "preview.wav")
+        sample.replace(directory / "preview.wav")
     print(f"Проба · {len(audio)/rate:.2f} с звука за {time.monotonic()-start:.2f} с")
-    print(PRIVATE / "preview.wav")
+    print(directory / "preview.wav")
 
 
 if __name__ == "__main__":

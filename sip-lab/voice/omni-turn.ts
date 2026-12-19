@@ -7,6 +7,9 @@ type TextEvent={output_index?:number,content_index?:number,delta?:string,text?:s
 type Output={type?:string,role?:string,content?:{type?:string,text?:string}[]}
 
 const clean=(text:string)=>text.replace(/[*_#`]+/gu,'').replace(/\s+/gu,' ').trim()
+// These trailing YandexGPT markers contain no sentence boundary, so they
+// stay buffered until done. Strip only the final suffix, never run it.
+const endCallSuffix=/(?:\[\s*end_?call(?:\s*\{\s*\})?\s*\]|\[TOOLCALLSTART\]\s*end_?call|(?:^|\s)end_?call\s*\{\s*\})\s*$/iu
 const lexical=/[\p{L}\p{N}]/u
 const maxText=1500
 const maxPhrase=250
@@ -41,6 +44,11 @@ export class OmniTurnText {
 
   constructor(emit:(phrase:string)=>void){this.emit=emit}
 
+  get onlyMarker(){
+    return this.pieces.size>0&&[...this.pieces.values()].every(p=>
+      p.done&&endCallSuffix.test(p.raw)&&!p.raw.replace(endCallSuffix,'').trim())
+  }
+
   text(event:TextEvent,final:boolean) {
     const key=(event.output_index??0)+':'+(event.content_index??0)
     let piece=this.pieces.get(key)
@@ -58,7 +66,7 @@ export class OmniTurnText {
     piece.done=final
     // output_text.done repeats the entire content. Never resubmit a phrase
     // or silently replace its text after it has already gone to the phone.
-    const all=clean(raw)
+    const all=clean(final?raw.replace(endCallSuffix,''):raw)
     if(!all.startsWith(piece.submitted))throw Error('omni_text_changed')
     let rest=all.slice(piece.submitted.length).trimStart()
     if(piece.submitted)rest=rest.replace(/^[!?»”").…\s]+/u,'')

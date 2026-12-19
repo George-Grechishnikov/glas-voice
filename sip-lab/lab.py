@@ -42,7 +42,7 @@ def start():
         pbx.build(ip,net)
         spawn('vm',pbx.qemu(ip))
     elif ip not in (D/'Подключение.txt').read_text():
-        raise SystemExit('Адрес Wi-Fi поменялся. Выполните stop, затем start и обновите домен в Linphone.')
+        raise SystemExit('Адрес Wi-Fi поменялся. Выполните stop, затем start и обновите домен в Zoiper.')
     if not running('voice'):
         if not Path('voice/node_modules/ws').exists():
             subprocess.check_call(['npm','ci','--ignore-scripts','--no-fund','--no-audit'],cwd='voice')

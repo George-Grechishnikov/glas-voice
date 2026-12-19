@@ -1,0 +1,2 @@
+# Preserve the exported spreadsheet bytes, including spaces in multiline cell values.
+platform/examples/stat-gov-kz-2026-12-01-table-1*.csv -text whitespace=-blank-at-eol,cr-at-eol

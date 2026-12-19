@@ -7,6 +7,7 @@ import { partKey } from './transcript.ts'
 // A streaming engine may have arbitrary packet boundaries.
 export type Synthesize = (hooks:{
   audio:(alaw:Buffer,phrase?:string)=>void, done:()=>void, error:(code:string)=>void
+  omitted?:()=>void
 }) => ElevenStream
 export function prepareEleven():Synthesize {
   // Snapshot both credentials before signalling the phone. No network or audio here.
@@ -22,6 +23,7 @@ type Hooks = {
   enqueue:(id:string,index:number,response:string)=>void
   audio:(id:string,index:number,data:Buffer,phrase?:string)=>void
   finish:(id:string,index:number,text:string)=>void
+  omitted?:(id:string,index:number)=>void
   fail:(reason:string)=>void
 }
 type Delta = {item_id:string,content_index:number,response_id:string,delta?:string,text?:string}
@@ -59,6 +61,13 @@ export class ElevenOutput {
       if(!part.stream){
         this.streams++
         part.stream=this.factory({
+          omitted:()=>{
+            if(!current())return
+            if(part.audio||!part.final||!this.hooks.omitted)return this.fail('omni_incomplete')
+            this.queue.delete(key)
+            this.hooks.omitted(part.id,part.index)
+            this.pump()
+          },
           audio:(data,phrase)=>{
             if(!current()||!data.length)return
             part.audio=true

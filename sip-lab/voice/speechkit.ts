@@ -3,6 +3,8 @@ import {existsSync, lstatSync} from 'node:fs'
 import {join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {pcma} from './pcma.ts'
+import {SttRescue,type LocalTranscript,type Standby} from './stt-rescue.ts'
+import type {SpeakerFocus} from './speaker-focus.ts'
 
 const runtime=join(import.meta.dirname,'../.runtime')
 const python=join(runtime,'stt-venv/bin/python')
@@ -19,11 +21,16 @@ const frame=160, packet=frame*2
 export const pauseMs=480
 export type SpeechEvents={
   start:(id:string,offset:number,onset:number)=>void,
+  frame?:(id:string,chunk:Buffer,audible:boolean,loud:boolean,peak:boolean)=>void,
+  confirmed?:(id:string)=>void,
   stop:(id:string,offset:number,lastSound:number)=>void,
-  final:(id:string,text:string)=>void, error:()=>void
+  lateEvidence?:(id:string,text:string)=>void,
+  final:(id:string,text:string,raw?:string)=>void, error:()=>void
 }
 type Packet={audio:string}|{eou:number,lastSample:number}|{finish:true}
+type FrameEvents=Pick<SpeechEvents,'start'|'confirmed'|'stop'|'frame'>&{quiet?:(id:string,received:number,expected:number)=>void}
 export type SttPort={
+  focus?:SpeakerFocus,
   listen:(events:SpeechEvents)=>void, push:(audio:Buffer)=>void, finish:()=>void, close:()=>void,
   metrics:()=>Record<string,number[]|string|number>
 }
@@ -36,13 +43,15 @@ export class SpeechFrames {
   private count=0
   private lastSound=0
   private open=false
+  private confirmed=false
+  private evidence:number[]=[]
   private partial=Buffer.alloc(0)
   private used=0
   private chunk=Buffer.alloc(packet*2)
   private emit:(message:Packet)=>void
-  private events:Pick<SpeechEvents,'start'|'stop'>
+  private events:FrameEvents
   private silence:number
-  constructor(emit:(message:Packet)=>void,events:Pick<SpeechEvents,'start'|'stop'>,silence=pauseMs){
+  constructor(emit:(message:Packet)=>void,events:FrameEvents,silence=pauseMs){
     this.emit=emit
     this.events=events
     this.silence=silence
@@ -75,14 +84,38 @@ export class SpeechFrames {
         power+=s*s
       }
       this.sent+=size
-      if(power>size*32768**2*10**(-43/10)){
+      const audible=power>size*32768**2*10**(-43/10)
+      if(audible){
         if(!this.open){
           this.open=true
+          this.confirmed=false
+          this.evidence.length=0
           const onset=(this.sent-size)/8
           this.events.start('stt_'+(++this.count),Math.max(0,onset-120),onset)
         }
         this.lastSound=this.sent
       }
+      const level=power/(size*32768**2)
+      const loud=size===frame&&level>=10**(-26/10),peak=size===frame&&level>=10**(-22/10)
+      if(this.open)this.events.frame?.('stt_'+this.count,data.subarray(i,i+size),audible,loud,peak)
+      // Separate recognition from barge-in. Count full, already VAD-filtered
+      // frames, including silence in the window. A single loud impulse
+      // cannot pull an RMS average over the threshold and stop playback.
+      if(this.open&&!this.confirmed&&this.events.confirmed&&size===frame){
+        this.evidence.push(peak?2:loud?1:0)
+        if(this.evidence.length>14)this.evidence.shift()
+        let voiced=0,peaks=0
+        for(const v of this.evidence){
+          if(v)voiced++
+          if(v===2)peaks++
+        }
+        if(voiced>=9&&peaks>=3){
+          this.confirmed=true
+          this.events.confirmed('stt_'+this.count)
+        }
+      }
+      if(this.open&&this.sent-this.lastSound===240*8&&this.silence>240)
+        this.events.quiet?.('stt_'+this.count,this.sent,this.lastSound+this.silence*8)
       if(this.open&&this.sent-this.lastSound>=this.silence*8)this.boundary()
       else if(this.used===packet)this.flush()
     }
@@ -96,10 +129,26 @@ export class SpeechFrames {
   }
 }
 
-export class SpeechKit implements SttPort {
-  private proc=spawn(python,['-IB',worker,'--worker'],{
-    stdio:['pipe','pipe','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'en_US.UTF-8'}
+function launchWorker(){
+  return spawn(python,['-IB',worker,'--worker'],{
+    stdio:['pipe','pipe','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'en_US.UTF-8',
+      // On this Mac gRPC's bundled DNS resolver stalled before opening TLS.
+      // Use the system resolver only for this process, before importing grpc.
+      GRPC_DNS_RESOLVER:'native'}
   })
+}
+type PendingFinal={
+  start:number,timeout:NodeJS.Timeout,
+  previewTimer?:NodeJS.Timeout,preview?:Promise<LocalTranscript>,recovered?:boolean
+}
+const previewAfterMs=400, standbyTimeoutMs=700, cloudOnlyTimeoutMs=4500
+
+export class SpeechKit implements SttPort {
+  focus?:SpeakerFocus
+  private proc:ReturnType<typeof launchWorker>
+  private rescue?:SttRescue
+  private readonly launched=performance.now()
+  private readyMs?:number
   private setup=Promise.withResolvers<void>()
   private started=false
   private closed=false
@@ -107,24 +156,30 @@ export class SpeechKit implements SttPort {
   private events?:SpeechEvents
   private beforeMedia?:()=>void
   private frames?:SpeechFrames
-  private queue=new Map<number,{start:number,timeout:NodeJS.Timeout}>()
+  private queue=new Map<number,PendingFinal>()
   private delays:number[]=[]
   private pauses:number[]=[]
   private cursorLag:number[]=[]
+  private cursorOverruns:number[]=[]
+  private lateTurns:number[]=[]
+  private lateAcks:number[]=[]
   private empty=0
   private uncertain=0
   private issue=''
-  private setupTimer=setTimeout(()=>this.fail(),14_000)
-  constructor(){
+  private setupTimer=setTimeout(()=>this.fail('stt_preflight_timeout'),14_000)
+  constructor(standby?:Standby,launch=launchWorker){
+    this.proc=launch()
+    if(standby)this.rescue=new SttRescue(standby)
     this.proc.on('error',()=>this.fail())
     this.proc.stdin.on('error',()=>this.fail())
     const input=createInterface({input:this.proc.stdout})
     input.on('line',line=>{
-      if(this.closed)return
+      if(this.closed||this.rescue?.active)return
       try{
         const e=JSON.parse(line)
         if(e.ready===true&&!this.started){
           clearTimeout(this.setupTimer)
+          this.readyMs=Math.round(performance.now()-this.launched)
           this.started=true
           return this.setup.resolve()
         }
@@ -133,20 +188,44 @@ export class SpeechKit implements SttPort {
         if(!item||this.queue.keys().next().value!==e.eou||
            typeof e.text!=='string'||e.text.length>8192||!this.events)return this.fail()
         clearTimeout(item.timeout)
+        clearTimeout(item.previewTimer)
         this.queue.delete(e.eou)
-        this.delays.push(Math.round(performance.now()-item.start))
-        this.cursorLag.push(Number.isSafeInteger(e.cursorLagMs)?e.cursorLagMs:0)
-        if(!e.text.trim())this.empty++
+        const crossed=e.uncertain&&Number.isSafeInteger(e.cursorOverrunMs)&&e.cursorOverrunMs>0
+        if(crossed)this.cursorOverruns.push(e.eou)
+        else{
+          this.delays.push(Math.round(performance.now()-item.start))
+          this.cursorLag.push(Number.isSafeInteger(e.cursorLagMs)?e.cursorLagMs:0)
+        }
+        const id='stt_'+e.eou,text=e.uncertain?'':e.text.trim()
+        if(!text)this.empty++
         if(e.uncertain)this.uncertain++
-        this.events.final('stt_'+e.eou,e.text.trim())
+        // A local result already owns this span. Advance the cloud cursor
+        // and retain a complete alternative solely for the post-call audit.
+        if(item.recovered){
+          if(!crossed)this.lateAcks.push(e.eou)
+          if(text)this.events.lateEvidence?.(id,text)
+          return
+        }
+        if(this.rescue)this.rescue.cloudFinal(id,text,this.events.final)
+        else this.events.final(id,text)
       }catch{this.fail('stt_protocol')}
     })
     this.proc.on('close',code=>{
-      if(!this.ending||code!==0||this.queue.size)this.fail()
+      if(this.closed||this.rescue?.active)return
+      if(!this.ending||code!==0||[...this.queue.values()].some(p=>!p.recovered))this.fail()
+      // A clean EOF can arrive while a per-turn rescue still owns the
+      // last span. An explicit close/abort still suppresses publication.
+      else if(this.rescue)void this.rescue.drain().then(()=>this.close())
       else this.close()
     })
   }
-  async prepare(){await this.setup.promise}
+  async prepare(){
+    // A standby must neither delay nor shorten the cloud handshake. Do not
+    // dial a SpeechKit call when only the offline recognizer is available.
+    void this.rescue?.prepare()
+    await Promise.all([this.setup.promise,this.focus?.prepare()])
+    if(this.closed)throw Error('speechkit_unavailable')
+  }
   onUnavailable(callback:()=>void){
     this.beforeMedia=callback
     if(this.closed)callback()
@@ -155,48 +234,113 @@ export class SpeechKit implements SttPort {
     this.beforeMedia=undefined
     if(!this.started||this.closed||this.frames)return events.error()
     this.events=events
+    // A late standby would be missing the beginning of the audio clock.
+    if(this.rescue&&!this.rescue.available){this.rescue.close();this.rescue=undefined}
     this.frames=new SpeechFrames(m=>this.send(m),{
-      start:events.start,stop:(id,offset,last)=>{
+      quiet:(id,received,end)=>this.rescue?.preview(id,received,end),
+      confirmed:events.confirmed,
+      frame:events.frame,
+      start:(id,offset,onset)=>{
+        this.rescue?.start(id,offset)
+        events.start(id,offset,onset)
+      },stop:(id,offset,last)=>{
         this.pauses.push(Math.round(offset-last))
         events.stop(id,offset,last)
+        this.rescue?.stop(id,offset)
       }
     })
   }
-  private send(message:Packet){
-    if(this.closed)return
+  private send(message:Packet|{covered:number}){
+    if(this.closed||this.rescue?.active)return
     if(this.proc.stdin.writableLength>32000)return this.fail()
-    if('eou' in message)this.queue.set(message.eou,{
-      start:performance.now(),timeout:setTimeout(()=>this.fail('stt_final_timeout'),4500)
-    })
+    if('eou' in message)this.waitForFinal(message.eou)
     this.proc.stdin.write(JSON.stringify(message)+'\n')
   }
-  push(data:Buffer){if(!this.closed&&!this.ending)this.frames?.push(data)}
+  private waitForFinal(id:number){
+    const standby=this.rescue?.available
+    const expire=()=>{
+      if(this.queue.get(id)===item)this.fail('stt_final_timeout')
+    }
+    const recover=(result:LocalTranscript)=>{
+      if(this.queue.get(id)!==item||!this.events||!this.rescue||!result.text)return
+      // Silence or assistant speech can last longer than the old 4.5 s
+      // watchdog. This turn already has a result. Keep its cursor until
+      // the next EOU can prove whether the stream is actually stalled.
+      clearTimeout(item.timeout)
+      item.recovered=true
+      item.preview=undefined
+      this.lateTurns.push(id)
+      this.rescue.lateFinal('stt_'+id,result,this.events.final)
+      if([...this.queue.values()].some(other=>other!==item&&other.recovered))
+        return this.fail('stt_final_timeout')
+      // Local IPC only. The worker must not expire a repaired turn while
+      // it is still receiving audio and no new final is due.
+      if(!this.ending)this.send({covered:id})
+    }
+    const item:PendingFinal={
+      start:performance.now(),timeout:setTimeout(()=>{
+        if(!item.preview)return expire()
+        // A late non-empty cloud final can still win while the standby is
+        // decoding or if it found no words. Bound the total wait to 1 s.
+        item.timeout=setTimeout(expire,standbyTimeoutMs-previewAfterMs)
+        void item.preview.then(recover,expire)
+      },standby?standbyTimeoutMs:cloudOnlyTimeoutMs)
+    }
+    if(standby)item.previewTimer=setTimeout(()=>{
+      if([...this.queue].find(([,pending])=>!pending.recovered)?.[0]===id)
+        item.preview=this.rescue?.delayedFinal('stt_'+id)
+    },previewAfterMs)
+    this.queue.set(id,item)
+  }
+  push(data:Buffer){
+    if(this.closed||this.ending||!this.frames)return
+    this.rescue?.append(data)
+    this.frames.push(data)
+    this.rescue?.consumed()
+  }
   finish(){
     if(this.closed||this.ending)return
     this.ending=true
     this.frames?.finish()
-    this.proc.stdin.end()
+    if(!this.rescue?.active)this.proc.stdin.end()
   }
   metrics():Record<string,number[]|number|string>{
-    return {speechkitFinalMs:this.delays,speechkitEndpointMs:this.pauses,
+    return {...this.focus?.stats(),speechkitFinalMs:this.delays,speechkitEndpointMs:this.pauses,
       speechkitCursorLagMs:this.cursorLag,speechkitEmpty:this.empty,speechkitUncertain:this.uncertain,
+      ...(this.cursorOverruns.length?{speechkitCursorOverrunTurns:this.cursorOverruns}:{}),
+      ...(this.lateTurns.length?{speechkitLateTurns:this.lateTurns,speechkitLateAcks:this.lateAcks}:{}),
+      ...this.rescue?.metrics(),...(this.readyMs!=null?{speechkitReadyMs:this.readyMs}:{}),
       ...(this.issue?{speechkitIssue:this.issue}:{})}
   }
   private fail(issue='stt_transport'){
-    if(this.closed)return
+    if(this.closed||this.rescue?.active)return
     this.issue=issue
+    // Keep the frame clock, unfinished utterance and current SIP channel.
+    // Retire the only cloud stream before accepting any local completion.
+    if(this.events&&this.rescue?.activate(this.events.final)){
+      this.closeCloud()
+      return
+    }
     this.close()
     if(this.events)this.events.error()
     else this.beforeMedia?.()
   }
   close(){
+    this.focus?.close()
     if(this.closed)return
     this.closed=true
+    this.rescue?.close()
+    this.closeCloud()
+  }
+  private closeCloud(){
     clearTimeout(this.setupTimer)
     if(!this.started)this.setup.reject(Error('speechkit_unavailable'))
-    for(const entry of this.queue.values())clearTimeout(entry.timeout)
+    for(const entry of this.queue.values()){
+      clearTimeout(entry.timeout)
+      clearTimeout(entry.previewTimer)
+    }
     this.queue.clear()
     this.proc.stdin.destroy()
-    if(this.proc.exitCode===null)this.proc.kill()
+    if(this.proc.exitCode===null&&!this.proc.killed)this.proc.kill()
   }
 }

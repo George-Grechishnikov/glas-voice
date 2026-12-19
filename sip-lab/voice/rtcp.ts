@@ -43,7 +43,7 @@ export class RtcpStats {
   private pbx=new Reception()
   accept(msg:Record<string,string>,channelId:string) {
     if(msg.Uniqueid!==channelId||!/^PJSIP\/labuser-[0-9a-f]+$/i.test(msg.Channel))return
-    // An RTCP report received from Linphone describes what Linphone heard.
+    // An RTCP report from the SIP client describes what the handset received.
     // A report sent by Asterisk describes reception at the PBX.
     if(msg.Event==='RTCPReceived')this.handset.add(msg)
     if(msg.Event==='RTCPSent')this.pbx.add(msg)

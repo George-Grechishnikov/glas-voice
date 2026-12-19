@@ -75,7 +75,8 @@
 .ph-dialog .field input{min-width:0;max-width:100%}
 .ph-actions{justify-content:flex-end}
 .ph-preview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.ph-preview>div{background:#f4f3f2;padding:11px;border-radius:12px;font-size:12px;color:#5e5d5d}
+.ph-preview>div{background:#f4f3f2;padding:10px clamp(6px,2vw,11px);border-radius:12px;font-size:12px;color:#5e5d5d}
+.ph-examples summary{cursor:pointer;font-weight:600;padding-block:5px}
 .ph-preview b{display:block;font-size:21px;color:#242423;line-height:1.4;margin-bottom:3px}
 .ph-sample{font-size:13px;color:#545453;padding-block:11px;border-bottom:1px solid var(--ph-line)}
 .ph-sample b{font-variant-numeric:tabular-nums}
@@ -123,7 +124,6 @@
  .ph-grid{grid-template-columns:minmax(0,1fr)}
  .ph-entry:not(.ph-head){display:flex;flex-direction:column;align-items:flex-start}
  .ph-entry .ph-plan{width:100%}
- .ph-preview{grid-template-columns:1fr}
  .ph-actions button{width:100%}
 }
 .ph-reveal{display:contents}

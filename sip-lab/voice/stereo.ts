@@ -1,9 +1,14 @@
+import {inputHoles} from './recording-holes.ts'
+export {inputHoles} from './recording-holes.ts'
 import { openSync, closeSync, writeFileSync, unlinkSync } from 'node:fs'
 import {open,lstat,type FileHandle} from 'node:fs/promises'
 import { VADMode, VADEvent } from '@ozymandiasthegreat/vad'
 import { VoiceDetector, pcma as table } from './pcma.ts'
 const RATE = 8000, ALIGN = 4, HEADER = 44, LIMIT = RATE * 181
+const jitterSamples = 40 * RATE / 1000
 export type Span={ms:number,endMs:number}
+
+
 
 async function writeAt(fd:FileHandle,data:Buffer,position:number){
   for(let offset=0;offset<data.length;){
@@ -20,6 +25,7 @@ export class Stereo {
   private end = [0,0]
   private received = 0
   private anchors:{offset:number,sample:number}[] = []
+  private arrivals:{offset:number,ms:number}[] = []
   private fd?:FileHandle
   private file?:string
   private writing:Promise<void>=Promise.resolve()
@@ -31,6 +37,7 @@ export class Stereo {
   get durationMs(){return Math.ceil(Math.max(...this.end)/8)}
   get inputEndMs(){return Math.ceil(this.end[0]/8)}
   get outputEndMs(){return Math.ceil(this.end[1]/8)}
+  get inputHoles(){return inputHoles(this.pcm.subarray(HEADER,HEADER+this.end[0]*ALIGN))}
 
   // Realtime counts *appended audio*, not elapsed time, and includes the
   // configured prefix in audio_start_ms. Preserve that prefix for seeking.
@@ -42,10 +49,20 @@ export class Stereo {
     if(anchor) return Math.round((anchor.sample+offset-anchor.offset)/8)
   }
 
+  // The WAV preserves contiguous media even if several packets arrive
+  // together. For interruption timing use the actual receipt of the packet
+  // containing the onset, before the microphone filter buffers the word.
+  inputArrival(offsetMs:number):number|undefined {
+    if(!Number.isFinite(offsetMs)||offsetMs<0)return
+    const offset=Math.round(offsetMs*8)
+    if(offset>=this.received)return
+    return this.arrivals.findLast(a=>a.offset<=offset)?.ms
+  }
+
   append(track: 0 | 1, bytes: Buffer, elapsedMs: number): number {
     const target = Math.round(elapsedMs * 8) - bytes.length
     const cursor = this.end[track]
-    const first = Math.min(LIMIT,target > cursor + 320 || !cursor ? Math.max(0,target) : cursor)
+    const first = Math.min(LIMIT,target > cursor + jitterSamples || !cursor ? Math.max(0,target) : cursor)
     const count = Math.min(LIMIT-first, bytes.length)
     if(count!==bytes.length) this.clipped=true
     // Either track may fill samples inside an earlier checkpoint, notably
@@ -53,6 +70,7 @@ export class Stereo {
     if(count) this.dirty=Math.min(this.dirty,HEADER+first*ALIGN)
     if(!track && count) {
       if(!this.received || first!==cursor) this.anchors.push({offset:this.received,sample:first})
+      if(this.arrivals.at(-1)?.ms!==elapsedMs)this.arrivals.push({offset:this.received,ms:elapsedMs})
       this.received+=count
     }
     for (let i=0; i<count; i++) {
@@ -183,5 +201,5 @@ export class Stereo {
     return true
   }
 
-  clear() { this.pcm.fill(0); this.anchors.length=0; this.received=0; this.end=[0,0] }
+  clear() { this.pcm.fill(0); this.anchors.length=0; this.arrivals.length=0; this.received=0; this.end=[0,0] }
 }

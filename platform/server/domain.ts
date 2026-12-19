@@ -3,7 +3,7 @@ import {z} from 'zod'
 import {parse} from 'csv-parse/sync'
 import {parsePhoneNumberFromString} from 'libphonenumber-js/max'
 import type {Action,Config,Contact,Call,Field,Stage,Result,Campaign} from '../shared.ts'
-import {campaignVoices,voiceProblem,type VoiceStatus} from '../shared.ts'
+import {campaignVoices,defaultVoice,isCampaignVoice,voiceProblem,type VoiceStatus,contactColumns,type ContactRow} from '../shared.ts'
 export const id=()=>randomUUID()
 export const now=()=>new Date().toISOString()
 export class Problem extends Error {
@@ -11,33 +11,52 @@ export class Problem extends Error {
   constructor(message:string,status=400){super(message);this.statusCode=status}
 }
 export function ensure(ok:unknown,msg:string,code=400):asserts ok {if(!ok)throw new Problem(msg,code)}
-export function ensureVoice(config:Config,status:VoiceStatus){
+export function ensureVoice(config:Config,status:VoiceStatus):asserts config is Config&{phone:{voice:typeof campaignVoices[number]}}{
  const message=voiceProblem(config.phone.voice,status)
  ensure(!message,message,409)
 }
 export function dialRequest(body:unknown){
  const b=z.strictObject({
   requestId:z.uuid(),version:z.number().int().positive(),consent:z.unknown().optional(),automatic:z.boolean(),
+  giga:z.boolean().default(false),retryConsent:z.uuid().optional(),callbackConsent:z.uuid().optional(),gigaConsent:z.uuid().optional(),gigaVoice:z.enum(campaignVoices).optional(),
   speechkit:z.boolean().default(false),speechkitConsent:z.uuid().optional(),
-  yandexOnly:z.boolean().default(false),yandexConsent:z.uuid().optional()
+  yandexOnly:z.boolean().default(false),yandexConsent:z.uuid().optional(),yandexAnalysisConsent:z.uuid().optional()
  }).parse(body)
  ensure(b.consent===true,b.automatic
   ?'Подтвердите согласие на звонок с повторами, запись разговора и оплату голосового сервиса.'
   :'Подтвердите согласие на один звонок, запись разговора и оплату голосового сервиса.')
+ // Retry consent is scoped to this batch, separately from a seller's
+ // requested callback. Reusing the one-shot route consent cannot start it.
+ ensure(b.giga&&b.automatic?b.retryConsent===b.requestId:b.retryConsent===undefined,
+  'Повторы при занятости или недозвоне требуют отдельного согласия для этого запуска GigaChat.')
+ ensure(b.giga?!b.yandexOnly&&b.gigaConsent===b.requestId&&isCampaignVoice(b.gigaVoice)
+  :b.gigaConsent===undefined&&b.gigaVoice===undefined,
+  'Подтвердите выбранный голос и передачу текста в GigaChat для этого запуска.')
+ ensure(b.callbackConsent===undefined||b.giga&&b.callbackConsent===b.requestId,
+  'Разрешение на один перезвон должно относиться к выбранному звонку GigaChat.')
  // Tie the separate acknowledgement to the existing one-use request ID.
- ensure(b.speechkit?!b.automatic&&b.speechkitConsent===b.requestId:b.speechkitConsent===undefined,
-  'Для SpeechKit подтвердите передачу данных и расходы на один тестовый звонок без повторов.')
+ ensure(b.speechkit?(!b.automatic||b.giga)&&b.speechkitConsent===b.requestId:b.speechkitConsent===undefined,
+  'Для SpeechKit подтвердите передачу данных и расходы для этого запуска.')
  ensure(b.yandexOnly?b.speechkit&&b.yandexConsent===b.requestId:b.yandexConsent===undefined,
   'Отдельно подтвердите использование YandexGPT и SpeechKit для этого звонка.')
+ ensure(b.yandexAnalysisConsent===undefined||b.yandexOnly&&b.yandexAnalysisConsent===b.requestId,
+  'Подтверждение разбора Яндексом должно относиться к этому звонку.')
  return b
 }
-export function ensureSpeechkit(config:Config,status:VoiceStatus,kind:'once'|'auto'|'due',yandexOnly=false){
- ensure(kind==='once'&&config.phone.voice==='omni','SpeechKit доступен только для одного тестового звонка с Гласом.',409)
+export function ensureSpeechkit(config:Config,status:VoiceStatus,kind:'once'|'auto'|'due',yandexOnly=false,callback=false,retry=false){
+ ensure((kind==='once'||!yandexOnly&&(kind==='due'&&callback||retry))&&isCampaignVoice(config.phone.voice),'Проверьте выбранный голос и разрешение на звонок через SpeechKit.',409)
  ensure(status.speechkitConfigured,'Проверьте настройку SpeechKit на Mac.',409)
  if(yandexOnly)ensure(status.yandexDialogConfigured,'Проверьте настройку YandexGPT на Mac.',409)
 }
-export function allowCloudAnalysis(call:Pick<Call,'yandexOnly'>){
- ensure(!call.yandexOnly,'Для этого звонка доступна только локальная проверка. Облачный переразбор отключён.',409)
+export function ensureGiga(status:VoiceStatus,kind:'once'|'auto'|'due',speechkit=false,callback=false,retry=false){
+ ensure(kind==='once'||kind==='due'&&callback||retry,'Для автоматического звонка GigaChat нужно отдельное разрешение.',409)
+ if(speechkit)ensure(status.speechkitConfigured,'Проверьте настройку SpeechKit на Mac.',409)
+ else ensure(status.gigaamConfigured,'Проверьте установку локальной модели GigaAM-v4.',409)
+ ensure(status.gigaChatConfigured,'Для подключения откройте «Настроить GigaChat.command» на Mac.',409)
+}
+export function allowCloudAnalysis(call:Pick<Call,'yandexOnly'|'giga'>,provider:'openai'|'yandex'='openai'){
+ ensure(!call.giga,'Для пробы с GigaChat доступна только локальная проверка.',409)
+ ensure(!!call.yandexOnly===(provider==='yandex'),'Провайдер разбора не совпадает с выбранным для этого разговора.',409)
 }
 const key=z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,62}$/)
 const hour=z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
@@ -75,7 +94,7 @@ function configSchema(publish:boolean) {
   })).max(64),
   knowledge:knowledgeSchema,
   phone:z.object({
-   adapter:z.literal('sip-lab'),voice:z.enum(campaignVoices).optional(),callerId:z.string().trim().min(1).max(200),
+   adapter:z.literal('sip-lab'),voice:publish?z.enum(campaignVoices):z.enum(campaignVoices).optional(),callerId:z.string().trim().min(1).max(200),
    timezone:z.string().trim().min(1).max(200),start:clock,end:clock,evening:clock,
    attempts:z.number().int().min(publish?1:0).max(10),interval:z.number().int().min(publish?1:0).max(43200)
   })
@@ -121,7 +140,7 @@ export function agro():Config {
   fields:[field('culture','Культура'),field('volume','Объём, т','number'),field('price','Цена, ₽/т','number'),field('vat','НДС'),field('quality','Качество'),field('shipping','Отгрузка'),{id:'sale_date',scope:'contact',label:'Срок продажи',type:'date',required:false}],
   stages:[stage('nontarget','Нецелевой','Хозяйство не производит и не продаёт сельхозпродукцию.'),stage('empty','Целевой без товара','Продукции сейчас нет, срок продажи неизвестен.'),stage('later','Будет продавать позже','Продажа ожидается после уборки или в названную дату.'),stage('evening','Перезвонить вечером','Собеседник попросил перезвонить вечером.'),stage('offer','Есть товар — узнаём цены','Продавец сообщил, что продукция есть. Собрать условия по каждой позиции.')],
   rules:[{id:'check_price',field:'price',op:'empty',value:'',stageId:'offer',action:'manager_review'}],
-  tools:[],knowledge:[],phone:{adapter:'sip-lab',callerId:'robot',timezone:'Europe/Moscow',start:'09:00',end:'20:00',attempts:3,interval:60,evening:'18:30'}
+  tools:[],knowledge:[],phone:{adapter:'sip-lab',voice:defaultVoice,callerId:'robot',timezone:'Europe/Moscow',start:'09:00',end:'20:00',attempts:3,interval:60,evening:'18:30'}
  }
 }
 export function campaign(config:Config,version=1):Campaign{
@@ -131,29 +150,66 @@ export function campaign(config:Config,version=1):Campaign{
 export function contact(campaignId:string,company:string,phone:string):Contact{
  return {id:id(),campaignId,company,phone,status:'queued',attempts:0,scheduled:null,result:null,lastCallId:null,paused:true}
 }
-export function readContacts(csv:string,campaignId:string,existing:string[]) {
- const clean=csv.replace(/^\ufeff/,'').trim()
- const first=clean.split(/\r?\n/,1)[0]
+function csvContacts(csv:string):ContactRow[] {
+ const clean=csv.replace(/^\ufeff/,'')
+ const first=clean.trimStart().split(/\r?\n/,1)[0]
  const delimiter=[';',',','\t'].sort((a,b)=>first.split(b).length-first.split(a).length)[0]
+ const lines:number[]=[]
  let rows:string[][]
- try{rows=parse(clean,{delimiter,skip_empty_lines:true,trim:true,to_line:20002})}
+ try{rows=parse(clean,{delimiter,skip_empty_lines:true,trim:true,to:20002,
+  on_record(record,context){lines.push(context.lines);return record}})}
  catch{throw new Problem('Не удалось разобрать CSV. Проверьте разделители и кавычки.')}
  ensure(rows.length>=2&&rows.length<=20001,'В CSV нужна строка заголовков и от 1 до 20 000 контактов')
- const head=rows.shift()!.map(s=>s.toLowerCase().trim())
- const p=head.findIndex(s=>['номер','телефон','phone','номер телефона','mobile','телефонный номер'].includes(s))
- const company=head.findIndex(s=>['имя','предприятие','организация','название','компания','company','name'].includes(s))
- ensure(p>=0,'В CSV нет столбца «Телефон» или phone')
- const seen=new Set(existing), contacts:Contact[]=[], invalid:number[]=[]
- let duplicates=0
- rows.forEach((row,i)=>{
-  const raw=row[p]?.trim()||''
-  const number=parsePhoneNumberFromString(raw,{defaultCountry:'RU',extract:false})
-  if(!number?.isValid() || number.ext) {invalid.push(i+2);return}
-  if(seen.has(number.number)){duplicates++;return}
-  seen.add(number.number)
-  contacts.push(contact(campaignId,row[company]?.trim().slice(0,200)||'',number.number))
+ const {phones,name}=contactColumns(rows.shift()!.entries())
+ ensure(phones.length,'В CSV нет столбца «Телефон» или phone')
+ ensure(phones.length<=20,'В таблице больше 20 столбцов с телефонами')
+ return rows.map((record,i)=>({
+  line:lines[i+1],name:name===undefined?'':record[name],phones:phones.map(i=>record[i].trim()).filter(Boolean)
+ }))
+}
+
+export function readContacts(source:string|ContactRow[],campaignId:string,existing:string[]) {
+ const rows=typeof source==='string'?csvContacts(source):source
+ const seen=new Set(existing),contacts:Contact[]=[],invalid=new Set<number>()
+ const owners=new Map<string,{name:string,lines:Set<number>,conflict:boolean}>()
+ const normalized=rows.map(({name,line,phones})=>{
+  const valid:string[]=[]
+  const identity=name.trim().toLowerCase().replace(/\s+/gu,' ')
+  if(!phones.length)invalid.add(line)
+  for(const raw of phones){
+   const number=parsePhoneNumberFromString(raw.trim(),{defaultCountry:'RU',extract:false})
+   if(!number?.isValid()||number.ext){invalid.add(line);continue}
+   const phone=number.number
+   valid.push(phone)
+   const owner=owners.get(phone)
+   if(!owner)owners.set(phone,{name:identity,lines:new Set([line]),conflict:false})
+   else{
+    owner.lines.add(line)
+    if(identity!==owner.name)owner.conflict=true
+   }
+  }
+  return {name,valid}
  })
- return {contacts,duplicates,invalid}
+ // Check the whole file before assigning a number. A shared phone must
+ // never be attached to a person simply because they appeared first.
+ const conflicts=[...owners.values()].filter(o=>o.conflict).map(o=>[...o.lines])
+ let duplicates=0,numbers=0
+ for(const {name,valid} of normalized){
+  const available:string[]=[]
+  for(const phone of valid){
+   if(owners.get(phone)!.conflict)continue
+   if(seen.has(phone)){duplicates++;continue}
+   seen.add(phone)
+   available.push(phone)
+  }
+  if(!available.length)continue
+  const person=contact(campaignId,name.trim().slice(0,200),available[0])
+  // Extra numbers are reference data, never separate jobs.
+  if(available.length>1)person.alternatePhones=available.slice(1)
+  numbers+=available.length
+  contacts.push(person)
+ }
+ return {contacts,numbers,duplicates,invalid:[...invalid],conflicts}
 }
 export function inWindow(config:Config,time:Date){
  const {start,end,timezone}=config.phone
@@ -172,20 +228,63 @@ export function nextWindow(c:Config,from:Date){
  throw new Problem('Не найдено ближайшее рабочее окно')
 }
 export function review(reason:string):Result{return {action:'manager_review',refusal:'active',reason,stageId:null,callbackAt:null,fields:{},items:[]}}
+// The manager's stage belongs to the contact. Bind it to a new attempt
+// without treating a ring, busy signal or broken connection as a new deal.
+export function stageForAttempt(person:Contact,callId:string){
+ const manual=person.stageOverride
+ return manual&&manual.callId===person.lastCallId?{...manual,callId}:undefined
+}
+// An unanswered attempt carries no new business facts. Retry authorization
+// is independent of the last conversation and of any requested callback.
+export function gigaRetry(c:Config,person:Contact,call:Call):Contact['retryJob']{
+ if(!call.giga||call.retryOptIn!==true||call.callbackFrom||call.yandexOnly||call.source!=='platform'||
+    call.status!=='busy'&&call.status!=='no_answer'||!isCampaignVoice(call.profile)||!call.ended||
+    call.error||call.result||call.metrics.sessionInterrupted||call.transcript.length||
+    person.id!==call.contactId||person.campaignId!==call.campaignId||person.lastCallId!==call.id||
+    person.phone!=='sip:labuser'||person.phone!==call.phone||person.paused||person.planOverride||
+    person.callbackJob||person.authorizedVersion!==call.version||!call.version||
+    person.attempts<1||person.attempts>=c.phone.attempts||
+    person.result&&(person.result.refusal!=='active'||person.result.conversationDeclined))return
+ const ended=Date.parse(call.ended)
+ if(!Number.isFinite(ended))return
+ const scheduled=nextWindow(c,new Date(ended+c.phone.interval*60_000))
+ return {callId:call.id,voice:call.profile,route:call.gigaSpeechkit?'giga-speechkit':'giga',scheduled}
+}
 export function nextContact(c:Config,person:Contact,call:Call):Contact{
  // The contact owns the next step. A missed attempt must not replace the
  // last conversation or relabel its original decision and sources.
  const answered=call.status==='answered' ? call.result : null
- const result=answered??person.result
+ const conversation=call.status==='answered'&&(
+   call.transcript.some(l=>l.speaker==='user'&&l.source!=='local'&&l.text.trim())||
+   !!answered&&(answered.refusal!=='active'||answered.conversationDeclined))
+ const result=conversation?answered??person.result:person.result??answered
  let nextAction:Action=call.status==='busy'||call.status==='no_answer' ? 'retry' : answered?.action??'manager_review'
- let scheduled:string|null=null
- if(call.yandexOnly||result && result.refusal!=='active')nextAction='manager_review'
+ const retryJob=gigaRetry(c,person,call)
+ let scheduled:string|null=retryJob?.scheduled??null
+ if(retryJob)nextAction='retry'
+ else if(result && (result.refusal!=='active'||result.conversationDeclined))nextAction='manager_review'
+ else if(call.giga||call.yandexOnly){
+   // Only planCallback may authorize an appointment. A fully checked
+   // conversation can finish without a callback or another review task.
+   nextAction=conversation&&answered?.action==='complete'?'complete':'manager_review'
+ }
  else if(nextAction==='retry'||nextAction==='schedule_date'||nextAction==='callback_evening'){
    if(person.attempts>=c.phone.attempts)nextAction='manager_review'
    else if(nextAction==='retry')scheduled=nextWindow(c,new Date(Date.now()+c.phone.interval*60_000))
-   else if(answered?.callbackAt && Date.parse(answered.callbackAt)>Date.now())scheduled=nextWindow(c,new Date(answered.callbackAt))
+   // Only planCallback may schedule a requested time, without rounding it to a different day.
    else nextAction='manager_review'
  }
  const paused=person.paused||!scheduled||!person.authorizedVersion||person.phone!=='sip:labuser'
- return {...person,status:call.status,lastCallId:call.id,result,nextAction,scheduled,paused}
+ const next={...person,status:call.status,lastCallId:call.id,result,nextAction,scheduled,paused}
+ if(conversation){
+   delete next.stageOverride
+   delete next.stageUpdatedAt
+ }else if(person.stageOverride)next.stageOverride=stageForAttempt(person,call.id)
+ if(retryJob)next.retryJob=retryJob
+ else delete next.retryJob
+ if(result&&(result.refusal!=='active'||result.conversationDeclined)){
+   delete next.authorizedVersion
+   delete next.callbackJob
+ }
+ return next
 }

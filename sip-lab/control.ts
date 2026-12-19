@@ -5,15 +5,17 @@ import {readFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {join} from 'node:path'
+import {voiceLabels} from './voice/local-profile.ts'
 import {profileOf} from './voice/profiles.ts'
 import {directChannelId} from './voice/rtcp.ts'
+import {LocalPhone} from './voice/local-ami.ts'
 const task=process.argv[2]??'status'
 const profile=profileOf(process.argv[3])
 if(process.argv.length>4 || (process.argv[3]!==undefined && !['probe','realtime'].includes(task)))throw Error('Unexpected argument')
 const amiKey=readFileSync(join(import.meta.dirname,'.runtime/ami'),'utf8').trim()
 const socket=createConnection({host:'127.0.0.1',port:15038})
-// Session setup can take up to 12 seconds before the next AMI command.
-socket.setTimeout(profile==='omni'?100_000:20_000,()=>socket.destroy())
+// Allow time for the local model to warm up before the next AMI command.
+socket.setTimeout(100_000,()=>socket.destroy())
 socket.on('error',()=>waiter?.())
 let buffer=''
 let inbox:string[]=[]
@@ -54,13 +56,13 @@ async function health(){
 async function realtime(action:'prepare'|'probe'|'disarm'|'bridge'|'echo'){
  const token=readFileSync(join(import.meta.dirname,'.runtime/voice-control'),'utf8').trim()
  const res=await fetch('http://127.0.0.1:8787/'+action,{method:'POST',
-   headers:{Authorization:'Bearer '+token,'X-Voice-Profile':profile},redirect:'error',signal:AbortSignal.timeout(profile==='omni'?92_000:14_000)})
+   headers:{Authorization:'Bearer '+token,'X-Voice-Profile':profile},redirect:'error',signal:AbortSignal.timeout(92_000)})
  const result=await res.text()
  if(!res.ok)throw Error('Realtime unavailable: '+result)
  if(action==='disarm')return
  const settings=JSON.parse(result)
  if(settings.profile!==profile||typeof settings.pcm!=='boolean')throw Error('Voice profile mismatch')
- if(action==='prepare'||action==='probe')console.log('Realtime ready:',settings.model,profile==='omni'?'Локальный голос':settings.voice,profile)
+ if(action==='prepare'||action==='probe')console.log('Realtime ready:',settings.model,voiceLabels[profile],profile)
  if(action==='probe')return
  if(typeof settings.tag!=='string'||!/^[a-f0-9]{32}$/.test(settings.tag))throw Error('Missing media reservation')
  return {suffix:'v(calltag='+settings.tag+')',pcm:settings.pcm as boolean,channelId:directChannelId(settings.tag)}
@@ -72,8 +74,14 @@ async function run(){
  const ready=/Contact:\s+labuser\/sip:.*\bAvail\b/i.test(contacts)
  if(task==='probe')return realtime('probe')
  if(task==='status'||task==='check'){
-    console.log(contacts)
     console.log('Registered:',ready)
+    if(ready){
+      const phone=new LocalPhone()
+      try{
+        await phone.login(false)
+        console.log('SIP client:',await phone.client())
+      }finally{await phone.close()}
+    }
     if(task==='check'){
       for(const q of ['core show version','pjsip show transports','module show like chan_websocket','module show like res_pjsip_registrar','module show like res_pjsip_authenticator_digest','core show channels count'])console.log(await cli(q))
       await health()
@@ -92,7 +100,7 @@ async function run(){
     return
  }
  if(!['call','realtime'].includes(task))throw Error('Usage: node control.ts status|check|bridge|bridge-rt|probe|call|realtime')
- if(!ready)throw Error('Linphone is not registered or unreachable. No call placed.')
+ if(!ready)throw Error('Open Zoiper on your iPhone. The SIP line is offline. No call placed.')
  await health()
  if(!/^0 active channels/m.test(await cli('core show channels count')))throw Error('Already busy')
  // One explicit call, only to the authenticated SIP extension.
@@ -101,7 +109,7 @@ async function run(){
  const options=task==='call'?'c(slin16)':path.pcm?'c(slin16)f(json)':'c(alaw)'
  try {
    if(!/^0 active channels/m.test(await cli('core show channels count')))throw Error('Already busy')
-   if(!/Contact:\s+labuser\/sip:.*\bAvail\b/i.test(await cli('pjsip show contacts')))throw Error('Linphone offline')
+   if(!/Contact:\s+labuser\/sip:.*\bAvail\b/i.test(await cli('pjsip show contacts')))throw Error('SIP client offline')
    console.log(await request('Originate',{Channel:'PJSIP/labuser',ChannelId:path.channelId,Application:'Dial',
      Data:'WebSocket/voice/'+options+path.suffix+',10,S('+(task==='call'?60:178)+')',CallerID:'Voice Lab <robot>',Timeout:'30000',Async:'true'}))
  } catch(e) { await realtime('disarm');throw e }

@@ -1,4 +1,4 @@
 {
  "compilerOptions":{"target":"ES2024","module":"ESNext","moduleResolution":"bundler","types":["node","vite/client"],"jsx":"react-jsx","strict":true,"allowImportingTsExtensions":true,"erasableSyntaxOnly":true,"skipLibCheck":true,"noEmit":true},
- "include":["shared.ts","src","server","tests","scripts/check-input.ts"]
+ "include":["shared.ts","src","server","tests","scripts/*.ts"]
 }

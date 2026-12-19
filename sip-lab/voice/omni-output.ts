@@ -9,7 +9,9 @@ export function singleQuestion(adapt:(s:string)=>string){
   return (raw:string)=>{
     if(asked)return ''
     const spoken=adapt(raw)
-    if(/^(?:хорошо|отлично|понял|спасибо)(?:, (?:спасибо(?: за уточнение)?|понял|извините|я уточню|уточнение понятно[е]?))?[.!]$/iu.test(spoken))return ''
+    // An intentional replacement can itself be a complete short answer.
+    // Restoring the original fallback in that case would undo the guard.
+    if(spoken===raw&&/^(?:хорошо|отлично|поняла?|спасибо(?: за уточнение)?)(?:, (?:спасибо(?: за уточнение)?|поняла?|извините|я уточню|уточнение понятно[е]?))?[.!]$/iu.test(spoken))return ''
     if((spoken.includes('?')&&!/на чём я остановил/iu.test(spoken))||
       spoken!==raw&&/передам условия на расчёт/iu.test(spoken))asked=true
     return spoken
@@ -18,7 +20,8 @@ export function singleQuestion(adapt:(s:string)=>string){
 
 // Match the campaign's existing text-to-PCMA interface. One content part
 // may contain several full sentences. Play each as soon as it is ready.
-export function localOutput(local:Pick<OmniVoice,'render'|'cancelPending'>,guard?:()=>((s:string)=>string)):Synthesize {
+export function localOutput(local:Pick<OmniVoice,'render'|'cancelPending'>,guard?:()=>((s:string)=>string|null),
+  parts?:(phrase:string)=>string[]):Synthesize {
   return hooks=>{
     let closed=false,finished=false
     const current=()=>!closed
@@ -30,7 +33,7 @@ export function localOutput(local:Pick<OmniVoice,'render'|'cancelPending'>,guard
       hooks.error('omni_synthesis_failed')
     }
     const choose=guard?.()
-    let last='',submitted=false
+    let last='',submitted=false,blocked=false
     const render=(phrase:string)=>{
       submitted=true
       chain=chain.then(async()=>{
@@ -44,7 +47,8 @@ export function localOutput(local:Pick<OmniVoice,'render'|'cancelPending'>,guard
     const parser=new OmniTurnText(raw=>{
       last=raw
       const phrase=choose?choose(raw):raw
-      if(phrase)render(phrase)
+      if(phrase===null)blocked=true
+      if(phrase)for(const part of parts?.(phrase)??[phrase])render(part)
     })
     return {
       write(delta){
@@ -55,7 +59,16 @@ export function localOutput(local:Pick<OmniVoice,'render'|'cancelPending'>,guard
         finished=true
         try{
           parser.text({},true)
-          parser.complete()
+          if(parser.onlyMarker)blocked=true
+          else parser.complete()
+          // A deliberately removed introduction must never be restored by
+          // the fallback for a standalone short acknowledgement.
+          if(!submitted&&blocked){
+            // The dialogue adapter commits its history after text.done.
+            // Retire the omitted message only once that commit has run.
+            queueMicrotask(()=>{if(!closed){closed=true;hooks.omitted?.()}})
+            return
+          }
           if(!submitted&&last)render(last)
           void chain.then(()=>{if(!closed){closed=true;hooks.done()}})
         }catch{fail()}

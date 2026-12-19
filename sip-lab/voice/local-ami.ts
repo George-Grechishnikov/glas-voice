@@ -7,6 +7,15 @@ import { directChannelId, RtcpStats } from './rtcp.ts'
 export const callerId = 'robot'
 export const extension = 'labuser'
 type Message = Record<string, string>
+export type SipClient='Zoiper'|'Linphone'|'SIP'
+
+// User-Agent is self-reported. Only expose the product label, never the
+// contact URI, device/version string or other REGISTER fields to the UI.
+export function sipClient(userAgent:string):SipClient{
+  if(/\bzoiper/i.test(userAgent))return 'Zoiper'
+  if(/\b(?:lib)?linphone/i.test(userAgent))return 'Linphone'
+  return 'SIP'
+}
 
 export function localToken(file: 'ami' | 'voice-control') {
   const path = join(import.meta.dirname, '..', '.runtime', file)
@@ -21,7 +30,7 @@ export function localToken(file: 'ami' | 'voice-control') {
 // User-supplied campaign values and API traffic never become origination arguments.
 export class LocalPhone {
   private socket = createConnection({host:'127.0.0.1', port:15038})
-  private pending = new Map<string, { resolve:(text:string)=>void, reject:()=>void }>()
+  private pending = new Map<string, { resolve:(text:string)=>void, reject:()=>void, contact?:(m:Message)=>void }>()
   private buffer = ''
   private action = randomUUID()
   private channelId = randomUUID()
@@ -59,10 +68,15 @@ export class LocalPhone {
           const index = line.indexOf(': ')
           if (index >= 0) msg[line.slice(0,index)] = line.slice(index+2)
         }
-        if (msg.Event) this.event(msg)
+        if (msg.Event==='ContactList'||msg.Event==='ContactListComplete'){
+          this.pending.get(msg.ActionID)?.contact?.(msg)
+        }else if (msg.Event) this.event(msg)
         else if (msg.Response && msg.ActionID) {
           const waiter = this.pending.get(msg.ActionID)
-          if (msg.Response === 'Success') waiter?.resolve(response)
+          if (msg.Response === 'Success') {
+            // PJSIPShowContacts returns its rows after the initial ACK.
+            if(!waiter?.contact)waiter?.resolve(response)
+          }
           else waiter?.reject()
         }
       }
@@ -103,17 +117,17 @@ export class LocalPhone {
     }
   }
 
-  private request(action:string, fields:Message, id:string=randomUUID()) {
+  private request(action:string, fields:Message, id:string=randomUUID(),contact?:(m:Message)=>void) {
     return new Promise<string>((resolve,reject) => {
       if (this.socket.destroyed) return reject(Error('ami_offline'))
-      const timer = setTimeout(()=>finish(), 2700)
+      const timer = setTimeout(()=>finish(), contact?550:2700)
       const finish = (response?:string) => {
         clearTimeout(timer)
         this.pending.delete(id)
         if (response) resolve(response)
         else reject(Error('ami_unavailable'))
       }
-      this.pending.set(id, {resolve:finish, reject:()=>finish()})
+      this.pending.set(id, {resolve:finish, reject:()=>finish(),contact})
       this.socket.write(['Action: '+action,'ActionID: '+id,
         ...Object.entries(fields).map(([k,v])=>k+': '+v),'',''].join('\r\n'))
     })
@@ -136,6 +150,21 @@ export class LocalPhone {
     const active = /Output:\s*(\d+) active channels?\b/i.exec(channels)
     if (!active) throw Error('ami_channels_unknown')
     return { registered:/Contact:\s+labuser\/sip:.*\bAvail\b/i.test(contacts), busy:Number(active[1]) > 0 }
+  }
+
+  // Optional display information. Never use a UA as a dial target or as
+  // proof of identity. The existing PBX availability check stays authoritative.
+  async client():Promise<SipClient>{
+    const id=randomUUID()
+    const rows:SipClient[]=[]
+    try {
+      await this.request('PJSIPShowContacts',{},id,msg=>{
+        if(msg.Event==='ContactListComplete')this.pending.get(id)?.resolve('complete')
+        else if(msg.Endpoint===extension&&/^(?:Reachable|Avail)$/i.test(msg.Status))
+          rows.push(sipClient(msg.UserAgent??''))
+      })
+    }catch{return 'SIP'}
+    return rows.length===1?rows[0]:'SIP'
   }
 
   async originate(tag:string) {

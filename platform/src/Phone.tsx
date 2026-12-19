@@ -1,17 +1,18 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {CalendarClock,ChevronLeft,ChevronRight,CircleAlert,Clock3,Globe2,RefreshCw,Search,Server,ShieldCheck,Smartphone,UploadCloud} from 'lucide-react'
-import type {Campaign,Config,Contact,PhoneStatus} from '../shared.ts'
-import {campaignVoices,voiceName,withVoice,maleVoice,voiceProblem,voiceNotice} from '../shared.ts'
-import {api,Dialog,err,phases,pretty,Spin} from './ui.tsx'
+import type {Campaign,Config,Contact,PhoneStatus,ContactFile,ImportPreview} from '../shared.ts'
+import {campaignVoices,isCampaignVoice,voiceName,maleVoice,voiceProblem,voiceNotice} from '../shared.ts'
+import {api,Dialog,err,lineStatus,phases,pretty,sipClient,Spin,zoiperSetup} from './ui.tsx'
 import {actionText,nextStep,permitted} from './activity.ts'
+import {localTime,queueState} from './queue.ts'
+import {ContactPlan} from './ContactPlan.tsx'
+import {stageLabel} from './position-export.ts'
 import './phone.css'
 
-type Props={target?:'contacts'|'import',campaign:Campaign,config:Config,change:(p:Partial<Config>)=>void,contacts:Contact[],phone:PhoneStatus,refresh:()=>void}
+type Props={focusId?:string,bans:ReadonlySet<string>,target?:'contacts'|'import',campaign:Campaign,config:Config,change:(p:Partial<Config>)=>void,contacts:Contact[],phone:PhoneStatus,refresh:()=>void}
 type Part='line'|'hours'|'import'|'contacts'
-type Job='check'|'preview'|'apply'|'plan'
-type Preview={count:number,duplicates:number,invalid:number[],sample:Contact[]}
+type Job='check'|'preview'|'apply'
 const tabs={all:'Все',scheduled:'По плану',paused:'На паузе',refused:'Отказы'}
-const refused=(c:Contact)=>Boolean(c.result && c.result.refusal!=='active')
 const pageSize=20
 const cities:Record<string,string>={
  'Europe/Kaliningrad':'Калининград','Europe/Moscow':'Москва','Europe/Samara':'Самара',
@@ -21,40 +22,23 @@ const cities:Record<string,string>={
 }
 const zones=Array.from(new Set([...Object.keys(cities),'UTC',...(Intl.supportedValuesOf?.('timeZone')??[])]))
 
-function localTime(zone:string, time:number){
- const parts=new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(time)
- const p=Object.fromEntries(parts.map(part=>[part.type,part.value]))
- return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute
-}
-// Resolve a campaign wall time independently of the browser location. On a
-// daylight saving transition, never silently move a time or choose a fold.
-function instant(zone:string,value:string){
- const target=Date.parse(value+'Z')
- if(!Number.isFinite(target))throw Error('Выберите дату и время')
- const candidates=new Set<number>()
- for(const offset of [-86400000,0,86400000]){
-  const t=target+offset
-  const resolved=target+t-Date.parse(localTime(zone,t)+'Z')
-  if(localTime(zone,resolved)===value)candidates.add(resolved)
- }
- if(candidates.size!==1)throw Error('В этот час меняется местное время. Выберите другой час.')
- const ms=[...candidates][0]
- if(ms<=Date.now())throw Error('Выберите время в будущем')
- return new Date(ms).toISOString()
-}
-
 export default function Phone(props:Props){
  return <PhonePage key={props.campaign.id} {...props}/>
 }
 
-function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props){
- const [expanded,setExpanded]=useState<Partial<Record<Part,boolean>>>({})
+function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh,bans}:Props){
+ const refused=(c:Contact)=>bans.has(c.phone)
+ const [expanded,setExpanded]=useState<Partial<Record<Part,boolean>>>({line:!isCampaignVoice(config.phone.voice)})
  useEffect(()=>{
   if(!target)return
   setExpanded(old=>({...old,[target]:true}))
-  const timer=requestAnimationFrame(()=>document.querySelector('.ph-queue')?.scrollIntoView({block:'start'}))
+  const timer=requestAnimationFrame(()=>{
+    const row=focusId&&document.querySelector('.ph-entry[data-focused="true"]')
+    if(row)row.scrollIntoView({block:'center'})
+    else document.querySelector('.ph-queue')?.scrollIntoView({block:'start'})
+  })
   return ()=>cancelAnimationFrame(timer)
- },[target])
+ },[target,focusId])
  const [job,setJob]=useState<Job>()
  const busy=!!job
  const [dragging,setDragging]=useState(false)
@@ -62,27 +46,28 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
  const [checked,setChecked]=useState<PhoneStatus>()
  const [error,setError]=useState<{job:Job,message:string}>()
  const [note,setNote]=useState('')
- const [query,setQuery]=useState('')
+ const [query,setQuery]=useState(()=>contacts.find(p=>p.id===focusId)?.phone??'')
  const [tab,setTab]=useState<keyof typeof tabs>('all')
  const [page,setPage]=useState(0)
  const [plan,setPlan]=useState<Contact>()
- const [at,setAt]=useState('')
- const [upload,setUpload]=useState<{csv:string,name:string,result:Preview}>()
+ const [upload,setUpload]=useState<{source:ContactFile,name:string,result:ImportPreview}>()
  const [now,setNow]=useState(Date.now)
  const picker=useRef<HTMLInputElement>(null)
  const settings=config.phone
  const patch=(fields:Partial<Config['phone']>)=>change({phone:{...settings,...fields}})
  const live=checked??phone
+ const selectedVoice=isCampaignVoice(settings.voice)?settings.voice:''
  const warning=voiceProblem(settings.voice,live)
  const notice=voiceNotice(settings.voice)
  // A successful SIP query can precede a failure of the voice service.
  const pbx=live.online||live.registered||/голосовой сервер/i.test(live.detail)
- const state=!pbx?'АТС недоступна':!live.online?'Голосовой сервер отключён':live.busy?'Линия занята':!live.registered?'Linphone не в сети':'Linphone на связи'
+ const state=lineStatus(live)
  const guidance=!pbx?'Запустите локальную АТС на Mac.'
   :!live.online?'Перезапустите голосовой сервер на Mac.'
   :live.busy?'Дождитесь окончания разговора.'
-  :!live.registered?'Откройте Linphone на iPhone в той же сети Wi-Fi, что и Mac. Затем обновите статус.'
-  :!campaign.version?'Для тестового звонка опубликуйте кампанию.':''
+  :!live.registered?zoiperSetup+' Затем обновите статус.'
+  :!campaign.version?'Для тестового звонка опубликуйте кампанию.'
+  :live.client==='Linphone'?'Для перехода на Zoiper отключите профиль стенда в Linphone без удаления. Откройте Zoiper на iPhone в той же сети Wi-Fi, что и Mac.':''
  const zone=campaign.version?campaign.config.phone.timezone:settings.timezone
  const clock=localTime(settings.timezone,now).slice(-5)
  const overnight=settings.start>settings.end
@@ -96,10 +81,10 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
  ),[contacts,campaign.id])
  const groups=useMemo(()=>({
   all:rows,scheduled:rows.filter(c=>c.scheduled&&!refused(c)),paused:rows.filter(c=>c.paused&&!refused(c)),refused:rows.filter(refused)
- }),[rows])
+ }),[rows,bans])
  const found=useMemo(()=>{
   const search=query.trim().toLowerCase().replace(/[\s()-]/g,'')
-  return groups[tab].filter(c=>!search||[c.company,c.phone].some(s=>s.toLowerCase().replace(/[\s()-]/g,'').includes(search)))
+  return groups[tab].filter(c=>!search||[c.company,c.phone,...(c.alternatePhones??[])].some(s=>s.toLowerCase().replace(/[\s()-]/g,'').includes(search)))
  },[query,groups,tab])
  const pages=Math.max(1,Math.ceil(found.length/pageSize))
  const current=Math.min(pages-1,page)
@@ -125,41 +110,35 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
  }
  function read(file?:File){
   void run('preview',async()=>{
-   if(!file)throw Error('Перетащите один файл CSV. Несколько файлов можно добавить по очереди.')
-   if(!/\.csv$/i.test(file.name))throw Error('Сохраните таблицу в формате CSV с кодировкой UTF-8 и выберите её снова.')
+   if(!file)throw Error('Выберите один файл XLSX или CSV.')
+   if(!/\.(xlsx|csv)$/i.test(file.name))throw Error('Сохраните таблицу в формате XLSX или CSV с кодировкой UTF-8.')
    if(file.size>9*1024*1024)throw Error('Файл слишком большой. Разделите его на части.')
-   let csv:string
-   try{csv=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())}
-   catch{throw Error('Сохраните CSV в кодировке UTF-8 и повторите загрузку.')}
-   if(!csv.trim()||csv.includes('\0'))throw Error('Добавьте столбец «Телефон» и хотя бы один контакт в CSV.')
-   if(csv.length>5_000_000)throw Error('В файле больше 5 млн символов. Разделите таблицу на несколько файлов CSV.')
-   const result=await api<Preview>('campaigns/'+campaign.id+'/import',{csv,apply:false})
-   setUpload({csv,name:file.name,result})
+   let source:ContactFile
+   if(/\.xlsx$/i.test(file.name)){
+    const {contactSheet}=await import('./contact-sheet.ts')
+    source={rows:contactSheet(new Uint8Array(await file.arrayBuffer()))}
+   }else{
+    let csv:string
+    try{csv=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())}
+    catch{throw Error('Сохраните CSV в кодировке UTF-8 и повторите загрузку.')}
+    if(!csv.trim()||csv.includes('\0'))throw Error('Добавьте столбец «Телефон» и хотя бы один контакт в CSV.')
+    if(csv.length>5_000_000)throw Error('В файле больше 5 млн символов. Разделите таблицу на несколько файлов CSV.')
+    source={csv}
+   }
+   const result=await api<ImportPreview>('campaigns/'+campaign.id+'/import',{...source,apply:false})
+   setUpload({source,name:file.name,result})
   })
  }
  function apply(){
   if(!upload)return
   void run('apply',async()=>{
-   const result=await api<Preview>('campaigns/'+campaign.id+'/import',{csv:upload.csv,apply:true})
+   const result=await api<ImportPreview>('campaigns/'+campaign.id+'/import',{...upload.source,apply:true})
    setUpload(undefined)
    setExpanded(old=>({...old,import:false,contacts:true}))
    reset()
-   setNote('Добавлено контактов — '+result.count+'. Дубликатов — '+result.duplicates+'. Пропущено строк с ошибками — '+result.invalid.length+'.')
-   refresh()
-  })
- }
- function openPlan(c:Contact){
-  clear()
-  setAt(c.scheduled?localTime(zone,Date.parse(c.scheduled)):'')
-  setPlan(c)
- }
- function savePlan(remove:boolean){
-  if(!plan)return
-  void run('plan',async()=>{
-   const scheduled=remove?null:instant(zone,at)
-   await api('contacts/'+plan.id+'/plan',{scheduled})
-   setPlan(undefined)
-   setNote(scheduled?'Время сохранено. Контакт на паузе.':'План отменён. Контакт на паузе.')
+   setNote('Добавлено карточек — '+result.count+', номеров — '+result.numbers+'. На паузе.'+
+    (result.conflicts.length?' Пропущено общих номеров — '+result.conflicts.length+'.':'')+
+    (result.invalid.length?' Строк с ошибками — '+result.invalid.length+'.':''))
    refresh()
   })
  }
@@ -179,7 +158,7 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
      <button type="button" className="btn small ph-refresh" aria-label="Обновить статус линии" onClick={check} disabled={busy}>{job==='check'?<Spin/>:<RefreshCw size={15}/>}Обновить</button>
     </div>
     {error?.job==='check'?alert:guidance&&<p className="ph-fine">{guidance}</p>}
-    {warning&&<p className="ph-alert" role="status">{warning}</p>}
+    {warning&&<p id="voice-warning" className="ph-alert" role="status">{warning}</p>}
     {sectionToggle('line','Линия',settings.callerId+' · '+voiceName(settings.voice))}
     <div className="ph-reveal" id="ph-line">
     <div className="ph-network" aria-live="polite" aria-busy={job==='check'}>
@@ -189,7 +168,7 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
      </div>
      <div className="ph-link">
       <span className="ph-icon"><Smartphone size={19}/></span>
-      <span>Linphone<small>sip:{live.extension}</small></span><span className="ph-signal" data-online={live.registered&&!live.busy}>{!pbx?'Нет данных':live.busy?'Занято':live.registered?'На связи':'Не в сети'}</span>
+      <span>{sipClient(live)}<small>sip:{live.extension}</small></span><span className="ph-signal" data-online={live.registered&&!live.busy}>{!pbx?'Нет данных':live.busy?'Занято':live.registered?'На связи':'Не в сети'}</span>
      </div>
     </div>
     <label className="field"><span>Исходящая линия</span>
@@ -198,12 +177,13 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
      </select>
     </label>
     <label className="field"><span>Голос менеджера</span>
-     <select value={settings.voice??'marin'} aria-describedby={notice?'voice-notice':undefined}
+     <select value={selectedVoice} aria-describedby={warning?'voice-warning':'voice-notice'}
       onChange={e=>{
-       const voice=campaignVoices.find(v=>v===e.target.value)
-       if(voice)change({phone:withVoice(settings,voice,campaign.draft.phone)})
+       const voice=e.target.value
+       if(isCampaignVoice(voice))patch({voice})
       }}>
-      {campaignVoices.map(v=><option key={v} value={v}>{voiceName(v)} · {maleVoice(v)?'мужской':'женский'}</option>)}
+      {!selectedVoice&&<option disabled value="">Выберите голос</option>}
+      {campaignVoices.map(v=><option key={v} value={v}>{voiceName(v)} · {maleVoice(v)?'мужской':'женский'}{voiceProblem(v,live)&&' · недоступен'}</option>)}
      </select>
     </label>
     {notice&&<p id="voice-notice" className="ph-fine">{notice}</p>}
@@ -237,9 +217,9 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
     {rows.length>0&&<p>Часовой пояс кампании · {cities[zone]??zone}</p>}</div>
     <span className="ph-protect"><ShieldCheck size={16}/>Внешние звонки отключены</span>
    </div>
-   {sectionToggle('import','Импорт контактов','CSV')}
+   {sectionToggle('import','Импорт контактов','XLSX, CSV')}
    <div className="ph-reveal" id="ph-import">
-   <input type="file" ref={picker} hidden accept=".csv,text/csv" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)read(f)}}/>
+   <input type="file" ref={picker} hidden accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)read(f)}}/>
    {error?.job==='preview'&&alert}
    <button type="button" className="ph-drop" data-dragging={dragging} aria-busy={job==='preview'} aria-disabled={busy} onClick={()=>{if(!busy)showFile()}}
     onDragEnter={e=>{e.preventDefault();if(!busy&&e.dataTransfer.types.includes('Files'))setDragging(true)}}
@@ -251,8 +231,8 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
     }}>
     <span className="ph-upload-icon">{job==='preview'?<Spin/>:<UploadCloud size={24}/>}</span>
     <span className="ph-drop-text">
-     <strong>{job==='preview'?'Проверяем контакты…':dragging?'Отпустите файл для проверки':'Перетащите сюда файл CSV'}</strong>
-     <span>Нужен столбец «Телефон». UTF-8, до 20 000 контактов.</span>
+     <strong>{job==='preview'?'Проверяем контакты…':dragging?'Отпустите файл для проверки':'Перетащите сюда XLSX или CSV'}</strong>
+     <span>Нужен столбец «Телефон» или «Телефон 1», «Телефон 2» и далее. До 20 000 контактов.</span>
     </span>
     <span className="ph-choose">{job==='preview'?'Проверка…':'Выбрать файл'}</span>
    </button>
@@ -273,20 +253,25 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
       const blocked=refused(c)
       const step=nextStep(c)
       const active=!!c.scheduled&&permitted(campaign,c)&&c.phone==='sip:'+phone.extension
+      const job=c.callbackJob
       const limit=campaign.config.phone.attempts
-      const exhausted=c.attempts>=limit&&step==='manager_review'&&['busy','no_answer'].includes(c.status)
-      return <div key={c.id} className="ph-entry">
-       <div className="ph-id"><b>{c.company||c.phone}</b>{c.company&&<small>{c.phone}</small>}</div>
+      const planState=queueState(campaign,c,blocked,phone)
+      return <div key={c.id} className="ph-entry" data-focused={focusId===c.id}>
+       <div className="ph-id"><b>{c.company||c.phone}</b>{c.company&&<small>{c.phone}</small>}
+        {c.alternatePhones?.map(p=><small key={p}>Доп. {p}</small>)}
+       </div>
        <div className="ph-time"><span className={'ph-state'+(blocked?' ph-blocked':active&&!campaign.paused?' ph-open':'')}>{phases[c.status]}</span>
         {step&&<small>{actionText[step]}</small>}
+        {(c.result||c.stageOverride||['busy','no_answer','failed','rejected'].includes(c.status))&&
+         <a className="qp-board-link" href={'#results/board/'+c.id} title="Открыть на канбане">{stageLabel(campaign,c.result,c)} ↗</a>}
        </div>
        <span className="ph-tries"><small>Попыток </small>{c.attempts}{!!campaign.version&&' / '+limit}</span>
        <div className="ph-time">{c.scheduled?<time dateTime={c.scheduled}>{pretty(c.scheduled,zone)}</time>:'Не назначено'}
-        <small>{blocked?(c.result?.refusal==='refused_non_target'?'Нецелевой · дозвон запрещён':'Не звонить'):
-          exhausted?'Лимит попыток исчерпан':campaign.paused?'Кампания на паузе':active?'Автоповтор разрешён':
-          c.scheduled||c.status==='queued'?'На паузе':'Без автоповтора'}</small>
+        <small>{planState.label}{planState.reason?' · '+planState.reason:''}</small>
+        {c.retryJob&&<small>Повтор · {voiceName(c.retryJob.voice)}</small>}
+        {job&&<small>По просьбе собеседника · {voiceName(job.voice)}</small>}
        </div>
-       <button className="btn small ph-plan" onClick={()=>openPlan(c)} disabled={busy||blocked||['ringing','dialing'].includes(c.status)} title={blocked?'Контакт отказался от звонков':'Настроить время'}><CalendarClock size={15}/>{c.scheduled?'Изменить':'Назначить'}</button>
+       <button className="btn small ph-plan" onClick={()=>{clear();setPlan(c)}} disabled={busy||blocked||['ringing','dialing'].includes(c.status)} title={blocked?'Контакт отказался от звонков':'Настроить время'}><CalendarClock size={15}/>{c.scheduled?'Изменить':'Назначить'}</button>
       </div>
      })}
     </div>
@@ -295,21 +280,24 @@ function PhonePage({target,campaign,config,change,contacts,phone,refresh}:Props)
     </div>
    </>}
   </section>
-  {plan&&<Dialog title="Время контакта" locked={busy} onClose={()=>{setPlan(undefined);clear()}}>
-   <div className="stack ph-dialog"><b>{plan.company||plan.phone}</b>
-    <label className="field"><span>Дата и время</span><input type="datetime-local" value={at} min={localTime(zone,Date.now())} onChange={e=>setAt(e.target.value)}/></label>
-    <span className="ph-protect"><Globe2 size={16}/>{cities[zone]??zone}</span>
-    <p className="ph-fine">Контакт останется на паузе. Автоповтор отключится.</p>
-    {alert}<div className="ph-actions">{plan.scheduled&&<button className="btn danger" disabled={busy} onClick={()=>savePlan(true)}>Отменить план</button>}
-     <button className="btn primary" disabled={busy||!at} onClick={()=>savePlan(false)}>{busy&&<Spin/>}Сохранить время</button>
-    </div></div>
-  </Dialog>}
-  {upload&&<Dialog title="Проверка CSV" locked={busy} onClose={()=>{setUpload(undefined);clear()}}>
+  {plan&&<ContactPlan initial={plan} live={contacts.find(p=>p.id===plan.id)} campaign={campaign}
+    phone={phone} blocked={refused(plan)} onClose={()=>setPlan(undefined)}
+    onSaved={message=>{setPlan(undefined);setNote(message);refresh()}}/>}
+  {upload&&<Dialog title="Проверка контактов" locked={busy} onClose={()=>{setUpload(undefined);clear()}}>
    <div className="stack ph-dialog">
     <b>{upload.name}</b>
-    <div className="ph-preview">{[['Новых',upload.result.count],['Дубликатов',upload.result.duplicates],['С ошибками',upload.result.invalid.length]].map(([l,n])=><div key={l}><b>{n}</b>{l}</div>)}</div>
-    {!!upload.result.invalid.length&&<div className="ph-alert">Проверьте строки {upload.result.invalid.slice(0,20).join(', ')}{upload.result.invalid.length>20?'…':''}. Они будут пропущены.</div>}
-    {upload.result.sample.length?<div><strong>Первые контакты</strong>{upload.result.sample.map(c=><div className="ph-sample" key={c.id}><span>{c.company||'—'}</span><b>{c.phone}</b></div>)}</div>:<div>Нет новых номеров для импорта.</div>}
+    <div className="ph-preview">
+     <div><b>{upload.result.count}</b>Карточек</div>
+     <div><b>{upload.result.numbers}</b>Номеров</div>
+     <div><b>{upload.result.conflicts.length}</b>Спорных</div>
+    </div>
+    {!!upload.result.duplicates&&<p className="ph-fine">Пропущено повторов — {upload.result.duplicates}.</p>}
+    {!!upload.result.conflicts.length&&<div className="ph-alert">
+      <strong>Проверьте строки {upload.result.conflicts.slice(0,10).map(rows=>rows.slice(0,10).join(', ')+(rows.length>10?'…':'')).join(' · ')}{upload.result.conflicts.length>10?'…':''}.</strong>{' '}
+      {upload.result.conflicts.length===1?'Один номер указан у разных людей. Его пропустим.':'Номера, указанные у разных людей, пропустим.'} Если есть другой номер, он станет основным.
+    </div>}
+    {!!upload.result.invalid.length&&<div className="ph-alert">Проверьте строки {upload.result.invalid.slice(0,20).join(', ')}{upload.result.invalid.length>20?'…':''}. Неверные номера будут пропущены.</div>}
+    {upload.result.sample.length?<details className="ph-examples"><summary>Показать первые контакты</summary>{upload.result.sample.map(c=><div className="ph-sample" key={c.id}><span>{c.company||'—'}</span><b>{[c.phone,...(c.alternatePhones??[])].join(' · ')}</b></div>)}</details>:<div>Нет новых номеров для импорта.</div>}
     <p className="ph-fine">Контакты будут на паузе. Внешние звонки отключены.</p>
     {alert}<div className="ph-actions">
      <button className="btn" disabled={busy} onClick={()=>{setUpload(undefined);clear()}}>Отмена</button>

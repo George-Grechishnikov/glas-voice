@@ -33,6 +33,59 @@ def speech_frames(pcm):
     return power >= threshold
 
 
+def acoustic_hint(tracks, start, end):
+    """Review order only. Compare the incoming signal against actual playback.
+    Echo on softphones may be delayed, filtered or partly suppressed, so raw
+    sample correlation and simultaneous playback alone are not sufficient.
+    """
+    if start < 0 or end > len(tracks) or end - start < RATE * .24:
+        return
+    sample = tracks[start:end, 0].astype(np.float32) / 32768.
+    # An absent packet is not quiet audio.
+    if np.any(sample == 0):
+        return
+    frames = np.pad(sample, (0, -len(sample) % FRAME)).reshape(-1, FRAME)
+    energy = np.mean(frames ** 2, axis=1)
+    if np.max(energy) < 10 ** (-42 / 10) and np.mean(energy) < 10 ** (-48 / 10):
+        return 'quiet'
+    if np.max(energy) > 10 ** (-21 / 10) or len(sample) > RATE*20:
+        return
+    hop, size, lag = RATE // 100, RATE // 20, 80
+    if start < lag * hop:
+        return
+    near = np.lib.stride_tricks.sliding_window_view(sample, size)[::hop]
+    far = tracks[start-lag*hop:end, 1].astype(np.float32) / 32768.
+    ref = np.lib.stride_tricks.sliding_window_view(far, size)[::hop]
+    level = np.mean(near * near, axis=1)
+    playing = np.mean(ref * ref, axis=1)
+    idx = np.nonzero(level >= 10 ** (-47 / 10))[0]
+    if len(idx) < 8:
+        return
+    def fingerprint(windows):
+        # Paired bins from 80 to 2880 Hz, at the same sample rate and time
+        # resolution on both channels. Mean removal discards broadband gain.
+        spectrum = np.abs(np.fft.rfft(windows * np.hanning(size), axis=1))[:,4:144]
+        bins = spectrum.reshape(len(windows), -1, 2).sum(axis=2)
+        bins -= bins.mean(axis=1, keepdims=True)
+        return bins / np.maximum(np.linalg.norm(bins, axis=1, keepdims=True), 1e-10)
+    incoming, remote = fingerprint(near[idx]), fingerprint(ref)
+    weight = np.minimum(level[idx], 10 ** (-35 / 10))
+    weight /= weight.sum()
+    # One single physically plausible delay must explain most of the
+    # incoming signal. Matching each voiced frame at a different lag can
+    # incorrectly flag independent speakers with similar pitch.
+    scores, coverage = [], []
+    for delay in range(3, lag + 1):
+        compare = idx + lag - delay
+        louder = playing[compare] >= level[idx] * 4
+        similarity = np.sum(incoming * remote[compare], axis=1)
+        scores.append(np.sum(weight * similarity * louder))
+        coverage.append(np.mean(louder & (similarity > .40)))
+    best = np.argmax(scores)
+    if scores[best] > .54 and coverage[best] >= .55 and scores[best] > np.percentile(scores, 60) + .1:
+        return 'possible_echo'
+
+
 def repeats(tokens):
     # Short decoder loops are often too short for the compression ratio test.
     for width in range(1, min(6, len(tokens) // 3) + 1):
@@ -104,13 +157,19 @@ def recover(path, weights, requests):
         raise ValueError('missing local model')
     model = str(weights)
     rows = []
+    acoustic = []
+    failed = False
     for i, req in enumerate(requests):
         if req.get('reviewed') or req['speaker'] not in ('user', 'assistant'):
             continue
         if time.monotonic() >= deadline:
-            return {'rows': rows, 'finished': False}
+            return {'rows': rows, 'acoustic': acoustic, 'finished': False}
         start = max(0, int(req['ms']) * RATE // 1000)
         end = min(len(tracks), int(req['endMs']) * RATE // 1000)
+        if req['speaker'] == 'user':
+            hint = acoustic_hint(tracks, start, end)
+            if hint:
+                acoustic.append({'index': i, 'hint': hint})
         if end - start < RATE * .3:
             continue
         channel = 0 if req['speaker'] == 'user' else 1
@@ -128,14 +187,19 @@ def recover(path, weights, requests):
             continue
         # The lab captures 8 kHz per track. Decode only the missing time range.
         samples = resample_poly(pcm, 2, 1).astype(np.float32)
-        segments = mlx_whisper.transcribe(
-            samples, path_or_hf_repo=model, language='ru', temperature=0.,
-            word_timestamps=True, condition_on_previous_text=False, verbose=None,
-        )['segments']
-        text = proposal(segments, len(pcm) / RATE, active)
+        try:
+            segments = mlx_whisper.transcribe(
+                samples, path_or_hf_repo=model, language='ru', temperature=0.,
+                word_timestamps=True, condition_on_previous_text=False, verbose=None,
+            )['segments']
+            text = proposal(segments, len(pcm) / RATE, active)
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            # One decoder fault should not discard earlier suggestions.
+            failed = True
+            continue
         if text:
             rows.append({'index': i, 'text': text})
-    return {'rows': rows, 'finished': True}
+    return {'rows': rows, 'acoustic': acoustic, 'finished': not failed}
 
 
 if __name__ == '__main__':

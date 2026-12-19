@@ -4,18 +4,65 @@ import {pcma,VoiceDetector} from './pcma.ts'
 const FRAME=160 // 20 ms, PCMA at 8 kHz
 const SILENCE=0xd5
 const WINDOW=6
+const RECENT=75 // after 1.5 s allow a different distance to the microphone
 const RELEASE=11 // keep soft syllables after the last voiced frame
 const EMPTY=Buffer.alloc(0)
 const clamp=(n:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,n))
+
+// Positive A-law magnitudes, ordered by decoded amplitude. Preserve the
+// original sign even when attenuation reaches the minimum code (±8).
+const magnitudeCode=new Uint8Array(32769)
+for(let amp=0,index=0;amp<magnitudeCode.length;amp++){
+  while(index<127&&2*amp>=pcma[index^SILENCE]+pcma[(index+1)^SILENCE])index++
+  magnitudeCode[amp]=(index^SILENCE)&0x7f
+}
+
+// Downward expansion on *released* PCMA only. The VAD and its learned
+// floor always see the unmodified signal. The top of the knee matches
+// the -43 dBFS onset floor in SpeechFrames. Never damp a speech frame.
+class QuietExpander {
+  private gain=1
+  samples=0
+  reset(){this.gain=1}
+  apply(bytes:Buffer,level:number){
+    if(level>=-43||level<=-72){
+      this.reset()
+      return bytes
+    }
+    const t=clamp((-43-level)/9,0,1)
+    const target=10**(-12*t*t*(3-2*t)/20)
+    // Reduce gain gradually. Recover in at most 1 ms or immediately on
+    // the first voiced frame. No lookahead and no extra buffering.
+    const opening=target>this.gain
+    const next=opening?target:this.gain+.65*(target-this.gain)
+    const ramp=opening?8:FRAME
+    // bytes can be a view into the original packet or pre-roll buffer.
+    const out=Buffer.allocUnsafe(bytes.length)
+    for(let i=0;i<bytes.length;i++){
+      const gain=this.gain+(next-this.gain)*Math.min(1,(i+1)/ramp)
+      const magnitude=Math.round(Math.abs(pcma[bytes[i]])*gain)
+      out[i]=(bytes[i]&0x80)|magnitudeCode[magnitude]
+    }
+    this.gain=next
+    this.samples+=bytes.length
+    return out
+  }
+}
 
 // Per call, upstream only. Never filter the evidence recording. Preserve
 // the number of samples so Realtime VAD offsets still map to the original.
 export class PhoneInput {
   private vad?:VAD
+  private expander?:QuietExpander
   private pcm=new Int16Array(FRAME)
   private partial=EMPTY
   private strict=false
   private history:{bytes:Buffer,level:number,voice:boolean,strict:boolean}[]=[]
+  // Estimate normal speech from a rolling second of confirmed frames.
+  // A single loud impulse should not set the threshold for the next answer.
+  private levels:number[]=[]
+  private normal=-Infinity
+  private lastVoice=-Infinity
   private hold=0
   private quietTail=0
   private afterPlayback=0
@@ -27,7 +74,8 @@ export class PhoneInput {
   private fallback=false
   private closed=false
 
-  constructor(){
+  constructor({expandQuiet=true}:{expandQuiet?:boolean}={}){
+    if(expandQuiet)this.expander=new QuietExpander()
     try{
       if(VoiceDetector)this.vad=new VoiceDetector(VADMode.AGGRESSIVE,8000)
     }catch{ /* level test and provider noise reduction still available */ }
@@ -63,9 +111,17 @@ export class PhoneInput {
     if(this.hold){
       if(voice&&level>=threshold-4){
         this.hold=RELEASE
+        this.lastVoice=this.blocks
+        this.levels.push(level)
+        if(this.levels.length>50)this.levels.shift()
         this.speech+=.035*(clamp(level,-36,-14)-this.speech)
-      }else if(--this.hold===0)this.quietTail=13
-      out.push(bytes)
+      }else if(--this.hold===0){
+        this.quietTail=13
+        const levels=this.levels.sort((a,b)=>a-b)
+        this.normal=levels.length>=WINDOW ? levels[Math.floor(levels.length*.75)] : -Infinity
+        this.levels=[]
+      }
+      out.push(this.expander?.apply(bytes,level)??bytes)
       return
     }
 
@@ -73,6 +129,7 @@ export class PhoneInput {
     // delay its end-of-turn deadline to refill the start-of-word buffer.
     if(this.quietTail>0&&level< -48){
       this.quietTail--
+      this.expander?.reset()
       out.push(Buffer.alloc(FRAME,SILENCE))
       this.suppressed+=FRAME
       return
@@ -81,15 +138,31 @@ export class PhoneInput {
     this.history.push({bytes,level,voice,strict})
     // Re-evaluate the whole window when playback starts. A single click
     // plus the VAD's internal hangover cannot qualify as sustained speech.
-    const count=this.history.slice(strict?-6:-5).filter(f=>f.voice&&f.level>=listen+(strict||f.strict?6:0)).length
-    if(count>=(strict?4:3)){
+    // After speech, WebRTC can still label soft residual sound as voiced.
+    // Keep the usual fast path for brief answers near the speaker's own
+    // level (within 12 dB). Cap the requirement at the loudest strict
+    // threshold. A much softer restart needs five of six voiced frames,
+    // still inside the existing pre-roll. Never delay a first utterance.
+    const normal=Math.min(this.normal-12,-28)
+    let count=0,sustained=0,confident=this.blocks-this.lastVoice>RECENT
+    for(let i=1;i<=WINDOW&&i<=this.history.length;i++){
+      const f=this.history[this.history.length-i]
+      if(!f.voice||f.level<listen+(strict||f.strict?6:0))continue
+      sustained++
+      if(strict||i<=5){
+        count++
+        if(f.level>=normal)confident=true
+      }
+    }
+    if(count>=(strict?4:3)&&(confident||sustained>=WINDOW-1)){
       this.hold=RELEASE
       this.onsets++
       // Release the beginning of the word immediately, then stream live.
-      for(const f of this.history)out.push(f.bytes)
+      for(const f of this.history)out.push(this.expander?.apply(f.bytes,f.level)??f.bytes)
       this.history=[]
     }else if(this.history.length>WINDOW){
       this.history.shift()
+      this.expander?.reset()
       out.push(Buffer.alloc(FRAME,SILENCE))
       this.suppressed+=FRAME
     }
@@ -126,6 +199,7 @@ export class PhoneInput {
   stats(){
     return {
       inputFilter:this.fallback?'level':'webrtc',inputFrames:this.blocks,
+      inputExpandedMs:(this.expander?.samples??0)/8,
       inputSuppressedMs:this.suppressed/8,inputOnsets:this.onsets
     }
   }

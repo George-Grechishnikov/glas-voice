@@ -67,6 +67,10 @@ class Boundary(NamedTuple):
     last_sample: int
 
 
+class Covered(NamedTuple):
+    number: int
+
+
 def packet(line):
     require(0 < len(line) <= 4096 and line.endswith(b"\n"), "stt_input")
     try:
@@ -79,6 +83,10 @@ def packet(line):
         require(len(event) == 1, "stt_input")
         if event.get("finish") is True:
             return None
+        if "covered" in event:
+            num = event["covered"]
+            require(type(num) is int and 0 < num < 2**53, "stt_id")
+            return Covered(num)
         if "eou" in event:
             num = event["eou"]
             require(type(num) is int and 0 <= num < 2**53, "stt_id")
@@ -97,12 +105,22 @@ class Turns:
         self.residual = self.unreliable_through = 0
         self.pending = deque()
         self.ids = set()
+        self.covered = set()
         self.finals = {}
         self.closing = False
+        self.unassigned = False
 
     def request(self, item):
+        if isinstance(item, Covered):
+            # Private acknowledgement from the local decoder, never sent
+            # to SpeechKit. An actual cloud ACK can race this message.
+            require(item.number in self.ids, "stt_eou_order")
+            self.covered.add(item.number)
+            return None
         if self.pending:
-            require(time.monotonic() < self.pending[0][2], "stt_eou_timeout")
+            waiting = next((p for p in self.pending if p[0] not in self.covered), None)
+            if waiting:
+                require(time.monotonic() < waiting[2], "stt_eou_timeout")
         if isinstance(item, bytes):
             self.samples += len(item) // 2
             require(self.samples <= 180 * 8000, "stt_limit")
@@ -142,9 +160,27 @@ class Turns:
         # The service acknowledges its received audio cursor. It may still
         # be behind the client's send cursor. Match the first outstanding
         # boundary by order and actual trailing silence, never a fixed fudge.
-        require(self.pending and end * 8 < self.pending[0][1] + 8, "stt_eou_cursor")
+        # A dropped EOU can leave an older cut at the queue head when the
+        # service acknowledges a later one. Never move a combined cloud
+        # transcript onto either caller turn. Release affected turns to the
+        # local decoder in order, and resume after this cursor. A cursor
+        # beyond the entire sent stream remains a protocol error.
+        require(end * 8 < self.samples + 8, "stt_eou_cursor")
+        crossed = []
+        while self.pending and end * 8 >= self.pending[0][1] + 8:
+            missing, sent, _, _ = self.pending.popleft()
+            crossed.append({"eou": missing, "text": "", "uncertain": True,
+                            "cursorOverrunMs": end - sent // 8})
+        if not self.pending:
+            # The service crossed a cut while the next local utterance was
+            # still open. No result can prove that its beginning survived.
+            self.ack = end
+            self.unassigned = True
+            self.finals = {k: v for k, v in self.finals.items() if k[0] > end}
+            return crossed or None
         turn, sent, _, last = self.pending.popleft()
-        unsafe = end * 8 + 7 < last or self.unreliable_through > self.ack
+        unsafe = bool(crossed) or self.unassigned or end * 8 + 7 < last or self.unreliable_through > self.ack
+        self.unassigned = False
         self.ack = end
         self.residual = sent if end * 8 + 7 < last else 0
         parts = [self.finals.pop(key) for key in sorted(self.finals) if key[0] <= end]
@@ -155,7 +191,7 @@ class Turns:
             result["cursorLagMs"] = max(0, sent // 8 - end)
         if unsafe:
             result["uncertain"] = True
-        return result
+        return [*crossed, result] if crossed else result
 
 
 def emit(event):
@@ -175,7 +211,9 @@ async def process(readline, open_rpc, output=emit):
         await call.write(settings())
         item = first
         while item is not None:
-            await call.write(state.request(item))
+            request = state.request(item)
+            if request is not None:
+                await call.write(request)
             item = packet(await asyncio.wait_for(readline(), 8))
         state.closing = True
         await call.done_writing()
@@ -183,9 +221,12 @@ async def process(readline, open_rpc, output=emit):
     async def receive():
         async for message in call:
             result = state.response(message)
-            if result is not None:
+            if isinstance(result, list):
+                for item in result:
+                    output(item)
+            elif result is not None:
                 output(result)
-        require(state.closing and not state.pending, "stt_incomplete")
+        require(state.closing and all(p[0] in state.covered for p in state.pending), "stt_incomplete")
 
     writer, reader = asyncio.create_task(send()), asyncio.create_task(receive())
     try:
@@ -211,7 +252,10 @@ async def worker():
     try:
         async with grpc.aio.secure_channel("stt.api.cloud.yandex.net:443", grpc.ssl_channel_credentials(),
                                            options=(("grpc.enable_retries", 0),)) as channel:
-            await asyncio.wait_for(channel.channel_ready(), 12)
+            try:
+                await asyncio.wait_for(channel.channel_ready(), 12)
+            except TimeoutError:
+                raise Failure("stt_preflight_timeout") from None
             stub = service.RecognizerStub(channel)
             await process(stdin.readline, lambda: stub.RecognizeStreaming(
                 timeout=190, metadata=(("authorization", "Api-Key " + token),)))

@@ -1,14 +1,15 @@
 import type { Stereo, Span } from './stereo.ts'
+import {numericText} from '../../platform/server/analysis-language.ts'
 
 type Speaker='user'|'assistant'
 export type Line={speaker:Speaker,text:string,ms:number}
 type Reason='interrupted'|'transcription_failed'|'empty_transcript'|'transcription_timeout'|
-  'audio_uncommitted'|'transport_error'|'missing_timestamp'
+  'audio_uncommitted'|'transport_error'|'missing_timestamp'|'speaker_uncertain'|'speaker_background'
 type Gap=Span&{speaker:Speaker,reason:Reason}
 type Turn={
-  ms?:number,endMs?:number,text?:string,failed?:boolean,published?:boolean,
+  ms?:number,endMs?:number,text?:string,raw?:string,late?:string,failed?:boolean,published?:boolean,
   committed?:boolean,played?:boolean,completed?:boolean,cut?:boolean,responseId?:string,
-  startOffset?:number,stopOffset?:number,
+  startOffset?:number,stopOffset?:number,withheld?:'speaker_uncertain'|'speaker_background',
   prefix?:{text:string,endMs:number,saved?:boolean}
 }
 type Answer={
@@ -18,10 +19,20 @@ type Answer={
 
 export const partKey=(id:string,index:number)=>id+':'+index
 
+// Compare the values, not the spelling. A spoken clock like «девять
+// ноль четыре» and 9:04 have the same digits. Keep the rest of the turn,
+// since a price can be supplied in the same sentence as a callback.
+function spokenNumbers(text:string){
+  const expanded=text.replace(/\b([01]?\d|2[0-3]):([0-5])(\d)\b/g,
+    (_,hour,tens,ones)=>Number(hour)+' '+(tens==='0'?'0 ':tens)+ones)
+  return numericText(expanded).match(/-?\d+(?:\.\d+)?/g)?.join(' ')??''
+}
+
 // WebSocket arrival order is not conversation order. Keep each side and
 // content part independent until the audio clock and a final ASR event agree.
 export class Transcript {
   readonly lines:Line[]=[]
+  private disputed=new WeakSet<Line>()
   private input=new Map<string,Turn>()
   private output=new Map<string,Turn>()
   private aliases=new Map<string,string>()
@@ -44,9 +55,13 @@ export class Transcript {
     if(speaker==='assistant'&&(!t.played||!t.completed||t.cut)) return
     t.published=true
     const line={speaker,text:t.text,ms:t.ms}
+    if(t.raw)this.disputed.add(line)
     this.lines.push(line)
     this.emit(line)
   }
+  // Keep the original in the CRM, but a disputed ASR value must never
+  // become a fact through a subsequent dialogue history projection.
+  dialogueLines(){return this.lines.filter(l=>!this.disputed.has(l))}
   start(id:string,offset:number){
     const t=this.turn(this.input,id)
     if(t.ms===undefined) {
@@ -56,7 +71,7 @@ export class Transcript {
     this.publish(t,'user')
     return t.ms
   }
-  stop(id:string,offset:number){
+  stop(id:string,offset:number,cut=false){
     const t=this.turn(this.input,id)
     // Keep an out-of-range timestamp unresolved. The last packet may still
     // arrive before finish(). Never treat a guess as a verified end time.
@@ -64,6 +79,7 @@ export class Transcript {
       t.stopOffset=offset
       t.endMs=this.recording.inputTime(offset,true)
     }
+    if(cut)t.cut=true
     t.committed=true
     return t.endMs??this.recording.inputEndMs
   }
@@ -83,18 +99,39 @@ export class Transcript {
     if(manualId) t.endMs??=this.recording.inputEndMs
     this.publish(t,'user')
   }
-  user(id:string,text:unknown,failed:boolean){
+  user(id:string,text:unknown,failed:boolean,raw?:string){
     const t=this.turn(this.input,id)
-    if(t.published || (t.text&&!t.failed))return
+    if(t.published||t.withheld||(t.text&&!t.failed))return
     t.failed=failed
     t.text=typeof text==='string'?text.trim():''
+    t.raw=t.text&&raw?.trim()&&spokenNumbers(raw)!==spokenNumbers(t.text)?raw.trim():undefined
     this.publish(t,'user')
+    return t.raw?'conflict':'accepted'
+  }
+  // The cloud ACK may arrive before the queued local final. Attach only
+  // to a known turn. Never publish, interrupt or change dialogue history.
+  lateEvidence(id:string,text:string){
+    const t=this.input.get(this.aliases.get(id)??id)
+    if(t&&!t.withheld&&!t.failed&&text.trim())t.late??=text.trim()
+  }
+  // A recognizer returned words, but the speaker check could not attribute
+  // them to the caller. Keep the interval, never the unverified words.
+  withhold(id:string,verdict:'background'|'uncertain'){
+    const t=this.turn(this.input,id)
+    if(t.published)return
+    t.withheld=verdict==='background'?'speaker_background':'speaker_uncertain'
+    t.late=undefined
+    t.text=''
   }
   // ASR completions may arrive out of order. An item without a final
   // must never borrow a previous caller turn, even if timestamps overlap.
   userText(id:string){
     const t=this.input.get(this.aliases.get(id)??id)
     return t&&!t.failed?t.text??'':''
+  }
+  emptyFinal(id:string){
+    const t=this.input.get(this.aliases.get(id)??id)
+    return !!t&&(!!t.failed||t.text==='')
   }
   enqueue(key:string,responseId:string){
     this.turn(this.output,key).responseId=responseId
@@ -158,8 +195,10 @@ export class Transcript {
   finish(transportLost:boolean){
     const transcriptGaps:Gap[]=[]
     const transcriptSpans:(Span&{speaker:Speaker})[]=[]
+    const sttConflicts:(Span&{raw:string,normalized:string,source?:'speechkit_late'})[]=[]
+    let speechkitLateConflicts=0
     const covered:Span[]=[]
-    let missing=0,detectorFailed=false
+    let missing=0,detectorFailed=false,transcriptTailMs:number|undefined
     for(const t of this.input.values()){
       if(t.ms===undefined&&t.startOffset!==undefined)t.ms=this.recording.inputTime(t.startOffset)
       if(t.endMs===undefined&&t.stopOffset!==undefined)t.endMs=this.recording.inputTime(t.stopOffset,true)
@@ -178,10 +217,23 @@ export class Transcript {
         continue
       }
       covered.push({ms,endMs})
-      if(t.published) transcriptSpans.push({speaker:'user',ms,endMs})
+      if(t.published){
+        transcriptSpans.push({speaker:'user',ms,endMs})
+        if(t.raw&&t.text)sttConflicts.push({ms,endMs,raw:t.raw,normalized:t.text})
+        // A missing value on just one side is also a disagreement. Only
+        // expose evidence for a published caller line with a known interval.
+        if(t.late&&t.text&&spokenNumbers(t.late)!==spokenNumbers(t.text)){
+          sttConflicts.push({ms,endMs,raw:t.late,normalized:t.text,source:'speechkit_late'})
+          speechkitLateConflicts++
+        }
+        // A final ASR event proves that the decoder flushed. It cannot
+        // prove a word finished before the call ended. Keep one editable
+        // line rather than adding a second, overlapping gap.
+        if(t.cut&&endMs===this.recording.inputEndMs)transcriptTailMs=ms
+      }
       else transcriptGaps.push({speaker:'user',ms,endMs,
-        reason:t.failed?'transcription_failed':t.text===''?'empty_transcript':transportLost?'transport_error':
-          !t.committed?'audio_uncommitted':'transcription_timeout'})
+        reason:t.withheld??(t.failed?'transcription_failed':t.text===''?'empty_transcript':transportLost?'transport_error':
+          !t.committed?'audio_uncommitted':'transcription_timeout')})
     }
     for(const t of this.output.values()){
       if(t.ms===undefined||!t.endMs||t.endMs<=t.ms) continue
@@ -214,13 +266,18 @@ export class Transcript {
     transcriptSpans.sort((a,b)=>a.ms-b.ms)
     transcriptGaps.sort((a,b)=>a.ms-b.ms)
     const interruptedAssistantLines=transcriptGaps.filter(g=>g.speaker==='assistant'&&g.reason==='interrupted').length
-    const transcriptErrors=missing+transcriptGaps.length-interruptedAssistantLines+Number(detectorFailed)+Number(this.recording.clipped)
+    const transcriptErrors=missing+transcriptGaps.length-interruptedAssistantLines+Number(detectorFailed)+
+      Number(this.recording.clipped)+Number(transcriptTailMs!==undefined)
     return {
       transcriptGaps,transcriptSpans,transcriptErrors,interruptedAssistantLines,
+      ...(sttConflicts.length?{sttConflicts}:{}),
+      ...(speechkitLateConflicts?{speechkitLateConflicts}:{}),
+      ...(transcriptTailMs!==undefined?{transcriptTailMs}:{}),
       transcriptUnplaced:users.flatMap(t=>t.ms===undefined&&t.text&&!t.failed?[t.text]:[]),
       transcriptComplete:!transportLost&&!transcriptErrors&&!interruptedAssistantLines,
       transcriptTransportLost:transportLost,transcriptDetectorFailed:detectorFailed,
-      transcriptMissingTimestamps:missing,recordingClipped:this.recording.clipped
+      transcriptMissingTimestamps:missing,recordingClipped:this.recording.clipped,
+      recordingInputHoles:this.recording.inputHoles
     }
   }
 }

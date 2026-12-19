@@ -43,7 +43,9 @@ export function Builder({config:c,change,section,setSection,actions}:Props){
   </div>
   {input('Цель звонка',<textarea rows={2} maxLength={2000} value={c.goal} placeholder="Какой результат нужно получить?" onChange={e=>change({goal:e.target.value})}/>)}
   <label className="field"><span className="spread">Инструкции для диалога <small>{c.instructions.length.toLocaleString('ru-RU')} / 12 000</small></span><textarea rows={7} maxLength={12000} placeholder="Как начать разговор, что уточнить и когда остановиться?" value={c.instructions} onChange={e=>change({instructions:e.target.value})}/></label>
-  <div className="hint"><FileText size={17}/>Числа и условия менеджер сверяет вслух. После двух неудачных уточнений карточка уходит на проверку.</div>
+  <div className="hint"><FileText size={17}/>{c.manager.includes('Агроцентр')&&c.fields.some(f=>f.id==='buyer_quote_request')?
+    'Для проверки адресата и подбора примеров нужен стандартный сценарий Агроцентр. При публикации своего текста эти функции отключатся.':
+    'Числа и условия менеджер сверяет вслух. После двух неудачных уточнений карточка уходит на проверку.'}</div>
   <div className="end"><button className="btn small" onClick={()=>setSection('fields')}>Настроить поля <ArrowRight size={15}/></button></div>
  </div>}
  {section==='fields'&&<div className="stack">

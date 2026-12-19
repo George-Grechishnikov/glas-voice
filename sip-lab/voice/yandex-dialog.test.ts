@@ -65,10 +65,36 @@ test('Яндекс · границы SSE, текстовые события, у�
   assert.ok(!requests[2].tools)
   start('clarify',{tool_choice:'none',instructions:protocol})
   await tick()
-  assert.equal(requests[3].messages.filter(m=>m.role==='assistant').length,1)
+  assert.equal(requests[3].messages.filter(m=>m.role==='assistant').length,0)
   assert.ok(!requests[3].tools)
+  start('caller')
+  await tick()
+  assert.equal(requests[4].messages.filter(m=>m.role==='assistant').length,2)
   assert.throws(()=>send({type:'input_audio_buffer.append'}))
   socket.close()
+})
+
+test('Яндекс · подготовка соединения после перебивания не повторяет запрос и не запускает генерацию',async()=>{
+  const pending=Promise.withResolvers<Response>()
+  let prepares=0,posts=0
+  const {socket,start,user,send,messages}=setup(Object.assign(async()=>{posts++;return pending.promise},{prepare(){prepares++}}))
+  socket.prepareTurn()
+  assert.equal(prepares,1)
+  assert.equal(posts,0)
+  user()
+  start('caller')
+  await tick()
+  socket.prepareTurn()
+  assert.equal(prepares,1)
+  send({type:'response.cancel',response_id:messages[0].response.id})
+  socket.prepareTurn()
+  assert.equal(prepares,2)
+  pending.resolve(stream(sse({content:introduction},'stop')))
+  await tick()
+  socket.close()
+  socket.prepareTurn()
+  assert.equal(prepares,2)
+  assert.equal(posts,1)
 })
 
 test('Яндекс · отмена прекращает запрос, поздние события не меняют историю',async()=>{
@@ -95,6 +121,30 @@ test('Яндекс · отмена прекращает запрос, поздн
   assert.ok(!requests[1].messages.some(x=>x.role==='assistant'))
   assert.equal(messages.at(-1)?.response.status,'completed')
   socket.close()
+})
+
+test('Яндекс · ответ готов до конца HTTP, соединение освобождается без отмены и закрывается со звонком',async()=>{
+  let releases=0,cancels=0
+  const body=new TransformStream<Uint8Array,Uint8Array>()
+  const writer=body.writable.getWriter()
+  writer.closed.catch(()=>{cancels++})
+  const post=Object.assign(async()=>new Response(body.readable,{headers}),{close(){releases++}})
+  const {socket,start,user,messages}=setup(post)
+  user()
+  start('caller')
+  await writer.write(Buffer.from(sse({content:hello},'stop')+'data: [DONE]\n\n'))
+  await tick()
+  assert.equal(messages.at(-1)?.response.status,'completed')
+  assert.equal(socket.timing.length,1)
+  assert.equal(cancels,0)
+  assert.equal(releases,0)
+  await writer.close()
+  await tick()
+  assert.equal(body.readable.locked,false)
+  socket.close()
+  socket.terminate()
+  assert.equal(releases,1)
+  assert.equal(cancels,0)
 })
 
 test('Яндекс · поиск, история инструмента при перебивании и завершение',async()=>{
@@ -141,4 +191,65 @@ test('Яндекс · неизвестная функция, обрыв и HTTP-
     assert.ok(!messages.some(x=>x.type==='response.done'))
     socket.close()
   }
+})
+
+test('Яндекс · локальное представление только на старте и без запроса к модели',async()=>{
+  for(const callerFirst of [true,false]){
+    let posts=0
+    const api=new YandexDialog(protocol,[],async()=>{
+      ++posts
+      return stream(sse({content:hello},'stop'))
+    },introduction)
+    const received:Record<string,any>[]=[]
+    api.on('message',raw=>received.push(JSON.parse(raw.toString())))
+    if(callerFirst)api.send(JSON.stringify({type:'conversation.item.create',item:{
+      type:'message',role:'user',content:[{type:'input_text',text:hello}]
+    }}))
+    api.send(JSON.stringify({type:'response.create',response:{metadata:{
+      purpose:callerFirst?'caller':'opening',request:'manual_1',turn:callerFirst?'1':'0'
+    }}}))
+    await tick()
+    assert.equal(posts,callerFirst?1:0)
+    assert.equal(received.at(-1)?.response.output[0].content[0].text,callerFirst?hello:introduction)
+    if(!callerFirst){
+      const id=received.at(-1)?.response.output[0].id
+      api.send(JSON.stringify({type:'conversation.item.delete',item_id:id}))
+    }
+    api.close()
+  }
+})
+
+test('Агроцентр · завершение по прямому запрету без запросов к YandexGPT',async()=>{
+  let posts=0
+  const api=new YandexDialog(protocol,[end],async()=>{++posts;throw Error('unexpected_request')},introduction)
+  const received:Record<string,any>[]=[]
+  api.on('message',raw=>received.push(JSON.parse(raw.toString())))
+  api.send(JSON.stringify({type:'response.create',response:{metadata:{purpose:'opt_out',request:'manual_1',turn:'1'}}}))
+  await tick()
+  assert.equal(posts,0)
+  assert.equal(received.at(-1)?.response.output[0].content[0].text,'Понял вас. Больше беспокоить не будем. До свидания!')
+  api.close()
+})
+
+test('Яндекс · локально досказывает только окончание вступления по просьбе повторить',async t=>{
+  const notice='Я из отдела закупок «Агроцентр». Разговор записывается. С вами можно по зерну поговорить?'
+  let posts=0
+  const api=new YandexDialog(protocol,[end],async()=>{++posts;throw Error('unexpected_request')},introduction+' '+notice)
+  t.after(()=>api.close())
+  const received:Record<string,any>[]=[]
+  api.on('message',raw=>received.push(JSON.parse(raw.toString())))
+  const caller=(text:string)=>api.send(JSON.stringify({type:'conversation.item.create',item:{
+    type:'message',role:'user',content:[{type:'input_text',text}]
+  }}))
+  const resume=(resumeNotice:string)=>api.send(JSON.stringify({type:'response.create',response:{
+    metadata:{purpose:'caller'},tool_choice:'none',resumeNotice
+  }}))
+  caller('Пожалуйста, повторите последнюю фразу.')
+  assert.throws(()=>resume(introduction))
+  resume(notice)
+  await tick()
+  assert.equal(received.at(-1)?.response.output[0].content[0].text,notice)
+  caller('Не звоните')
+  assert.throws(()=>resume(notice))
+  assert.equal(posts,0)
 })

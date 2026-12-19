@@ -2,11 +2,12 @@ import { WebSocket } from 'ws'
 import { Playout } from './playout.ts'
 import { PhoneInput } from './input.ts'
 import { hasSound } from './pcma.ts'
-import { hello, type OmniVoice } from './omni.ts'
+import {helloFor} from './local-profile.ts'
+import type { OmniVoice } from './omni.ts'
 import { OmniTurnText } from './omni-turn.ts'
 
 type Logger=(name:string,fields?:Record<string,string|number>)=>void
-type Voice=Pick<OmniVoice,'render'|'cancelPending'|'greeting'|'close'>
+type Voice=Pick<OmniVoice,'voice'|'render'|'cancelPending'|'greeting'|'close'>
 type Turn={
   key:string,started:number,response?:string,stream:OmniTurnText,parts:string[],
   sent:number,played:number,rendering:boolean,complete:boolean,firstDelta?:boolean,firstAck?:boolean,firstSound?:boolean
@@ -31,7 +32,7 @@ export function linkOmni(pbx:WebSocket,api:WebSocket,tts:Voice,log:Logger) {
     if(!ended && !speaking && !turn && !turns) {
       turn=createTurn('hello',0)
       turn.complete=true
-      turn.parts.push(hello)
+      turn.parts.push(helloFor(tts.voice))
       speak(turn,tts.greeting)
     }
   },300)
@@ -51,7 +52,7 @@ export function linkOmni(pbx:WebSocket,api:WebSocket,tts:Voice,log:Logger) {
       pbx.send('HANGUP')
     }
     setTimeout(()=>{pbx.terminate();api.terminate()},1500).unref()
-    log('realtime_end',{profile:'omni',reason,ms:at(),mic_ms:Math.round(input/8),
+    log('realtime_end',{profile:tts.voice,reason,ms:at(),mic_ms:Math.round(input/8),
       generated_ms:Math.round(output/8),turns,replies,interruptions:breaks,...play.stats()})
   }
   function send(event:Record<string,unknown>) {
@@ -90,7 +91,7 @@ export function linkOmni(pbx:WebSocket,api:WebSocket,tts:Voice,log:Logger) {
     const index=t.sent++
     if(!index){
       replies++
-      log('audio_out',{profile:'omni',turn:t.key,at:at(),since_stop_ms:at()-t.started})
+      log('audio_out',{profile:tts.voice,turn:t.key,at:at(),since_stop_ms:at()-t.started})
     }
     output+=audio.length
     play.push(t.key,index,audio)
@@ -148,7 +149,7 @@ export function linkOmni(pbx:WebSocket,api:WebSocket,tts:Voice,log:Logger) {
       metadata:{turn:turn.key}}})
   }
 
-  log('realtime_start',{profile:'omni',codec:'alaw'})
+  log('realtime_start',{profile:tts.voice,codec:'alaw'})
   pbx.on('close',()=>stop('phone_closed'))
   pbx.on('error',()=>stop('pbx_error'))
   api.on('error',()=>stop('api_error'))

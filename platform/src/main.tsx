@@ -3,11 +3,12 @@ import {createRoot} from 'react-dom/client'
 import {PhoneCall,PhoneOff,PhoneOutgoing,Signal,Plus,ChevronDown,ArrowUpRight,History,CheckCircle2,ArrowRight,UploadCloud,AlertCircle,Radio,ChevronRight,ChevronLeft,X,Undo2,Save} from 'lucide-react'
 import {Switcher,targets,type Jump} from './Switcher.tsx'
 import {Overview} from './Overview.tsx'
-import {dialState,blockedLine,answeredCalls} from './activity.ts'
+import {workingAt} from './queue.ts'
+import {dialState,blockedNumbers,answeredCalls} from './activity.ts'
 import {LayoutGrid,Phone,ChartNoAxesColumn,FileClock,CircleHelp,Play} from 'lucide-react'
-import type {State,Campaign,Config} from '../shared.ts'
-import {voiceName,voiceProblem,voiceNotice} from '../shared.ts'
-import {api,Dialog,err,Spin,lineStatus,pretty} from './ui.tsx'
+import type {State,Campaign,Config,CallRoute,CampaignVoice} from '../shared.ts'
+import {defaultVoice,campaignVoices,spokenVoiceName,isCampaignVoice,voiceName,voiceProblem,voiceNotice,defaultCallRoute,routeOptions} from '../shared.ts'
+import {api,Dialog,err,Spin,lineStatus,pretty,zoiperSetup} from './ui.tsx'
 import {Builder,type Section} from './Builder.tsx'
 import Funnel from './Funnel.tsx'
 import PhoneView from './Phone.tsx'
@@ -22,6 +23,21 @@ type Modal='resume'|'new'|'test'|'help'|'history'|'publish'|'pick'|'discard'|'me
 const pageOf=()=>pages.find(a=>location.hash.split('/')[0]==='#'+a[0])?.[0]??'campaigns'
 type Destination=Section|'all'|'overview'|'import'|'contacts'|'answered'|'table'|'review'|'refusals'
 const detailOf=()=>location.hash.split('/')[1]||''
+// Bookmarks contain only a local call identifier and the playback position.
+// Resolving the fragment must not start audio or change the saved campaign.
+function contactLink(s:State){
+ const id=/^#(?:phone\/contacts|results\/board)\/([a-z0-9-]+)$/i.exec(location.hash)?.[1]
+ return id?s.contacts.find(p=>p.id===id):undefined
+}
+function journalLink(s:State){
+ const parsed=/^#history\/([a-z0-9-]+)(?:\/(\d{1,8}))?$/i.exec(location.hash)
+ if(!parsed)return
+ const call=s.calls.find(c=>c.id===parsed[1])
+ if(!call||!s.campaigns.some(c=>c.id===call.campaignId))return
+ const ms=parsed[2]&&call.recording&&Number(parsed[2])<call.durationMs?Number(parsed[2]):undefined
+ return {campaignId:call.campaignId,id:call.id,ms}
+}
+const callHash=(id:string,ms?:number)=>'#history/'+id+(ms==null?'':'/'+Math.round(ms))
 const sectionOf=()=>targets.slice(0,5).find(([key])=>location.hash==='#campaigns/'+key)?.[0] as Section|undefined
 const narrow=matchMedia('(max-width: 800px)')
 const listen=(f:()=>void)=>{narrow.addEventListener('change',f);return ()=>narrow.removeEventListener('change',f)}
@@ -35,6 +51,15 @@ function App(){
  }
  useEffect(()=>{void refresh()},[])
  useEffect(()=>{
+  // Another tab can edit this contact. Re-read state rather than copying
+  // transcripts, phone numbers or permissions through the channel.
+  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('glas-queue'):null
+  const sync=()=>{void refresh()}
+  channel?.addEventListener('message',sync)
+  window.addEventListener('focus',sync)
+  return ()=>{channel?.close();window.removeEventListener('focus',sync)}
+ },[])
+ useEffect(()=>{
   const timer=setInterval(()=>void refresh(),data?.active?1800:14000)
   return ()=>clearInterval(timer)
  },[data?.active])
@@ -46,7 +71,9 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  const [panel,setPanel]=useState(sectionOf)
  const [detail,setDetail]=useState(detailOf)
  const editing=!!panel
- const [focusCall,setFocusCall]=useState(false)
+ const [initialLink]=useState(()=>journalLink(s))
+ const [focusId,setFocusId]=useState(()=>contactLink(s)?.id)
+ const [focusCall,setFocusCall]=useState(!!initialLink)
  const [paused,setPaused]=useState(()=>localStorage.getItem('glas.paused')==='true')
  function pauseMotion(){localStorage.setItem('glas.paused',String(!paused));setPaused(!paused);close()}
  const [page,setPage]=useState<Page>(pageOf)
@@ -54,23 +81,26 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  function toggle(){
   localStorage.setItem('glas.compact',String(!compact));shrink(!compact)
  }
- const [cid,setCid]=useState(()=>s.campaigns.find(a=>a.id===localStorage.getItem('glas.campaign'))?.id??s.campaigns[0].id)
+ const [cid,setCid]=useState(()=>initialLink?.campaignId??contactLink(s)?.campaignId??s.campaigns.find(a=>a.id===localStorage.getItem('glas.campaign'))?.id??s.campaigns[0].id)
  const [section,setSection]=useState<Section>(()=>sectionOf()||'script')
  const [modal,open]=useState<Modal>(null)
- const [selection,selectCall]=useState<{id:string,ms?:number}>({id:''})
+ const [selection,selectCall]=useState<{id:string,ms?:number}>(initialLink??{id:''})
  const [note,setNote]=useState('')
  const [issue,warn]=useState('')
  const [busy,working]=useState(false)
  const [versionList,setVersions]=useState<{number:number,published:string}[]>([])
  const [name,setName]=useState('')
- const [template,setTemplate]=useState('agro')
+ const [template,setTemplate]=useState('procurement')
  const [launchMode,setLaunchMode]=useState(false)
  const [approvedVersion,setApprovedVersion]=useState(-1)
 
  const [consent,setConsent]=useState(false)
  const [automatic,setAutomatic]=useState(false)
- const [callRoute,setCallRoute]=useState<'standard'|'speechkit'|'yandex'>('standard')
+ const [allowCallback,setAllowCallback]=useState(false)
+ const [callRoute,setCallRoute]=useState<CallRoute>('realtime')
  const [yandexConsent,setYandexConsent]=useState(false)
+ const [gigaConsent,setGigaConsent]=useState(false)
+ const [gigaVoice,setGigaVoice]=useState<CampaignVoice>(defaultVoice)
  const [request,setRequest]=useState('')
  const initial=s.campaigns.find(c=>c.id===cid)??s.campaigns[0]
  const [edits,setEdits]=useState<Config|null>(null)
@@ -83,16 +113,38 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  const contacts=s.contacts.filter(a=>a.campaignId===c.id)
  const active=s.calls.find(a=>a.id===s.active)
  const {scheduled}=dialState(c,contacts,calls,s.active)
- const blocked=blockedLine(s.contacts)
- const warning=voiceProblem(c.config.phone.voice,s.phone)
+ const bans=blockedNumbers(s.contacts,s.calls)
+ const blocked=bans.has('sip:labuser')
+ const onHold=contacts.some(p=>p.phone==='sip:labuser'&&p.result?.conversationDeclined)
+ const voice=c.config.phone.voice
+ const voiceLabel=voiceName(voice)
+ const draftVoice=d.phone.voice
+ const hasVoice=isCampaignVoice(voice)
+ const hasDraftVoice=isCampaignVoice(draftVoice)
+ const warning=voiceProblem(voice,s.phone)
  const missingVoice=!!warning
- const offerSpeechkit=!launchMode&&!automatic&&c.config.phone.voice==='omni'
- const speechkit=callRoute!=='standard', yandexOnly=callRoute==='yandex'
- const speechkitBlocked=speechkit&&(!offerSpeechkit||!s.phone.speechkitConfigured||(yandexOnly&&!s.phone.yandexDialogConfigured))
- const canStart=consent&&!speechkitBlocked&&(!yandexOnly||yandexConsent)
- const notice=voiceNotice(c.config.phone.voice)
- const voiceHint=notice&&<p role="status" className={missingVoice?'notice error':'muted'}>{warning||notice}</p>
- const draftHint=[voiceNotice(d.phone.voice),voiceProblem(d.phone.voice,s.phone)].filter(Boolean).join(' ')
+ const preferredRoute=defaultCallRoute(voice,s.phone)
+ const gigaSpeechkit=callRoute==='giga-speechkit',giga=gigaSpeechkit||callRoute==='giga'
+ const yandexOnly=callRoute==='yandex',speechkit=yandexOnly||callRoute==='speechkit'||gigaSpeechkit
+ const speechkitBlocked=speechkit&&(automatic&&!giga||!s.phone.speechkitConfigured||(yandexOnly&&!s.phone.yandexDialogConfigured))
+ const gigaIssue=[
+  !s.phone.gigaChatConfigured&&'Ключ GigaChat недоступен. На Mac откройте «Настроить GigaChat.command» в папке sip-lab, введите Authorization Key и нажмите «Обновить» здесь.',
+  gigaSpeechkit?!s.phone.speechkitConfigured&&'В папке sip-lab откройте «Настроить SpeechKit.command» и обновите статус линии.'
+   :!s.phone.gigaamConfigured&&'Проверьте установку GigaAM-v4 на Mac.',
+  voiceProblem(gigaVoice,s.phone)
+ ].filter(Boolean).join(' ')
+ const {start:opens,end:closes,timezone:zone}=c.config.phone
+ const canRepeat=!c.paused&&!onHold&&c.config.phone.attempts>1&&workingAt(zone,opens,closes,Date.now())
+ const canStart=consent&&!(onHold&&automatic)&&!speechkitBlocked&&(!(gigaSpeechkit||yandexOnly)||yandexConsent)&&
+  (giga?(!automatic||canRepeat)&&!gigaIssue&&gigaConsent:!missingVoice)
+ const voiceHint=<>
+  <p role="status" className={missingVoice?'notice error':'muted'}>{!hasVoice&&hasDraftVoice
+   ?'Опубликуйте черновик с голосом «'+voiceName(draftVoice)+'», чтобы запустить звонок.'
+   :warning||voiceNotice(voice)}</p>
+  {!hasVoice&&<button className="btn small" disabled={busy} onClick={()=>hasDraftVoice?show('publish'):jump('phone')}>
+   {hasDraftVoice?'К публикации':'Выбрать голос'}</button>}
+ </>
+ const draftHint=[voiceNotice(draftVoice),voiceProblem(draftVoice,s.phone)].filter(Boolean).join(' ')
  const selected=calls.find(a=>a.id===selection.id)
  function change(p:Partial<Config>){
   if(!edits)setRevision(c.updated)
@@ -102,14 +154,16 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
   })
  }
  function navigate(next:Page,sub?:Destination){
-  setDetail(sub??'')
+  setFocusId(undefined);setDetail(sub??'')
   if(next!=='history')setFocusCall(false)
   location.hash=next+(sub?'/'+sub:'');setPage(next);setPanel(sectionOf());window.scrollTo(0,0)
  }
  function show(m:Modal){warn('');open(m)}
  function close(){show(null)}
- function changeRoute(route:typeof callRoute){setCallRoute(route);setConsent(false);setYandexConsent(false)}
- function test(launch=false){setLaunchMode(launch);setApprovedVersion(c.version);changeRoute('standard');setAutomatic(false);setRequest(crypto.randomUUID());show('test');void api('phone').then(refresh).catch(()=>{})}
+ function changeRoute(route:CallRoute){
+  warn('');setCallRoute(route);setAutomatic(false);setAllowCallback(false);setConsent(false);setYandexConsent(false);setGigaConsent(false)
+ }
+ function test(launch=false){setGigaVoice(isCampaignVoice(voice)?voice:defaultVoice);setLaunchMode(launch);setApprovedVersion(c.version);changeRoute(preferredRoute);setRequest(crypto.randomUUID());show('test');void api('phone').then(refresh).catch(()=>{})}
  async function busyAction(fn:()=>Promise<void>){
   if(busy)return
   working(true);warn('')
@@ -118,7 +172,9 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  async function save(publish:boolean){
   await busyAction(async()=>{
    const submitted=edits
-   const saved=await api<Campaign>('campaigns/'+c.id+'/save',{config:d,publish,updated:edits?revision:c.updated})
+   // Keep old drafts editable without assigning a replacement voice.
+   const config=publish||hasDraftVoice?d:{...d,phone:{...d.phone,voice:undefined}}
+   const saved=await api<Campaign>('campaigns/'+c.id+'/save',{config,publish,updated:edits?revision:c.updated})
    setCommitted(saved);setEdits(now=>now===submitted?null:now);setRevision(saved.updated);close();setNote(publish?'Версия '+saved.version+' опубликована':'Черновик сохранён')
    await refresh()
   })
@@ -138,7 +194,14 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
     setNote(value?'Новые попытки на паузе':'Перезвоны возобновлены')
   })
  }
- function openCall(id:string,ms?:number){selectCall({id,ms});setFocusCall(true);navigate('history')}
+ function openCall(id:string,ms?:number){
+  selectCall({id,ms});setFocusCall(true)
+  location.hash=callHash(id,ms);setPage('history');setDetail(id);setPanel(undefined);window.scrollTo(0,0)
+ }
+ function selectInJournal(id:string,ms?:number){
+  selectCall({id,ms})
+  if(detail!=='answered')history.replaceState(history.state,'',callHash(id,ms))
+ }
  async function create(){
   if(edits&&!confirm('Создать кампанию без сохранения изменений текущего черновика?'))return
   await busyAction(async()=>{
@@ -147,24 +210,31 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
    close();navigate('campaigns','script');setNote('Кампания создана в черновике')
   })
  }
- function newCampaign(){setName('');setTemplate('agro');show('new')}
+ function newCampaign(){setName('');setTemplate('procurement');show('new')}
  function versions(){setVersions([]);show('history');void busyAction(async()=>setVersions(await api('campaigns/'+c.id+'/versions')))}
  function start(){
   if(!canStart)return
   void busyAction(async()=>{
    try{
     const result=await api('campaigns/'+c.id+'/dial',{version:approvedVersion,requestId:request,consent,automatic,
-     ...(speechkit?{speechkit:true,speechkitConsent:request}:{}),
-     ...(yandexOnly?{yandexOnly:true,yandexConsent:request}:{})})
+     ...routeOptions(callRoute,request,gigaVoice),...(giga&&automatic?{retryConsent:request}:{}),...(giga&&allowCallback?{callbackConsent:request}:{})})
     close();await refresh();if(launchMode)navigate('campaigns','overview');else openCall(result.id)
    }finally{
-    changeRoute('standard')
+    changeRoute(giga?callRoute:preferredRoute)
    }
   })
  }
  useEffect(()=>{const back=()=>{const route=pageOf(),sub=sectionOf()
+   const contact=contactLink(s)
+   const linked=contact&&(contact.campaignId===cid||!edits)?contact:undefined
+   if(linked)setCid(linked.campaignId)
+   setFocusId(linked?.id)
+   const link=journalLink(s)
+   if(link&&(link.campaignId===cid||!edits)){
+    setCid(link.campaignId);selectCall(link);setFocusCall(true)
+   }
    if(route!=='history')setFocusCall(false)
-   setDetail(detailOf());setPage(route);setPanel(sub);if(sub)setSection(sub);window.scrollTo(0,0)};window.addEventListener('hashchange',back);return()=>window.removeEventListener('hashchange',back)},[])
+   setDetail(detailOf());setPage(route);setPanel(sub);if(sub)setSection(sub);window.scrollTo(0,0)};window.addEventListener('hashchange',back);return()=>window.removeEventListener('hashchange',back)},[s,cid,edits])
  useEffect(()=>{if(!note)return;const t=setTimeout(()=>setNote(''),3400);return()=>clearTimeout(t)},[note])
  useEffect(()=>{
   const onKey=(e:KeyboardEvent)=>{
@@ -216,7 +286,7 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  </header>
  <main className="workspace">
  {offline&&<div className="notice error">Сервер недоступен. Данные могут устареть.<button className="btn small" onClick={refresh}>Повторить</button></div>}
- {active&&<div className="notice active-call"><Radio size={17}/><button onClick={()=>{if(choose(active.campaignId))openCall(active.id)}}>{active.status==='answered'?'Разговор и обработка':active.status==='dialing'&&active.profile==='omni'?'Подготовка голоса «Локальный голос»':'Соединение с Linphone'} · Открыть журнал</button><button className="btn small danger" onClick={()=>busyAction(async()=>{await api('calls/'+active.id+'/stop',{});await refresh()})}><PhoneOff/>Завершить</button></div>}
+ {active&&<div className="notice active-call"><Radio size={17}/><button onClick={()=>{if(choose(active.campaignId))openCall(active.id)}}>{active.status==='answered'?'Разговор и обработка':active.status==='dialing'&&isCampaignVoice(active.profile)?'Подготовка голоса «'+voiceName(active.profile)+'»':'Вызов на внутреннюю линию'} · Открыть журнал</button><button className="btn small danger" onClick={()=>busyAction(async()=>{await api('calls/'+active.id+'/stop',{});await refresh()})}><PhoneOff/>Завершить</button></div>}
  {!modal&&issue&&<div className="notice error save-error" role="alert">{issue}<button className="iconbtn" onClick={()=>warn('')}><X size={15}/></button></div>}
  {page==='campaigns'?!editing?
  <Overview list={list} all={()=>navigate('campaigns','all')} campaign={c} state={s} busy={busy} dirty={dirty} compact={compact} pausedMotion={paused}
@@ -231,7 +301,7 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  </section>:<section className="pagebody" key={page}>
  <div className="page-title"><h1>{page==='phone'?'Телефония':page==='results'?'Воронка':'Журнал звонков'}</h1>{page==='phone'&&(!mobile?action:<button className="round-call" aria-label="Тестовый звонок" onClick={()=>test()} disabled={!!active}><PhoneOutgoing size={18}/></button>)}</div>
  {answeredOnly&&<div className="history-scope"><span>Только звонки кампании с ответом</span><button onClick={()=>navigate('history')}>Весь журнал <X size={15}/></button></div>}
- {page==='phone'?<PhoneView target={detail==='import'||detail==='contacts'?detail:undefined} campaign={c} config={d} change={change} contacts={contacts} phone={s.phone} refresh={refresh}/>:page==='results'?<Funnel key={c.id} view={detail==='table'||detail==='review'||detail==='refusals'?detail:'board'} setView={v=>navigate('results',v==='board'?undefined:v)} campaign={c} contacts={contacts} calls={calls} editStages={()=>jump('rules')} openCall={openCall} refresh={refresh}/>:<Journal refresh={refresh} contacts={contacts} key={detail+String(focusCall)} focusCall={focusCall} campaign={c} calls={answeredOnly?answeredCalls(calls):calls} selected={selected?.id||calls[0]?.id||''} at={selection.ms} select={(id,ms)=>selectCall({id,ms})}/>}
+ {page==='phone'?<PhoneView key={c.id+(focusId??'')} focusId={focusId} bans={bans} target={detail==='import'||detail==='contacts'?detail:undefined} campaign={c} config={d} change={change} contacts={contacts} phone={s.phone} refresh={refresh}/>:page==='results'?<Funnel key={c.id+(focusId??'')} focusId={focusId} phoneStatus={s.phone} bans={bans} view={detail==='table'||detail==='review'||detail==='refusals'?detail:'board'} setView={v=>navigate('results',v==='board'?undefined:v)} campaign={c} contacts={contacts} calls={calls} editStages={()=>jump('rules')} openCall={openCall} refresh={refresh}/>:<Journal refresh={refresh} contacts={contacts} key={detail+String(focusCall)} focusCall={focusCall} campaign={c} calls={answeredOnly?answeredCalls(calls):calls} selected={selected?.id||calls[0]?.id||''} at={selection.ms} select={selectInJournal}/>}
  </section>}
  {draftBar}
  </main>
@@ -263,7 +333,7 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  </Dialog>}
  {modal==='new'&&<Dialog title="Новая кампания" onClose={close} locked={busy}>
  <label className="field"><span>Название</span><input value={name} onChange={e=>setName(e.target.value)} maxLength={100} placeholder="Введите название"/></label>
- <label className="field"><span>Начать с</span><select value={template} onChange={e=>setTemplate(e.target.value)}><option value="agro">Агро-закупки · Краткий сценарий</option><option value="empty">Чистая кампания</option><option value="copy">Копия сохранённых настроек</option></select></label>
+ <label className="field"><span>Начать с</span><select value={template} onChange={e=>setTemplate(e.target.value)}><option value="procurement">Агроцентр · Первый звонок</option><option value="agro">Агро-закупки · Краткий сценарий</option><option value="empty">Чистая кампания</option><option value="copy">Копия сохранённых настроек</option></select></label>
  <p className="muted">У кампании будет отдельная очередь и история. Для запуска нужно опубликовать настройки.</p>{info}
  <button className="btn primary" disabled={busy||!name.trim()} onClick={create}>{busy?<Spin/>:<Plus/>}Создать кампанию</button></Dialog>}
  {modal==='history'&&<Dialog title="История версий" onClose={close}>
@@ -273,46 +343,99 @@ function Workspace({state:s,refresh,offline}:{state:State,refresh:()=>Promise<vo
  <p>Следующие звонки будут использовать версию {c.version+1}. Текущие разговоры сохранят прежние настройки. Автоповторы прошлой версии встанут на паузу.</p>
  {draftHint&&<p className="muted">{draftHint}</p>}
  <div className="subcard stack"><b>{d.name}</b><span>Полей — {d.fields.length} · Этапов — {d.stages.length} · Правил — {d.rules.length}</span><span>Справочников — {d.knowledge.length} · Включённых API — {d.tools.filter(t=>t.enabled).length}</span></div>{info}
- <div className="end"><button className="btn" onClick={close} disabled={busy}>Отмена</button><button className="btn primary" disabled={busy} onClick={()=>save(true)}>{busy?<Spin/>:<UploadCloud/>}Опубликовать</button></div></Dialog>}
+ <div className="end"><button className="btn" onClick={close} disabled={busy}>Отмена</button>
+ {hasDraftVoice?<button className="btn primary" disabled={busy} onClick={()=>save(true)}>{busy?<Spin/>:<UploadCloud/>}Опубликовать</button>:
+ <button className="btn primary" onClick={()=>jump('phone')}>Выбрать голос</button>}</div></Dialog>}
  {modal==='resume'&&<Dialog title="Возобновить перезвоны?" onClose={close} locked={busy}>
- <p>Кампания «{c.config.name}» снова сможет звонить в Linphone по ранее разрешённому расписанию. Расходы API возобновятся при звонке. Внешние номера отключены.</p>
+ <p>Кампания «{c.config.name}» снова сможет звонить на внутреннюю SIP-линию по ранее разрешённому расписанию. Расходы API возобновятся при звонке. Внешние номера отключены.</p>
  {voiceHint}
  {scheduled[0]?.scheduled?<p>Ближайшая попытка · {pretty(scheduled[0].scheduled,c.config.phone.timezone)} ({c.config.phone.timezone})</p>:<p>Запланированных попыток больше нет.</p>}{info}
  <div className="end"><button className="btn" onClick={close} disabled={busy}>Отмена</button>
  <button className="btn primary" disabled={missingVoice||busy||blocked||!scheduled.length||!!offline||approvedVersion!==c.version||!c.paused} onClick={()=>setPause(false)}><Play size={16}/>Возобновить</button></div>
  </Dialog>}
  {modal==='test'&&<Dialog title={launchMode?'Запуск кампании':'Тестовый звонок'} onClose={close} locked={busy}>
- <div className="test-line" data-ready={s.phone.registered&&s.phone.online}><span className="test-icon">{s.phone.registered?<PhoneCall size={22}/>:<PhoneOff size={22}/>}</span><div><h3>Linphone · {s.phone.extension}</h3><span>{phoneText}</span></div><button className="btn small" onClick={()=>busyAction(async()=>{await api('phone');await refresh()})}>Обновить</button></div>
+ <div className="test-line" data-ready={s.phone.registered&&s.phone.online}><span className="test-icon">{s.phone.registered?<PhoneCall size={22}/>:<PhoneOff size={22}/>}</span><div><h3>Линия {s.phone.extension}</h3><span>{phoneText}</span></div><button className="btn small" onClick={()=>busyAction(async()=>{await api('phone');await refresh()})}>Обновить</button></div>
  {!c.version?<div className="notice">Сначала опубликуйте кампанию.</div>:<>
- <p><strong>{c.config.name} · версия {c.version}</strong><br/>{voiceName(c.config.phone.voice)} · до 3 минут · только Linphone</p>
- {voiceHint}
- {launchMode&&<p className="muted">Сейчас доступна одна внутренняя линия. Номера из CSV не набираются.</p>}
- {offerSpeechkit&&<label className="field"><span>Режим тестового звонка</span>
+ <p><strong>{c.config.name} · версия {c.version}</strong><br/>{giga?voiceName(gigaVoice):voiceLabel} · до 3 минут · внутренняя линия</p>
+ {!giga&&voiceHint}
+ {launchMode&&<p className="muted">Сейчас доступна одна внутренняя линия. Звонки по загруженной базе отключены.</p>}
+ {(!automatic||giga)&&<label className="field"><span>Режим тестового звонка</span>
   <select value={callRoute} disabled={busy} onChange={e=>changeRoute(e.target.value as typeof callRoute)}>
-   <option value="standard">OpenAI Realtime → Глас</option>
-   <option value="speechkit" disabled={!s.phone.speechkitConfigured}>SpeechKit → OpenAI → Глас</option>
-   <option value="yandex" disabled={!s.phone.speechkitConfigured||!s.phone.yandexDialogConfigured}>SpeechKit → YandexGPT → Глас</option>
+   <option value="giga-speechkit">SpeechKit → GigaChat Pro → {voiceName(gigaVoice)}{preferredRoute==='giga-speechkit'?' · по умолчанию':' · нужна настройка'}</option>
+   <option value="giga">GigaAM-v4 → GigaChat Pro → {voiceName(gigaVoice)}{!s.phone.gigaamConfigured||!s.phone.gigaChatConfigured||voiceProblem(gigaVoice,s.phone)?' · нужна настройка':''}</option>
+   <option value="yandex" disabled={!hasVoice||!s.phone.speechkitConfigured||!s.phone.yandexDialogConfigured}>SpeechKit → YandexGPT → {voiceLabel}{preferredRoute==='yandex'?' · по умолчанию':''}</option>
+   <option value="realtime">OpenAI Realtime → {voiceLabel}</option>
+   <option value="speechkit" disabled={!hasVoice||!s.phone.speechkitConfigured}>SpeechKit → OpenAI Realtime → {voiceLabel}</option>
   </select>
-  {(!s.phone.speechkitConfigured||!s.phone.yandexDialogConfigured)&&<small>Проверьте настройку {!s.phone.speechkitConfigured?'SpeechKit':'YandexGPT'} на Mac и обновите статус.</small>}
+  {!giga&&speechkitBlocked&&<small>Проверьте настройку {!s.phone.speechkitConfigured?'SpeechKit':'YandexGPT'} на Mac и обновите статус.</small>}
  </label>}
- {yandexOnly?<p role="status" className="notice"><span>Яндекс получит звук собеседника для SpeechKit, текст разговора и сценарий для YandexGPT.{c.config.knowledge.length>0&&' Найденные фрагменты базы знаний также передаются YandexGPT.'} Расходуется грант Яндекс Cloud. Если он не покрывает расходы, возможны списания с платёжного аккаунта. Один звонок без повторов.</span></p>
-  :speechkit&&<p role="status" className="notice">Звук собеседника передаётся в Яндекс SpeechKit, текст разговора — в OpenAI. SpeechKit расходует грант Яндекс Cloud. Когда грант исчерпан или истёк, возможны списания с платёжного аккаунта. OpenAI оплачивается по тарифу API.</p>}
+ {giga&&<>
+  <label className="field"><span>Голос для этого звонка</span>
+   <select value={gigaVoice} disabled={busy} onChange={e=>{
+    const v=e.target.value
+    if(!isCampaignVoice(v))return
+    setGigaVoice(v);changeRoute(callRoute);setRequest(crypto.randomUUID())
+   }}>
+    {campaignVoices.map(v=><option key={v} value={v} disabled={!!voiceProblem(v,s.phone)}>{voiceName(v)}</option>)}
+   </select>
+   <small>Представится как «{spokenVoiceName(gigaVoice)}». Опубликованная версия сохранится без изменений.</small>
+  </label>
+  {gigaIssue&&<p role="alert" className="notice error">{gigaIssue}</p>}
+  <p role="status" className="hint"><span>
+   {gigaSpeechkit?'Яндекс SpeechKit получит голос собеседника. Озвучка и запись останутся на Mac. ':'Распознавание, озвучка и запись останутся на Mac. '}
+   GigaChat Pro получит сценарий, текст разговора и подходящие обезличенные примеры ответа.
+   {gigaSpeechkit&&s.phone.gigaamConfigured&&' Если SpeechKit задержится, фразу подхватит GigaAM-v4 на Mac. При задержке GigaChat возможен короткий вопрос по теме.'}
+  </span></p>
+  <p className="muted">В стандартном сценарии «Агроцентр» сначала проверим, с кем обсуждать продажу зерна. После разговора Mac сверит запись и разнесёт предложения по партиям. Спорные условия останутся на проверке. Просьба о перезвоне попадёт в очередь. Без отдельного разрешения автодозвон отключён.</p>
+  <p className="muted">Бесплатный тариф GigaChat предназначен для личных некоммерческих тестов.</p>
+ </>}
+ {speechkit&&!giga&&<p role="status" className="notice"><span>
+  SpeechKit получит речь собеседника, {yandexOnly?'YandexGPT':'OpenAI Realtime'} — сценарий и текст диалога.
+  {c.config.knowledge.length>0?' В диалог также могут попасть найденные фрагменты базы знаний.':
+    !c.config.tools.length&&' В стандартном сценарии «Агроцентр» модель может получить один обезличенный пример вопроса на реплику.'}
+  {!yandexOnly&&' Вне стандартного сценария «Агроцентр» OpenAI также может получить сведения из предыдущего звонка.'}
+  {' '}{yandexOnly?'Яндекс':'OpenAI'} после звонка разберёт текст по схеме полей без аудио.
+  {!yandexOnly&&' OpenAI оплачивается по тарифу API.'} Сверх гранта Яндекса возможны списания.
+ </span></p>}
  {approvedVersion!==c.version&&<p role="alert">Версия изменилась. Откройте окно запуска заново.</p>}
  {blocked&&<div role="alert" className="notice">На этой линии зафиксирован отказ. Звонок заблокирован.</div>}
- {dirty&&<div className="notice">{voiceName(c.config.phone.voice)!==voiceName(d.phone.voice)
-  ?'Сейчас позвонит '+voiceName(c.config.phone.voice)+'. Чтобы использовать '+voiceName(d.phone.voice)+', опубликуйте изменения.'
+ {!blocked&&onHold&&<div role="status" className="notice">Собеседник попросил закончить прошлый разговор. Автоповтор снят. Перед новым звонком проверьте карточку.</div>}
+ {dirty&&(giga||hasVoice)&&<div className="notice">{!giga&&voice!==draftVoice&&hasDraftVoice
+  ?'В черновике выбран голос «'+voiceName(draftVoice)+'». Чтобы использовать его, опубликуйте изменения.'
   :'В звонок войдёт опубликованная версия. Сохраните и опубликуйте изменения, чтобы проверить их.'}</div>}
- {(!s.phone.registered||!s.phone.online)&&<div className="hint"><Signal size={17}/>{!s.phone.online?'Запустите локальный SIP-стенд на Mac.':'Откройте Linphone на iPhone в той же сети Wi-Fi. Подождите регистрации и нажмите «Обновить».'}</div>}
- {s.phone.online&&s.phone.registered&&!missingVoice&&!blocked&&approvedVersion===c.version&&<>
- <p className="muted">{!speechkit&&'Аудио и текст разговора обрабатываются в OpenAI по тарифу API. '}Запись и результат сохранятся на этом Mac.{yandexOnly?' OpenAI и внешние действия отключены. Запрет звонить проверим локально. Позиции и условия сверит менеджер.':c.config.tools.some(t=>t.enabled)?' Разрешены включённые внешние инструменты и передача им данных.':''}</p>
- {!speechkit&&<label className="check"><input type="checkbox" disabled={busy} checked={automatic} onChange={e=>{setAutomatic(e.target.checked);setConsent(false)}}/>Разрешить запланированные перезвоны на эту SIP-линию, всего до {c.config.phone.attempts} попыток по правилам кампании</label>}
- <label className="check"><input type="checkbox" disabled={busy||speechkitBlocked} checked={consent} onChange={e=>setConsent(e.target.checked)}/>Участник согласен на {automatic?'звонки':'один звонок'}, запись и {yandexOnly?'передачу звука и текста Яндексу':speechkit?'передачу звука Яндексу и текста OpenAI':'обработку данных'}.{!yandexOnly&&' Подтверждаю расходы API.'}</label>
- {yandexOnly&&<label className="check"><input type="checkbox" disabled={busy||speechkitBlocked} checked={yandexConsent} onChange={e=>setYandexConsent(e.target.checked)}/>Подтверждаю расходы SpeechKit и YandexGPT только на этот звонок.</label>}
- </>}
+ {(!s.phone.registered||!s.phone.online)&&<div className="hint"><Signal size={17}/>{!s.phone.online?'Запустите локальный SIP-стенд на Mac.':zoiperSetup+' Нажмите «Обновить».'}</div>}
+ {s.phone.online&&s.phone.registered&&!blocked&&approvedVersion===c.version&&(giga?<><label className="check">
+  <input type="checkbox" disabled={busy||!!gigaIssue} checked={consent} onChange={e=>setConsent(e.target.checked)}/>Участник согласен на {automatic?'серию попыток':'один звонок'} и запись разговора. Выбран голос «{voiceName(gigaVoice)}».
+ </label>
+ <label className="check">
+  <input type="checkbox" disabled={busy||!!gigaIssue} checked={gigaConsent} onChange={e=>setGigaConsent(e.target.checked)}/>Подтверждаю согласие участника на передачу сценария, обезличенных примеров и текста разговора в GigaChat для этого личного теста.
+ </label>
+ {gigaSpeechkit&&<label className="check">
+  <input type="checkbox" disabled={busy||!!gigaIssue} checked={yandexConsent} onChange={e=>setYandexConsent(e.target.checked)}/>Участник согласен передать голос в Яндекс SpeechKit. Подтверждаю оплату распознавания с моего счёта в Yandex Cloud {automatic?'за все разрешённые попытки':'за один звонок'}.
+ </label>}
+ {c.config.phone.attempts>1&&!onHold&&<label className="check">
+  <input type="checkbox" disabled={busy||!!gigaIssue||!canRepeat&&!automatic} checked={automatic} onChange={e=>{
+    setAutomatic(e.target.checked);setConsent(false);setGigaConsent(false);setYandexConsent(false);setAllowCallback(false)
+  }}/>
+  <span>Разрешаю повтор при занятости или отсутствии ответа через {c.config.phone.interval} мин. Всего до {c.config.phone.attempts} попыток с тем же голосом и расходами на выбранные сервисы.
+  {!canRepeat&&<small> {c.paused?'Кампания на паузе.':'Доступно с '+opens+' до '+closes+' ('+zone+').'}</small>}</span>
+ </label>}
+ {c.config.phone.attempts>1&&!c.paused&&<label className="check">
+  <input type="checkbox" disabled={busy||!!gigaIssue} checked={allowCallback} onChange={e=>setAllowCallback(e.target.checked)}/>
+  Разрешаю ещё один звонок, только если собеседник сам попросит и укажет время. Подтверждаю согласие на ту же линию, голос, запись, передачу данных и расходы. Окно {c.config.phone.start}–{c.config.phone.end} ({c.config.phone.timezone}).
+ </label>}</>:!missingVoice&&<>
+ <p className="muted">{!speechkit&&'Аудио и текст разговора обрабатываются в OpenAI по тарифу API. '}Запись и результат сохранятся на этом Mac.
+  {speechkit&&' Без подключения к SpeechKit вызов отменится.'}
+  {speechkit&&(yandexOnly?' При сбое распознавание может продолжить Whisper на Mac.':' В стандартном сценарии «Агроцентр» при сбое распознавание может продолжить Whisper на Mac.')}
+  {yandexOnly?' OpenAI и внешние действия отключены. Запрет звонить проверим на Mac.':c.config.tools.some(t=>t.enabled)?' Разрешены включённые внешние инструменты и передача им данных.':''}</p>
+ {!speechkit&&<label className="check"><input type="checkbox" disabled={busy||onHold&&!automatic} checked={automatic} onChange={e=>{setAutomatic(e.target.checked);setConsent(false)}}/>Разрешить запланированные перезвоны на эту SIP-линию, всего до {c.config.phone.attempts} попыток по правилам кампании</label>}
+ <label className="check"><input type="checkbox" disabled={busy||speechkitBlocked} checked={consent} onChange={e=>setConsent(e.target.checked)}/>Участник согласен на {automatic?'звонки':'один звонок'}, запись и {yandexOnly?'передачу звука и текста Яндексу':speechkit?'передачу звука Яндексу и текста в OpenAI для диалога и разбора':'обработку данных'}.{!yandexOnly&&' Подтверждаю расходы API.'}</label>
+ {yandexOnly&&<label className="check"><input type="checkbox" disabled={busy||speechkitBlocked} checked={yandexConsent} onChange={e=>setYandexConsent(e.target.checked)}/>Подтверждаю расходы на один звонок через SpeechKit и YandexGPT без повторов и на один платный автоматический разбор текста в Яндексе.</label>}
+ </>)}
  </>}{info}
- <button className="btn primary" disabled={!canStart||missingVoice||blocked||approvedVersion!==c.version||!!offline||!s.phone.online||!s.phone.registered||s.phone.busy||!!active||busy||!c.version} onClick={start}>{busy?<Spin/>:<PhoneOutgoing/>}{automatic?'Запустить с повторами':'Позвонить один раз'}</button></Dialog>}
+ <button className="btn primary" disabled={!canStart||blocked||approvedVersion!==c.version||!!offline||!s.phone.online||!s.phone.registered||s.phone.busy||!!active||busy||!c.version} onClick={start}>{busy?<Spin/>:<PhoneOutgoing/>}{automatic?'Запустить с повторами':giga&&allowCallback?'Позвонить с правом перезвона':'Позвонить один раз'}</button></Dialog>}
  {modal==='help'&&<Dialog title="Как провести тест" onClose={close}>
- {['Настройте цель, вопросы и данные, которые нужно собрать. Сохраните и опубликуйте версию.','Запустите Asterisk и оставьте Linphone открытым на iPhone в той же сети Wi-Fi. Проверьте статус на экране телефонии.','Нажмите «Тестовый звонок» и подтвердите условия. По умолчанию будет один внутренний звонок. Номера из CSV не набираются.','В журнале проверьте запись и источники. В воронке проверьте позиции и дату следующего контакта.'].map((t,i)=><div className="row help-row" key={t}><b className="stepnum">{i+1}</b><p>{t}</p></div>)}
+ {['Настройте цель, вопросы и данные, которые нужно собрать. Сохраните и опубликуйте версию.','Запустите Asterisk. '+zoiperSetup+' В разделе «Телефония» проверьте статус «Zoiper на связи».','Нажмите «Тестовый звонок» и подтвердите условия. По умолчанию будет один внутренний звонок. Звонки по загруженной базе отключены.','В журнале проверьте запись и источники. В воронке проверьте позиции и дату следующего контакта.'].map((t,i)=><div className="row help-row" key={t}><b className="stepnum">{i+1}</b><p>{t}</p></div>)}
  <button className="btn primary" onClick={()=>{close();navigate('phone')}}>Перейти к телефонии <ArrowRight/></button></Dialog>}
  </>
 }

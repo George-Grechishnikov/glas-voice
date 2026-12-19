@@ -87,6 +87,57 @@ class ExternalEOU(unittest.TestCase):
         self.assertEqual(events, [{"eou": 1, "cursorLagMs": 220, "text": ""}])
         self.assertFalse(t.pending)
 
+    @unittest.skipUnless(result.with_name("short-events.jsonl").is_file(), "Local status events unavailable")
+    def test_status_cursor_recovers_only_a_matching_final(self):
+        # Replay the archived external EOU trace. Withhold just its first
+        # EOU update. The later status has already advanced received_data_ms
+        # beyond the EOU, but still carries the original final and EOU time.
+        rows = [json.loads(line) for line in result.with_name("short-events.jsonl").read_text().splitlines()]
+        cut = next(row for row in rows if row.get("kind") == "sent_eou")
+        trace = []
+        for row in rows[rows.index(cut)+1:]:
+            kind = row.get("kind")
+            if kind not in ("status_code", "final", "eou_update"):
+                continue
+            msg = stt.StreamingResponse()
+            c = msg.audio_cursors
+            c.received_data_ms, c.final_time_ms = row["recv"], row["final_ms"]
+            c.final_index, c.eou_time_ms = row["idx"], row["eou_ms"]
+            if kind == "final":
+                self.assertEqual(row["chars"], 0)
+                msg.final.alternatives.add(text="", start_time_ms=row["start"], end_time_ms=row["end"])
+            elif kind == "status_code":
+                msg.status_code.code_type = row["status"]
+            else:
+                msg.eou_update.time_ms = row["end"]
+            trace.append((kind, int(row["sent"] * 8), msg))
+
+        # Without the actual final, or without proof the cursor falls in
+        # the trailing silence, no later status may stand in for the ACK.
+        for mode in ("matched", "no_final", "no_silence"):
+            with self.subTest(mode=mode):
+                t = w.Turns()
+                t.samples = int(cut["sent"] * 8)
+                t.request(1 if mode == "no_silence" else w.Boundary(1, 5340 * 8))
+                events = []
+                for kind, samples, msg in trace:
+                    t.samples = samples
+                    if kind == "eou_update" or (mode == "no_final" and kind == "final"):
+                        continue
+                    reply = t.response(msg)
+                    if reply is not None:
+                        self.assertEqual(kind, "status_code")
+                        events.append(reply)
+                if mode == "matched":
+                    self.assertEqual(events, [{"eou": 1, "cursorLagMs": 220, "text": ""}])
+                    self.assertFalse(t.pending)
+                    for kind, _, msg in trace:
+                        if kind == "eou_update":
+                            self.assertIsNone(t.response(msg))
+                else:
+                    self.assertFalse(events)
+                    self.assertEqual(len(t.pending), 1)
+
 
 def observed(report):
     # The archived probe used Yandex's internal EOU. We replay its observed

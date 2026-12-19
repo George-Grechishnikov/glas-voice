@@ -5,7 +5,8 @@
 import {randomUUID,X509Certificate} from 'node:crypto'
 import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,type Stats} from 'node:fs'
 import type {IncomingMessage} from 'node:http'
-import https,{Agent} from 'node:https'
+import https from 'node:https'
+import {DialogAgent,connections,trackConnection,type ConnectionTiming} from './dialog-agent.ts'
 import {join} from 'node:path'
 import {Readable} from 'node:stream'
 import {rootCertificates} from 'node:tls'
@@ -62,27 +63,27 @@ function agentForCall(){
   // Only these two HTTPS origins use this additional public trust anchor.
   const root=new X509Certificate(readFileSync(join(import.meta.dirname,'gigachat-root.pem')))
   check(root.fingerprint256==='D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31')
-  const proxied=process.env.NODE_USE_ENV_PROXY==='1'||process.execArgv.includes('--use-env-proxy')
-  return new Agent({ca:[...rootCertificates,root.toString()],rejectUnauthorized:true,
-    keepAlive:true,maxSockets:1,maxFreeSockets:1,timeout:25_000,proxyEnv:proxied?process.env:undefined})
+  return new DialogAgent(new URL(chat).hostname,[...rootCertificates,root.toString()])
 }
 
 // No redirects or replay of an interrupted request. Never expose a raw
 // request, OAuth response or failure body to the UI or the session log.
-function send(agent:Agent,url:typeof oauth|typeof chat,signal:AbortSignal,headers:Record<string,string>,data:string){
-  return new Promise<IncomingMessage>((resolve,reject)=>{
+function send(agent:DialogAgent,url:typeof oauth|typeof chat,signal:AbortSignal,headers:Record<string,string>,data:string){
+  const start=performance.now()
+  return new Promise<{incoming:IncomingMessage,timing:ConnectionTiming}>((resolve,reject)=>{
     signal.throwIfAborted()
     const req=https.request(url,{agent,signal,method:'POST',rejectUnauthorized:true,headers:{
       'user-agent':'sip-lab','accept-encoding':'identity','content-length':Buffer.byteLength(data),...headers
-    }},resolve)
+    }},incoming=>resolve({incoming,timing}))
+    const timing=trackConnection(req,start)
     req.once('error',reject)
     req.end(data)
   })
 }
 
-async function authorize(agent:Agent,signal:AbortSignal){
+async function authorize(agent:DialogAgent,signal:AbortSignal){
   signal.throwIfAborted()
-  const incoming=await send(agent,oauth,AbortSignal.any([signal,AbortSignal.timeout(8000)]),{
+  const {incoming}=await send(agent,oauth,AbortSignal.any([signal,AbortSignal.timeout(8000)]),{
     authorization:'Basic '+credentials(),RqUID:randomUUID(),
     accept:'application/json','content-type':'application/x-www-form-urlencoded'
   },'scope='+scope)
@@ -166,7 +167,7 @@ export async function gigaTransport(signal?:AbortSignal):Promise<Transport>{
   const lifetime=signal?AbortSignal.any([signal,closed.signal]):closed.signal
   const states=new Map<string,FunctionState>()
   const session=randomUUID()
-  let agent:Agent|undefined
+  let agent:DialogAgent|undefined
   let auth:Awaited<ReturnType<typeof authorize>>|undefined
   function close(){
     closed.abort()
@@ -185,7 +186,7 @@ export async function gigaTransport(signal?:AbortSignal):Promise<Transport>{
       current.throwIfAborted()
       check(agent&&auth)
       if(auth.expires<=Date.now()+30_000)auth=await authorize(agent,current)
-      const incoming=await send(agent,chat,current,{
+      const {incoming,timing}=await send(agent,chat,current,{
         authorization:'Bearer '+auth.token,'X-Session-ID':session,
         accept:'text/event-stream','content-type':'application/json'
       },payload(input,states))
@@ -194,13 +195,16 @@ export async function gigaTransport(signal?:AbortSignal):Promise<Transport>{
       const ok=status===200&&/^text\/event-stream(?:;|$)/i.test(type)
       if(!ok)incoming.destroy()
       const stream=ok?Readable.toWeb(incoming) as ReadableStream<Uint8Array>:null
-      return new Response(stream,{status,headers:{'content-type':type}})
+      const response=new Response(stream,{status,headers:{'content-type':type}})
+      connections.set(response,timing)
+      return response
     }catch(error){
       const failure=Error('gigachat_request_failed')
       if(!lifetime.aborted&&!turn.aborted&&isNetworkFailure(error))Object.assign(failure,{code:error.code})
       throw failure
     }
   }
+  post.prepare=()=>{if(!lifetime.aborted)agent?.prepare()}
   post.normalize=chunk=>normalize(chunk,states)
   post.close=close
   return post

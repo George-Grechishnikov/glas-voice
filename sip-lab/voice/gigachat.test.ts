@@ -3,6 +3,8 @@ import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {chmodSync,copyFileSync,linkSync,mkdirSync,mkdtempSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from 'node:fs'
 import https from 'node:https'
+import {Socket} from 'node:net'
+import tls from 'node:tls'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Readable} from 'node:stream'
@@ -20,7 +22,7 @@ async function fixture(t:TestContext){
   const voice=join(root,'voice'),runtime=join(root,'.runtime')
   mkdirSync(voice)
   mkdirSync(runtime,{mode:0o700})
-  for(const name of ['gigachat.ts','gigachat-root.pem'])copyFileSync(join(import.meta.dirname,name),join(voice,name))
+  for(const name of ['gigachat.ts','gigachat-root.pem','dialog-agent.ts'])copyFileSync(join(import.meta.dirname,name),join(voice,name))
   const file=join(runtime,'gigachat.json')
   const credentials=Buffer.from(randomUUID()+':'+randomUUID()).toString('base64')
   const config={credentials,scope:'GIGACHAT_API_PERS'}
@@ -71,6 +73,44 @@ test('GigaChat · проверка прав без чтения ключа, от
   assert.ok(api.gigaChatConfigured())
   await assert.rejects(api.gigaTransport(),{message:'gigachat_unavailable'})
   assert.equal(sent.length,0)
+})
+
+test('GigaChat · подготовка TLS во время речи не отправляет запрос и закрывается вместе со звонком',async t=>{
+  const {api,sent,oauth}=await fixture(t)
+  const sockets:tls.TLSSocket[]=[]
+  const options:tls.ConnectionOptions[]=[]
+  t.mock.method(tls,'connect',(opts:tls.ConnectionOptions)=>{
+    options.push(opts)
+    const socket=new tls.TLSSocket(new Socket())
+    sockets.push(socket)
+    return socket
+  })
+  oauth()
+  const post=await api.gigaTransport()
+  t.after(()=>post.close?.())
+  assert.equal(sockets.length,0)
+  post.prepare!()
+  post.prepare!()
+  assert.equal(sent.length,1)
+  if(process.env.NODE_USE_ENV_PROXY==='1'||process.execArgv.includes('--use-env-proxy')){
+    assert.equal(sockets.length,0)
+    return
+  }
+  assert.equal(sockets.length,1)
+  assert.equal(options[0].host,'api.giga.chat')
+  assert.equal(options[0].servername,options[0].host)
+  assert.equal(options[0].port,443)
+  assert.equal(options[0].rejectUnauthorized,true)
+  assert.ok(Array.isArray(options[0].ca)&&options[0].ca.length)
+  sockets[0].emit('error',Error('ECONNRESET'))
+  assert.ok(sockets[0].destroyed)
+  post.prepare!()
+  assert.equal(sockets.length,2)
+  post.close!()
+  assert.ok(sockets[1].destroyed)
+  post.prepare!()
+  assert.equal(sockets.length,2)
+  assert.equal(sent.length,1)
 })
 
 test('GigaChat · OAuth, короткие фрагменты SSE, end_call и парный ответ в истории',async t=>{

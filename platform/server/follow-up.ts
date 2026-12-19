@@ -1,6 +1,6 @@
 import type {Call,CallRoute,Campaign,Config,Contact,Fact,Result} from '../shared.ts'
 import {isCampaignVoice,recognitionConflicts} from '../shared.ts'
-import {gigaRetry,inWindow} from './domain.ts'
+import {gigaRetry,inWindow,Problem} from './domain.ts'
 import {withConversationDecline} from './analysis.ts'
 import {callbackRequest} from './callback.ts'
 
@@ -25,6 +25,21 @@ export function callRoute(call:Call):CallRoute{
  if(call.giga)return call.gigaSpeechkit?'giga-speechkit':'giga'
  if(call.yandexOnly)return 'yandex'
  return call.metrics.speechkitReadyMs!=null||String(call.metrics.inputTranscription).includes('SpeechKit')?'speechkit':'realtime'
+}
+
+// Keep the order supplied by PostgreSQL. The visitor returns "stop" on
+// a reservation or when the single SIP line is no longer available.
+export async function scanQueue(contacts:readonly Contact[],
+ visit:(person:Contact)=>Promise<'skip'|'stop'>){
+ for(const contact of contacts){
+  try{
+   if(await visit(contact)==='stop')return
+  }catch(error){
+   // A previous row can become invalid between the scan and the locked
+   // recheck. Never try another job after an uncertain database failure.
+   if(!(error instanceof Problem)||![404,409].includes(error.statusCode))throw error
+  }
+ }
 }
 
 export function clearPlan(person:Contact){

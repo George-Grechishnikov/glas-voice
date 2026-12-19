@@ -32,6 +32,11 @@ function business(part:string){
 }
 const trade=/^(?:мы |у нас )(?:вообще |только )?(?:(?:занимаемся|торгуем) (?:только )?(?:ремонтом|строительством|перевозками|автомобилями|запчастями|мебелью|одеждой|недвижимостью|продажей (?:машин|автомобилей|мебели|одежды|запчастей))|продаем (?:только )?(?:машины|автомобили|запчасти|автозапчасти|мебель|одежду|цветы)|(?:ремонтируем|чиним) (?:машины|автомобили|телефоны))(?: |$)/u
 const exclusive=/^(?:мы )?(?:(?:занимаемся только|только занимаемся) (?:овощами|фруктами|цветами|животноводством)|(?:только (?:выращиваем|продаем)|(?:выращиваем|продаем) только) (?:овощи|фрукты|цветы))$/u
+// A caller may echo the subject, deny it, then identify the business.
+// Demand an explicit activity after the denial. A workshop on a farm
+// or a standalone mention of a landmark is not sufficient.
+const echoedSubject=/^(?:(?:алл?о|здравствуйте|слушаю|да|ну) )*(?:зерно|зерновые|по зерну|продажа зерна) нет /u
+const repairBusiness=/^(?:у нас |мы |это )(?:ремонтная )?(?:мастерская|автосервис) (?:мы )?(?:технику|спецтехнику|машины|автомобили|оборудование) (?:ремонтируем|чиним)$/u
 const employee=/(?:^| )(?:не (?:ко мне|мой (?:вопрос|отдел|участок)|в моей компетенции|тот сотрудник)|(?:этим |за продажи )?(?:занимается|отвечает) (?:не я|директор|руководитель|менеджер|другой|отдел|коллега)|я (?:только |просто )?(?:секретарь|охранник|сторож|водитель|бухгалтер|диспетчер|не отвечаю|не занимаюсь|не (?:директор|руководитель|по зерну))|это (?:проходная|бухгалтерия|приемная|охрана)|(?:передам|дам|передаю) (?:сейчас )?трубку|переключу|соединю)(?: |$)/u
 const referral=/(?:^| )(?:(?:обратитесь|позвоните|вам) (?:к |в |нашему |к нашему )?(?:директор\p{L}*|отдел продаж|руководител\p{L}*|менеджер\p{L}*)|я (?:этим|зерном|продажами) не занимаюсь|за продажи (?:я )?не отвечаю|это не моя компетенция)(?: |$)/u
 const noStock=/(?:^| )(?:(?<!не )все (?:уже )?(?:продал[аи]?|продано|распродал[аи]?|распродано)|ничего (?:уже )?нет|нечего (?:продавать|продать)|зерна (?:сейчас |пока )?нет|нет (?:зерна|товара|остатков)|ничего не осталось|нет в наличии)(?: |$)/u
@@ -66,6 +71,9 @@ export function classifyRecipient(text:string):Recipient{
  if(!anotherNumber.test(s)&&statements.some(p=>wrongNumber.test(p)))return 'wrong'
  if(!text.includes('?')&&privateLine.test(s)&&noFarm.test(s))return 'wrong'
  if(temporary.test(s)||hasCrop(s))return 'unclear'
+ const activityAfterDenial=s.replace(echoedSubject,'')
+ if(activityAfterDenial!==s&&!text.trimEnd().endsWith('?')&&
+   (repairBusiness.test(activityAfterDenial)||business(activityAfterDenial)))return 'wrong'
  // ASR may omit all sentence boundaries. Accept a closing denial after
  // an organisational preface, but never infer it from hearsay or a question.
  const negative=statements.some(part=>denial.test(part.replace(/^(?:(?:нет|да|ну|вообще|здравствуйте) )+/u,''))||

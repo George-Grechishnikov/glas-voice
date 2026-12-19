@@ -302,6 +302,71 @@ def missed_turns(audio, output, weights, bounds, rows, deadline):
             continue
 
 
+def expand_partial_turns(audio, output, weights, bounds, rows, deadline):
+    """Recheck a timed turn when the continuous pass captured just one edge.
+
+    Use a single fresh decode of the actual caller interval. Keep the old
+    clause on any disagreement, never splice the two readings or append
+    a second overlapping row. A call may contain more than one such turn.
+    """
+    def literal(text):
+        return " ".join(text.casefold().split()).strip(" .!?,:;…")
+
+    for a, b in bounds:
+        if time.monotonic() >= deadline:
+            break
+        indices = [i for i, r in enumerate(rows) if r["ms"] < b and r["endMs"] > a]
+        if len(indices) != 1 or b - a > 18000:
+            continue
+        i = indices[0]
+        old = rows[i]
+        start, end = old["ms"] - a, old["endMs"] - a
+        if start < 0 or end > b - a or max(start, b - a - end) < 1000:
+            continue
+        x, y = a * RATE // 1000, b * RATE // 1000
+        sample = audio[x:y]
+        if np.any(sample == 0) or np.mean(output[x:y] ** 2) > np.mean(sample ** 2):
+            continue
+        frames = np.pad(sample, (0, -len(sample) % FRAME)).reshape(-1, FRAME)
+        energy = np.mean(frames ** 2, axis=1)
+        # A long VAD tail alone isn't a missing phrase. Require at least
+        # 400 ms above -35 dBFS outside the existing clause on one side.
+        strong = energy >= 10 ** (-35 / 10)
+        before = start >= 1000 and strong[:start // 20].sum() >= 20
+        after = b - a - end >= 1000 and strong[(end + 19) // 20:].sum() >= 20
+        if not (before or after):
+            continue
+        try:
+            words = decode_turn(sample, weights)
+            new = draft(words, energy, b - a) if words else None
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            continue
+        if not new:
+            continue
+        # The previous clause must occur verbatim on the same edge with
+        # matching acoustic boundaries. Preserve internal punctuation,
+        # including decimal separators, units and negations.
+        phrase = literal(old["text"])
+        full = literal(new["text"])
+        if not phrase or full.count(phrase) != 1:
+            continue
+        if before and start - new["ms"] >= 500 and full.endswith(" " + phrase):
+            edges = (words[j:] for j in range(1, len(words)))
+        elif after and new["endMs"] - end >= 500 and full.startswith(phrase + " "):
+            edges = (words[:j] for j in range(1, len(words)))
+        else:
+            continue
+        matches = [ws for ws in edges if literal("".join(w["word"] for w in ws)) == phrase]
+        if len(matches) != 1:
+            continue
+        first = round(matches[0][0]["start"] * 1000)
+        last = round(matches[0][-1]["end"] * 1000)
+        if (abs(first - start) > 200 or abs(last - end) > 200 or
+                min(last, end) - max(first, start) < (end - start) / 2):
+            continue
+        rows[i] = dict(ms=a + new["ms"], endMs=a + new["endMs"], text=new["text"])
+
+
 def second_pass(path, model, timed=None):
     deadline = time.monotonic() + 35
     model = model.resolve(strict=True)
@@ -353,6 +418,7 @@ def second_pass(path, model, timed=None):
                 continue
             rows.append(row)
     missed_turns(pcm, output, model, bounds, rows, deadline)
+    expand_partial_turns(pcm, output, model, bounds, rows, deadline)
     return sorted(rows, key=lambda row: row["ms"])
 
 

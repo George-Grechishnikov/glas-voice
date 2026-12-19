@@ -6,7 +6,7 @@ import {appointment,quoteSource,tradeNumbers,compareReadings} from '../server/an
 import {cropIds} from '../server/conversation-patterns.ts'
 import {localOfferDraft} from '../server/offer-draft.ts'
 import {cropStem,verifiedFact,verifyResult} from '../server/analysis.ts'
-import {loadingRequest} from '../server/commercial.ts'
+import {answerPrompt,commonTax,loadingRequest} from '../server/commercial.ts'
 
 // Explicit read-only replay. Never copy a phone number, a call ID, a
 // transcript or a recognized offer into the fixture or diagnostic output.
@@ -27,6 +27,12 @@ if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')test('Локальные запис�
     const lines=call.transcript.filter(l=>l.speaker==='user'&&l.source!=='local')
     const ids=new Set(result.items.map(i=>i.itemId))
     assert.equal(ids.size,result.items.length)
+    const sharedPlace=lines.find(l=>/^их можно забрать с /iu.test(l.text))
+    if(sharedPlace&&result.items.length>1&&config.fields.some(f=>f.id==='pickup_point')){
+      assert.ok(mentions.some(m=>m.field==='pickup_point'&&m.itemId===null&&
+        m.ms===sharedPlace.ms&&m.status==='unclear'))
+      assert.ok(result.items.every(it=>it.fields.pickup_point?.ms!==sharedPlace.ms))
+    }
     for(const m of mentions){
       assert.ok(m.source==='stream'&&quoteSource(lines,m))
       assert.ok(m.itemId===null||m.itemId&&ids.has(m.itemId))
@@ -183,8 +189,20 @@ if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')test('Локальная запис�
       assert.equal(verifiedFact(config,call,def,f,name,names),null)
     }
   }
-  for(const other of others)
+  for(const other of others){
     assert.deepEqual(Object.keys(other.fields).filter(k=>other.fields[k].value!=null),['culture'])
+    // Omit neighbouring lots and reuse their real quotes. The remaining
+    // culture must not acquire another crop's facts or shorthand amount.
+    const partial=verifyResult(config,call,{...result,items:[{
+      ...chosen,fields:{...fields,culture:other.fields.culture}
+    }]})
+    assert.equal(partial.items.length,1)
+    assert.deepEqual(Object.keys(partial.items[0].fields).filter(k=>partial.items[0].fields[k].value!=null),['culture'])
+    assert.ok(!partial.items[0].amount)
+  }
+  const anonymous={...fields}
+  delete anonymous.culture
+  assert.equal(verifyResult(config,call,{...result,items:[{...chosen,fields:anonymous}]}).items.length,0)
   assert.equal(fields.wheat_class.value,null)
   assert.equal(fields.moisture.value,null)
   assert.equal(fields.shipping.value,loadingRequest)
@@ -306,4 +324,55 @@ if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')test('Архив · сумма, ве
   }
   assert.ok(whole&&unitless&&shared&&quality&&corrected)
   t.diagnostic('Шагов с названной суммой '+turns+', общих условий НДС '+shared+', проверок качества '+quality+', исправлений цены '+corrected)
+})
+
+if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')test('Архив · общий НДС привязан к сверенным ценам, спорные проценты сохраняют вопрос',async t=>{
+  const res=await fetch('http://127.0.0.1:4343/api/state',{redirect:'error',signal:AbortSignal.timeout(6000)})
+  assert.ok(res.ok)
+  const state:State=await res.json()
+  let groups=0,tax=0,quality=0
+  for(const c of state.calls){
+    if(!c.ended||c.status!=='answered'||!c.schema)continue
+    const base=state.campaigns.find(p=>p.id===c.campaignId)?.config
+    assert.ok(base)
+    const cfg={...base,fields:c.schema.fields,stages:c.schema.stages,phone:{...base.phone,timezone:c.schema.timezone}}
+    const {result,mentions}=localOfferDraft(cfg,c)
+    for(const [i,l] of c.transcript.entries()){
+      if(l.speaker!=='user'||l.source==='local')continue
+      const shared=commonTax(l.text)
+      if(shared){
+        const prices=result.items.filter(it=>it.fields.price?.ms===l.ms&&it.fields.vat?.ms===l.ms)
+        if(prices.length<2)continue
+        const linked=mentions.filter(m=>m.field==='vat'&&m.ms===l.ms)
+        assert.equal(linked.length,prices.length)
+        for(const it of prices){
+          const entry=linked.find(m=>m.itemId===it.itemId)
+          assert.ok(entry?.status==='stated'&&entry.quote===it.fields.vat.quote&&entry.quote===shared)
+          assert.ok(quoteSource([l],entry))
+        }
+        const before=localOfferDraft(cfg,{...c,transcript:c.transcript.slice(0,i+1)})
+        assert.ok(!before.mentions.some(m=>m.field==='vat'&&m.ms===l.ms&&m.status==='stated'))
+        groups++
+      }
+      const prompt=c.transcript[i-1]
+      if(prompt?.speaker!=='assistant'||prompt.source==='local')continue
+      const numbers=tradeNumbers(l.text)
+      if(numbers.length!==1||numbers[0].unit!=='%'||/ндс|налог|протеин|влажност|клейковин|бел(?:ок|к)/iu.test(l.text))continue
+      const q=answerPrompt(prompt.text)
+      const key=/ндс/iu.test(q)?'vat':/класс/iu.test(q)&&/влажност/iu.test(q)?'quality':undefined
+      if(!key)continue
+      const partial=localOfferDraft(cfg,{...c,transcript:c.transcript.slice(0,i+1)})
+      const linked=partial.mentions.filter(m=>m.ms===l.ms&&m.field===key)
+      assert.equal(linked.length,1)
+      const [m]=linked
+      assert.ok(m.itemId&&m.status==='unclear'&&m.reason&&m.quote===l.text.trim())
+      assert.ok(m.related?.some(p=>p.ms===prompt.ms&&p.quote===q))
+      assert.ok(partial.result.items.some(it=>it.itemId===m.itemId))
+      assert.ok(partial.result.items.every(it=>Object.values(it.fields).every(f=>f.ms!==l.ms)))
+      if(key==='vat')tax++
+      else quality++
+    }
+  }
+  assert.ok(groups&&tax&&quality)
+  t.diagnostic('Общих условий '+groups+', спорных ответов по НДС '+tax+', по качеству '+quality)
 })

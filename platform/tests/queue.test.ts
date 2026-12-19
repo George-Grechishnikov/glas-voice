@@ -2,8 +2,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {isCampaignVoice,routeOptions,type Call,type State} from '../shared.ts'
 import {callbackRequest} from '../server/callback.ts'
-import {dialRequest,inWindow,nextContact} from '../server/domain.ts'
-import {clearPlan,dueAppointment,planCallback,withCallback} from '../server/follow-up.ts'
+import {dialRequest,ensure,inWindow,nextContact,Problem} from '../server/domain.ts'
+import {clearPlan,dueAppointment,planCallback,scanQueue,withCallback} from '../server/follow-up.ts'
 import {applyContactPlan,effectiveStage,planInput} from '../server/contact-stage.ts'
 
 // Only the GET below touches the local app. No DB, dialer, credentials or
@@ -57,6 +57,22 @@ if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')test('Очередь · точная
     planCallback(cfg,person,call,authorized,clock)
     return {call,person}
   }
+  await t.test('Конфликт одного задания не блокирует очередь, системная ошибка останавливает обход',async()=>{
+    const earlier=replay(prefix,true,true).person
+    const current=replay(verified,true,true).person
+    const seen:string[]=[]
+    await scanQueue([earlier,current,contact],async candidate=>{
+      seen.push(candidate.lastCallId!)
+      ensure(candidate.lastCallId===current.lastCallId,'Задание очереди изменилось',409)
+      return 'stop'
+    })
+    assert.deepEqual(seen,[sample.id,complete.id])
+    for(const error of [new Error(),new Problem('Сервер завершает работу.',503)]){
+      let visits=0
+      await assert.rejects(scanQueue([earlier,current],async()=>{visits++;throw error}),error)
+      assert.equal(visits,1)
+    }
+  })
   await t.test('Назначение сохраняется даже без права на автоматический набор',()=>{
     for(const [optedIn,authorized] of [[false,false],[false,true],[true,false]]){
       const {person}=replay(verified,optedIn,authorized)

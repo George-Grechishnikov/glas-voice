@@ -1,0 +1,169 @@
+import { useEffect, useRef, useState } from 'react'
+import { Archive, AudioLines, Check, ChevronRight, Clock3, Wrench, X } from 'lucide-react'
+import type { Call, Campaign, ToolLog } from '../../shared.ts'
+import { Conversation, LocalReview, Reanalyze, Recording, type TranscriptView } from '../Conversation.tsx'
+import { ReplaySummary, sourceView } from './CallEvidence.tsx'
+import { Metrics } from './CallMetrics.tsx'
+import { count, duration, heading, statuses, time, titleDate } from './presentation.ts'
+import { describeRoute, technicalDetails } from './session-details.ts'
+
+const safeJSON = (obj: unknown) => JSON.stringify(obj, (key, value) =>
+  /pass(word)?|authorization|cookie|secret|token|api[-_]?key|credential|пароль/iu.test(key)
+    || typeof value === 'string' && /(?:bearer\s+|sk-[\w-]{12,})/iu.test(value) ? '•••' : value, 2)
+
+function toolDomId(id: string) { return 'jr-tool-' + encodeURIComponent(id) }
+function Tools({ logs, zone }: { logs: ToolLog[], zone: string }) {
+  return <section className="jr-section"><h3><Wrench size={17} />Запросы к инструментам</h3>
+    {logs.map(log => <details className="jr-tool" key={log.id} id={toolDomId(log.id)}>
+      <summary><ChevronRight size={15} /><b>{log.name}</b>
+        <span className="jr-caption">{time(log.at, zone, true)}</span>
+        <span className={'jr-badge' + (log.ok ? '' : ' jr-alert')}>{log.ok ? <Check size={13} /> : <X size={13} />}{log.status || 'Ошибка'}</span>
+      </summary>
+      <dl className="jr-dl">
+        <div><dt>ID вызова</dt><dd>{log.id}</dd></div>
+        {log.confirmationId && <div><dt>Подтверждение</dt><dd>{log.confirmationId}</dd></div>}
+        {log.idempotencyKey && <div><dt>Ключ операции</dt><dd>{log.idempotencyKey}</dd></div>}
+      </dl>
+      {log.error && <p className="jr-problem">{log.error}</p>}
+      <h4>Аргументы</h4><pre>{safeJSON(log.args)}</pre>
+      {log.result != null && <><h4>Ответ</h4><pre>{safeJSON(log.result)}</pre></>}
+    </details>)}
+  </section>
+}
+
+type SessionProps = {
+  call: Call
+  campaign: Campaign
+  latest: boolean
+  at?: number
+  select: (id: string, ms?: number) => void
+  refresh: () => Promise<void>
+  go: (id: string, ms: number) => void
+  openTraining: boolean
+}
+
+type Route = ReturnType<typeof describeRoute>
+
+function recordingNotice(call: Call, info: Route) {
+  if (call.source === 'sip-lab' && !call.transcript.length) {
+    return 'Со стенда SIP перенесены показатели без аудио и расшифровки.'
+  }
+  if (call.ended) return 'Для этого звонка аудиозапись не сохранена.'
+  if (info.localVoice && call.status === 'dialing') {
+    return 'Готовим голос «' + info.voiceLabel + '» на Mac. Пока можно отменить вызов.'
+  }
+  return 'Звонок ещё идёт.'
+}
+
+function speechkitNotice(call: Call, info: Route) {
+  if (call.metrics.localSttFromStart) return 'SpeechKit не подключился. Весь разговор распознавался на Mac. '
+  if (!info.localRescue) return ''
+  return call.metrics.speechkitIssue
+    ? 'После сбоя SpeechKit распознавание переключилось на Mac. '
+    : 'Mac дополнительно проверил неразобранные реплики. '
+}
+
+function SessionHeader({ call, zone, info }: { call: Call, zone: string, info: Route }) {
+  const { giga, speechkit, gigaSpeechkit, localRescue, voiceLabel, route, analysisSummary } = info
+  return <div className="jr-header">
+    <div className="jr-line">
+      <div className="jr-name"><h2>{heading(call)}</h2><span className={'jr-badge' + (call.status === 'answered' ? '' : ' jr-neutral')}>{statuses[call.status]}</span></div>
+      <div className="jr-duration"><Clock3 size={15} />{duration(call.durationMs)}</div>
+    </div>
+    <div className="jr-meta">
+      {call.phone && call.phone !== heading(call) && <span>{call.phone}</span>}
+      {call.company && <span>{voiceLabel}</span>}
+      <span>{titleDate(call.started, zone)} · {time(call.started, zone, true)}</span>
+    </div>
+    {!call.recording && <div className="jr-archive"><Archive size={16} />
+      {recordingNotice(call, info)}
+    </div>}
+    {call.error && <p className="jr-problem">{call.error}</p>}
+    {giga && <p className="jr-explain">{route}. {gigaSpeechkit && localRescue && 'Резерв GigaAM-v4 на Mac. '}
+      {analysisSummary}</p>}
+    {speechkit && !giga && <p className="jr-explain">{route}. {speechkitNotice(call, info)}
+      {analysisSummary}{call.analysis?.status === 'completed' && call.result && ' В карточке ' + count(call.result.items.length, 'позиция', 'позиции', 'позиций') + '.'}
+      {call.result?.action === 'manager_review' && call.recording && ' Сверьте условия по записи.'}{call.yandexOnly && ' OpenAI отключён.'}</p>}
+  </div>
+}
+
+function SessionMetrics({ call, info }: { call: Call, info: Route }) {
+  const technical = technicalDetails(call, info)
+  return <><Metrics call={call} />
+    <section className="jr-section">
+      <h3><AudioLines size={17} />Данные сеанса</h3>
+      <dl className="jr-dl">{technical.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    </section></>
+}
+
+function EmptySummary({ call }: { call: Call }) {
+  const archive = call.source === 'sip-lab'
+  return <section className="jr-section jr-no-data">
+    <h3>{!call.ended ? 'Разбор ещё не завершён' : archive ? 'Техническая проверка' : 'Нет результата разговора'}</h3>
+    <p>{!call.ended ? 'Данные обновятся после обработки звонка.' : archive
+      ? 'Этот сеанс проверял связь. Для извлечения условий нужна запись разговора или расшифровка.'
+      : 'На этой попытке собеседник не ответил. Условия сделки не изменились.'}</p>
+  </section>
+}
+
+export function Session({ call, campaign, at, select, refresh, latest, go, openTraining }: SessionProps) {
+  const zone = call.schema?.timezone ?? campaign.config.phone.timezone
+  type View = 'talk' | 'summary' | 'tools' | 'metrics'
+  const [view, setView] = useState<View>(() => at != null ? 'talk' : call.source === 'sip-lab' ? 'metrics' : call.result ? 'summary' : 'talk')
+  const tabs = [['talk', 'Разговор'], ['summary', 'Итог'], ['tools', 'API'], ['metrics', 'Метрики']] as const
+  const openTool = (id: string) => {
+    setView('tools')
+    requestAnimationFrame(() => {
+      const target = document.getElementById(toolDomId(id))
+      if (target instanceof HTMLDetailsElement) { target.open = true; target.scrollIntoView({ block: 'nearest' }) }
+    })
+  }
+  const player = useRef<HTMLAudioElement>(null)
+  const [position, setPosition] = useState(at)
+  const [playing, setPlaying] = useState(false)
+  const [transcriptView, openTranscript] = useState<TranscriptView>(() => sourceView(call, at))
+  const info = describeRoute(call)
+  const { giga } = info
+  function jump(ms: number) {
+    setPosition(ms)
+    const p = player.current
+    if (p && p.readyState > 0) p.currentTime = ms / 1000
+  }
+  function seek(ms: number, target: TranscriptView = 'lines') {
+    openTranscript(target)
+    if (view !== 'talk') {
+      setView('talk')
+      requestAnimationFrame(() => player.current?.closest('.jr-session')?.querySelector('.jr-views')?.scrollIntoView({ block: 'nearest' }))
+    }
+    jump(ms)
+    select(call.id, ms)
+    // Only explicit clicks play private audio. Navigation and refresh just cue the player.
+    const p = player.current
+    if (p?.paused) void p.play().catch(() => setPlaying(false))
+  }
+  useEffect(() => {
+    if (at != null) { setView('talk'); jump(at) }
+  }, [at])
+  return <article className="panel jr-session">
+    <SessionHeader call={call} zone={zone} info={info} />
+    {call.recording && <Recording id={call.id} player={player} position={position} onTime={setPosition} onPlaying={setPlaying} />}
+    <div className="jr-views" role="group" aria-label="Данные звонка">
+      {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={key === view} onClick={() => { setView(key); openTranscript('lines') }}>
+        {title}{key === 'tools' && !!call.tools.length && <small> {call.tools.length}</small>}
+        {key === 'talk' && call.ended && call.transcriptState?.complete === false && <i aria-label="Есть пропуски" />}
+      </button>)}
+    </div>
+    {view === 'talk' && <Conversation call={call} position={position} at={at} playing={playing} pause={() => player.current?.pause()}
+      initialView={transcriptView} seek={seek} refresh={refresh} latest={latest} go={go} openTraining={openTraining} />}
+    {view === 'summary' && !call.result && <EmptySummary call={call} />}
+    {view === 'summary' && call.result && <>
+      <ReplaySummary key={call.id + '-' + call.analysisAt} campaign={campaign} call={call} seek={seek} openTool={openTool} />
+      {giga && <LocalReview call={call} refresh={refresh} latest={latest} />}
+      {latest && !giga && <Reanalyze key={call.id + '-' + call.analysisAt} call={call} refresh={refresh} />}
+    </>}
+    {view === 'tools' && (call.tools.length > 0 ? <Tools logs={call.tools} zone={zone} /> : <section className="jr-section jr-no-data">
+      <h3>Нет записей о вызовах инструментов</h3>
+      <p>{giga ? 'В личном тесте GigaChat справочники и внешние действия отключены.' : 'Здесь появятся обращения к справочникам, ответы внешних сервисов и ID подтверждённых операций.'}</p></section>)}
+    {view === 'metrics' && <SessionMetrics call={call} info={info} />}
+  </article>
+}

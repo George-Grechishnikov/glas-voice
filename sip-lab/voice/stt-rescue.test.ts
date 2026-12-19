@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test,{type TestContext} from 'node:test'
 import {strict as assert} from 'node:assert'
 import {spawn} from 'node:child_process'
 import {setImmediate as tick} from 'node:timers/promises'
@@ -241,6 +241,173 @@ test('SpeechKit · опоздавший ответ не дублирует ло�
     }
     mic.finish()
     stt.close()
+  }
+})
+
+test('SpeechKit и GigaAM · два запоздалых подтверждения не отключают облако и не повторяют ответ',async t=>{
+  if(!real)return t.skip('Нет локальной записи')
+  t.mock.timers.enable({apis:['setTimeout']})
+  const sink=spawn(process.execPath,['-e','process.stdin.resume(); console.log(JSON.stringify({ready:true}))'],{stdio:['pipe','pipe','ignore']})
+  const texts=real.finals.slice(0,3).map(f=>f.text.trim())
+  const seen:string[]=[],late:string[]=[],cuts:string[]=[]
+  const mic=new PhoneInput()
+  let pos=0,turn=0
+  const stt=new SpeechKit({
+    predecodeDuringPause:true,async prepare(){},async transcribe(){return texts[turn]},close(){}
+  },()=>sink)
+  t.after(()=>{mic.finish();stt.close()})
+  await stt.prepare()
+  stt.listen({
+    start(){},stop(id){cuts.push(id)},error(){assert.fail('Поток остановлен')},
+    final(id,text){assert.equal(text,texts[seen.length]);seen.push(id)},
+    lateEvidence(id,text){assert.equal(text,texts[late.length]);late.push(id)}
+  })
+  async function next(){
+    turn=cuts.length
+    while(pos<real!.audio.length&&cuts.length===turn){
+      stt.push(mic.push(real!.audio.subarray(pos,pos+160),!!real!.playing[pos/160]))
+      pos+=160
+      await drainSink(sink)
+    }
+    assert.equal(cuts.length,turn+1)
+  }
+  const ack=(n:number)=>sink.stdout.emit('data',Buffer.from(JSON.stringify({eou:n,text:texts[n-1]})+'\n'))
+  for(let n=1;n<=2;n++){
+    await next()
+    t.mock.timers.tick(239)
+    await tick()
+    assert.equal(seen.length,n-1)
+    t.mock.timers.tick(1)
+    await tick()
+    assert.deepEqual(seen,cuts)
+  }
+  assert.equal(stt.metrics().speechkitIssue,undefined)
+  ack(1)
+  ack(2)
+  t.mock.timers.tick(4500)
+  await next()
+  ack(3)
+  await tick()
+  assert.deepEqual(seen,cuts)
+  assert.deepEqual(late,cuts.slice(0,2))
+  assert.deepEqual(stt.metrics().localSttTurns,[1,2])
+  assert.deepEqual(stt.metrics().speechkitLateAcks,[1,2])
+  assert.equal(stt.metrics().speechkitIssue,undefined)
+})
+
+// Hold an actual preview open across the fallback deadline. The worker
+// only reads the audio stream. Tests inject archived ACKs where indicated.
+async function blockedPreview(t:TestContext,source:NonNullable<typeof real>){
+  const [first,second]=source.finals.map(f=>f.text.trim())
+  const sink=spawn(process.execPath,['-e','process.stdin.resume(); console.log(JSON.stringify({ready:true}))'],{stdio:['pipe','pipe','ignore']})
+  const work=Promise.withResolvers<string>()
+  const finals:[string,string][]=[]
+  const decoded:Buffer[]=[],audio:Buffer[]=[]
+  const mic=new PhoneInput()
+  let alive=true,errors=0,pos=0,cuts=0,start=0,end=0
+  const stt=new SpeechKit({
+    predecodeDuringPause:true,get alive(){return alive},async prepare(){},
+    async transcribe(pcm){
+      decoded.push(Buffer.from(pcm))
+      return decoded.length===1?work.promise:second
+    },close(){alive=false}
+  },()=>sink)
+  t.after(()=>{work.resolve('');stt.close();mic.finish()})
+  await stt.prepare()
+  stt.listen({
+    start(_id,ms){start=ms*8},stop(_id,ms){end=ms*8;cuts++},
+    error(){errors++},final(id,text){finals.push([id,text])}
+  })
+  const next=async()=>{
+    const before=cuts
+    while(pos<source.audio.length&&before===cuts){
+      const data=mic.push(source.audio.subarray(pos,pos+160),!!source.playing[pos/160])
+      audio.push(data)
+      stt.push(data)
+      pos+=160
+      await drainSink(sink)
+    }
+    assert.equal(cuts,before+1)
+    t.mock.timers.tick(120)
+    await tick()
+    return Buffer.concat(audio).subarray(start,end)
+  }
+  const emit=(event:object)=>sink.stdout.emit('data',Buffer.from(JSON.stringify(event)+'\n'))
+  await next()
+  assert.equal(decoded.length,1)
+  return {first,second,stt,next,decoded,finals,get errors(){return errors},
+    ack:(eou:number,text:string)=>emit({eou,text}),
+    release:()=>work.resolve(first),
+    loseLocal:()=>{alive=false;work.resolve('')},
+    loseCloud:()=>emit({error:'stt_transport'})}
+}
+
+test('SpeechKit · после выхода GigaAM облако получает полные 4500 мс с конца реплики',async t=>{
+  if(!real)return t.skip('Нет локальной записи')
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const mode of ['dead','stalled','bothLost','expired']){
+    const f=await blockedPreview(t,real)
+    t.mock.timers.tick(120)
+    if(mode==='bothLost')f.loseCloud()
+    if(mode==='stalled')t.mock.timers.tick(760)
+    f.loseLocal()
+    await tick()
+    if(mode==='bothLost'){
+      assert.equal(f.errors,1)
+      assert.equal(f.stt.metrics().speechkitIssue,'stt_local_unavailable')
+      assert.deepEqual(f.finals,[])
+      continue
+    }
+    if(mode!=='stalled')t.mock.timers.tick(760)
+    t.mock.timers.tick(3499)
+    assert.equal(f.errors,0)
+    if(mode==='expired'){
+      t.mock.timers.tick(1)
+      assert.equal(f.errors,1)
+      assert.equal(f.stt.metrics().speechkitIssue,'stt_final_timeout')
+      continue
+    }
+    f.ack(1,f.first)
+    await f.next()
+    f.ack(2,'')
+    await tick()
+    t.mock.timers.tick(4500)
+    assert.deepEqual(f.finals,[['stt_1',f.first],['stt_2','']])
+    assert.equal(f.decoded.length,1)
+    assert.equal(f.errors,0)
+    assert.equal(f.stt.metrics().speechkitIssue,undefined)
+    f.stt.close()
+  }
+})
+
+test('SpeechKit · освободившийся резерв берёт только ещё ожидающую реплику',async t=>{
+  if(!real)return t.skip('Нет локальной записи')
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const mode of ['retry','cloud','close']){
+    const f=await blockedPreview(t,real)
+    // The first ACK arrived while its preview was still busy. The second
+    // span must never use the first span's text or PCM.
+    f.ack(1,f.first)
+    const actual=await f.next()
+    t.mock.timers.tick(120)
+    t.mock.timers.tick(60)
+    assert.equal(f.decoded.length,1)
+    if(mode==='cloud')f.ack(2,f.second)
+    if(mode==='close')f.stt.close()
+    f.release()
+    await tick()
+    if(mode==='retry'){
+      assert.equal(f.decoded.length,2)
+      assert.equal(f.decoded[1].length,actual.length*2)
+      assert.ok(actual.every((v,n)=>pcma[v]===f.decoded[1].readInt16LE(2*n)))
+      assert.deepEqual(f.stt.metrics().localSttTurns,[2])
+      f.ack(2,f.second)
+    }else assert.equal(f.decoded.length,1)
+    t.mock.timers.tick(4500)
+    assert.deepEqual(f.finals,mode==='close'?[['stt_1',f.first]]:[['stt_1',f.first],['stt_2',f.second]])
+    assert.equal(f.stt.metrics().speechkitIssue,undefined)
+    assert.equal(f.errors,0)
+    f.stt.close()
   }
 })
 

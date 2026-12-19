@@ -3,8 +3,8 @@
 // https://aistudio.yandex.ru/ru/docs/ai-studio/operations/generation/completions-function
 import {EventEmitter} from 'node:events'
 import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,type Stats} from 'node:fs'
-import {Agent,request,type RequestOptions} from 'node:https'
-import {connect,TLSSocket} from 'node:tls'
+import {request} from 'node:https'
+import {DialogAgent,connections,trackConnection,type ConnectionTiming} from './dialog-agent.ts'
 import {join} from 'node:path'
 import {Readable} from 'node:stream'
 import {WebSocket} from 'ws'
@@ -18,9 +18,7 @@ type Call={id:string,type:'function',function:{name:string,arguments:string}}
 export type Message={role:'user'|'assistant'|'system'|'tool',content:string|null,tool_calls?:Call[],tool_call_id?:string}
 export type Completion={messages:Message[],temperature?:number,tools?:{type:'function',function:Tool}[],tool_choice?:'auto'}
 export type Transport=((body:Completion,signal:AbortSignal)=>Promise<Response>)&{close?:()=>void,prepare?:()=>void,normalize?:(chunk:Fields)=>Fields}
-type ConnectionTiming={reusedSocket:boolean,tlsReadyMs?:number}
-const connections=new WeakMap<Response,ConnectionTiming>()
-type Job={id:string,controller:AbortController}
+type Job={id:string,controller:AbortController,forgetText?:boolean}
 type Backup={text:string,afterMs:number}
 const runtime=join(import.meta.dirname,'../.runtime')
 const file=join(runtime,'yandex-llm.json')
@@ -43,51 +41,8 @@ export function yandexDialogConfigured(){
   catch{return false}
 }
 
-// An interrupted POST can take its keep-alive socket down with it. While
-// the caller speaks, establish at most one new TLS connection. No HTTP,
-// request body or API credentials are sent until the normal POST below.
-export class YandexAgent extends Agent{
-  private spare?:TLSSocket
-  private expiry?:NodeJS.Timeout
-  private disposed=false
-  private proxied:boolean
-  constructor(){
-    const proxied=process.env.NODE_USE_ENV_PROXY==='1'||process.execArgv.includes('--use-env-proxy')
-    super({keepAlive:true,maxSockets:1,maxFreeSockets:1,timeout:25_000,
-      proxyEnv:proxied?process.env:undefined})
-    this.proxied=proxied
-  }
-  prepare(){
-    if(this.disposed||this.proxied||this.spare||Object.values(this.freeSockets).some(pool=>pool?.some(s=>!s.destroyed)))return
-    try{
-      const socket=connect({host:llmHost,port:443,servername:llmHost,rejectUnauthorized:true})
-      this.spare=socket
-      this.expiry=setTimeout(()=>{if(this.spare===socket)this.release()?.destroy()},8000)
-      this.expiry.unref()
-      socket.once('error',()=>{if(this.spare===socket)this.release()?.destroy()})
-      socket.once('close',()=>{if(this.spare===socket)this.release()})
-    }catch{ /* The standard agent will still handle the actual request. */ }
-  }
-  private release(){
-    const socket=this.spare
-    this.spare=undefined
-    clearTimeout(this.expiry)
-    return socket
-  }
-  override createConnection(options:RequestOptions,callback?:Parameters<Agent['createConnection']>[1]){
-    if(this.spare&&options.host===llmHost&&Number(options.port)===443&&
-       (!options.servername||options.servername===llmHost)){
-      const socket=this.release()
-      if(socket&&!socket.destroyed&&socket.writable&&!socket.readableEnded)return socket
-      socket?.destroy()
-    }
-    return super.createConnection(options,callback)
-  }
-  override destroy(){
-    this.disposed=true
-    this.release()?.destroy()
-    super.destroy()
-  }
+export class YandexAgent extends DialogAgent{
+  constructor(){super(llmHost)}
 }
 
 function credentials(){
@@ -126,7 +81,6 @@ function transport():Transport{
     const post:Transport=(input,signal)=>new Promise<Response>((resolve,reject)=>{
       const start=performance.now()
       const data=JSON.stringify({model,stream:true,max_tokens:240,temperature:0.2,...input})
-      let tlsReadyMs:number|undefined
       const req=request(endpoint,{agent,method:'POST',signal,headers:{
         'content-type':'application/json','content-length':Buffer.byteLength(data),
         accept:'text/event-stream','accept-encoding':'identity',
@@ -140,16 +94,12 @@ function transport():Transport{
           // IncomingMessage is binary. Node and DOM differ in BYOB typings.
           const stream=ok?Readable.toWeb(incoming) as ReadableStream<Uint8Array>:null
           const response=new Response(stream,{status,headers:{'content-type':type}})
-          connections.set(response,{reusedSocket:req.reusedSocket,...(tlsReadyMs!=null?{tlsReadyMs}:{})})
+          connections.set(response,timing)
           resolve(response)
         }catch(error){incoming.destroy();reject(error)}
       })
       req.once('error',reject)
-      req.once('socket',socket=>{
-        if(req.reusedSocket)return
-        if(socket instanceof TLSSocket&&socket.authorized)tlsReadyMs=0
-        else socket.once('secureConnect',()=>{tlsReadyMs=Math.round(performance.now()-start)})
-      })
+      const timing=trackConnection(req,start)
       req.end(data)
     })
     post.prepare=()=>agent.prepare()
@@ -164,7 +114,7 @@ export function yandexDialog(instructions:string,tools:Tool[],openingNotice?:str
 
 // Parse the actual SSE boundary, independent of HTTP chunk and UTF-8 boundaries.
 // Unexpected non-streaming responses and unbounded events fail closed.
-async function* chunks(response:Response){
+async function* chunks(response:Response,signal:AbortSignal){
   if(!response.ok||!response.body||!/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type')??'')){
     // A slow cancellation must not leave the local deadline racing a
     // known rejection (e.g. HTTP 403).
@@ -173,10 +123,14 @@ async function* chunks(response:Response){
   }
   const decoder=new TextDecoder('utf-8',{fatal:true})
   const reader=response.body.getReader()
+  const cancel=()=>{void reader.cancel(signal.reason).catch(()=>{})}
+  signal.addEventListener('abort',cancel,{once:true})
   let text='',total=0,ended=false
   try{
     while(true){
+      signal.throwIfAborted()
       const {value,done}=await reader.read()
+      signal.throwIfAborted()
       total+=value?.length??0
       check(total<=1_048_576)
       text+=decoder.decode(value,{stream:!done})
@@ -199,9 +153,10 @@ async function* chunks(response:Response){
       if(done)return
     }
   }finally{
+    signal.removeEventListener('abort',cancel)
     if(ended)void drain(reader)
     else{
-      void reader.cancel().catch(()=>{})
+      if(!signal.aborted)cancel()
       reader.releaseLock()
     }
   }
@@ -297,6 +252,9 @@ export class TextDialog extends EventEmitter{
       case 'conversation.item.create':return this.append(e.item)
       case 'conversation.item.delete':
         check(typeof e.item_id==='string')
+        // The playout listener can synchronously replace a model utterance
+        // with what was actually heard, before run() saves its final text.
+        if(this.current&&e.item_id==='msg_'+this.current.id)this.current.forgetText=true
         this.history=this.history.filter(row=>{
           if(row.item!==e.item_id)return true
           // A combined turn can carry both speech and an executed tool.
@@ -440,11 +398,20 @@ export class TextDialog extends EventEmitter{
     const id=job.id,item='msg_'+id
     const envelope={item_id:item,response_id:id,output_index:0,content_index:0}
     const calls=new Map<number,Call>()
-    const timer=setTimeout(()=>job.controller.abort(),8000)
     const start=performance.now()
     const deltaMs=()=>Math.round(performance.now()-start)
     const sample:typeof this.timing[number]={id,tools:!!body.tools}
     this.timing.push(sample)
+    const fail=(issue:string)=>{
+      if(this.current!==job)return
+      this.current=undefined
+      sample.issue=issue
+      sample.doneMs=deltaMs()
+      job.controller.abort()
+      this.reply({type:'error',error:{code:'yandex_dialog_failed'}})
+    }
+    // End the turn even if the transport ignores abort while awaiting headers.
+    const timer=setTimeout(()=>fail('timeout'),8000)
     let text='',received=0,finish='',usage:Fields|undefined
     // Timeout, empty completion and a network failure share one winner.
     // Once TTS has seen text, switching could splice two utterances.
@@ -469,7 +436,7 @@ export class TextDialog extends EventEmitter{
       sample.http=response.status
       sample.headersMs=deltaMs()
       Object.assign(sample,connections.get(response))
-      for await(const raw of chunks(response)){
+      for await(const raw of chunks(response,job.controller.signal)){
         if(this.current!==job)return
         const chunk=this.post.normalize?.(raw)??raw
         if(object(chunk.usage)&&Number.isSafeInteger(chunk.usage.total_tokens))
@@ -518,8 +485,8 @@ export class TextDialog extends EventEmitter{
         this.reply({type:'response.output_text.done',...envelope,text})
         if(this.current!==job)return
       }
-      if(!separate){
-        const message:Message={role:'assistant',content:text.trim()?text:null}
+      if(!separate&&(!job.forgetText||list.length)){
+        const message:Message={role:'assistant',content:!job.forgetText&&text.trim()?text:null}
         if(list.length)message.tool_calls=list
         this.history.push({item,message})
         for(const call of list){
@@ -535,10 +502,7 @@ export class TextDialog extends EventEmitter{
       if(this.current===job){
         const unavailable=sample.http===502||sample.http===503||sample.http===504
         if((unavailable||isNetworkFailure(error))&&useBackup())return
-        sample.issue=job.controller.signal.aborted?'timeout':!sample.http?'network':sample.http!==200?'http':'stream'
-        this.current=undefined
-        job.controller.abort()
-        this.reply({type:'error',error:{code:'yandex_dialog_failed'}})
+        fail(!sample.http?'network':sample.http!==200?'http':'stream')
       }
     }finally{
       if(sample.doneMs===undefined)sample.issue??='cancelled'

@@ -46,6 +46,51 @@ function harness(t:TestContext,respond:Transport,tools:Tool[]=[finish]){
   return {events,send,user,start,requests,signals,dialog,checkBackup}
 }
 
+for(const stage of ['headers','stream'])test('Зависание транспорта не блокирует следующий ход · '+stage,async t=>{
+  const late=Promise.withResolvers<Response>()
+  let cancelled=false,requests=0
+  const stalled=new Response(new ReadableStream<Uint8Array>({cancel(){cancelled=true}}),{headers})
+  const b=harness(t,async()=>{
+    if(++requests>1)return new Response(chunk(reply,true),{headers})
+    return stage==='headers'?late.promise:stalled
+  })
+  b.user()
+  b.start()
+  await tick()
+  t.mock.timers.tick(7999)
+  assert.equal(b.events.length,1)
+  t.mock.timers.tick(1)
+  await tick()
+  assert.ok(b.signals[0].aborted)
+  assert.equal(b.dialog.timing[0].issue,'timeout')
+  assert.deepEqual(b.events.map(e=>e.type),['response.created','error'])
+  b.user()
+  b.start()
+  if(stage==='headers')late.resolve(stalled)
+  await tick()
+  assert.equal(cancelled,true)
+  assert.equal(stalled.body?.locked,false)
+  assert.equal(b.events.filter(e=>e.type==='error').length,1)
+  assert.equal(b.events.at(-1)?.response.output[0].content[0].text,reply)
+})
+
+test('Исправление при завершении текста оставляет в истории только озвученную реплику',async t=>{
+  const b=harness(t,async()=>new Response(chunk(reply,true),{headers}))
+  b.dialog.on('message',raw=>{
+    const e=JSON.parse(raw.toString())
+    if(e.type!=='response.output_text.done'||b.requests.length!==1)return
+    b.send({type:'conversation.item.delete',item_id:e.item_id})
+    b.send({type:'conversation.item.create',item:{type:'message',role:'assistant',content:[{type:'output_text',text:question}]}})
+  })
+  b.user()
+  b.start()
+  await tick()
+  b.user()
+  b.start()
+  await tick()
+  assert.deepEqual(b.requests[1].messages.filter(x=>x.role==='assistant'),[{role:'assistant',content:question}])
+})
+
 test('Локальный ответ не создаёт HTTP-запрос и удаляется из истории при прерывании',async t=>{
   const b=harness(t,async()=>new Response(chunk(reply,true),{headers}),[])
   b.user()
@@ -100,7 +145,8 @@ test('Заголовки без текста не отменяют резерв,
   assert.equal(b.dialog.timing[0].http,200)
   t.mock.timers.tick(300)
   b.checkBackup()
-  await writer.write(chunk(reply,true))
+  await tick()
+  await assert.rejects(writer.write(chunk(reply,true)),{name:'AbortError'})
   await tick()
   b.checkBackup()
   assert.equal(b.dialog.timing[0].issue,'local_fallback')
@@ -120,7 +166,8 @@ for(const end of ['timeout','stop','disconnect'])test('Первый пробел
   if(end==='timeout'){
     t.mock.timers.tick(500)
     b.checkBackup()
-    await writer.write(chunk(reply,true))
+    await tick()
+    await assert.rejects(writer.write(chunk(reply,true)),{name:'AbortError'})
   }else if(end==='stop')await writer.write(chunk(' ',true))
   else await writer.abort(reset())
   await tick()

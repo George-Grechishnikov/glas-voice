@@ -10,6 +10,7 @@ import { conduct, type Options } from './campaign.ts'
 import { archive, localCapture, replay } from './speechkit-bench.ts'
 import { SpeechFrames, type SttPort, type SpeechEvents } from './speechkit.ts'
 import { pcma } from './pcma.ts'
+import { Playout } from './playout.ts'
 import { type CampaignVoice } from './intro.ts'
 import { type Synthesize } from './eleven-output.ts'
 import { localOutput, PhrasePlayback } from './omni-output.ts'
@@ -46,6 +47,25 @@ class Wire extends EventEmitter {
   events(type:string){return this.text.map(s=>JSON.parse(s)).filter(e=>e.type===type)}
   ws(){return this as unknown as WebSocket}
 }
+
+test('АТС · подтверждение новой реплики не закрывает пропуск в конце предыдущей',t=>{
+  if(!voiceBank.has(offer))return t.skip('Нужен локальный банк OmniVoice')
+  const wire=new Wire(),problems:string[]=[],confirmed:string[]=[]
+  const out=new Playout(wire.ws(),()=>{},reason=>problems.push(reason))
+  t.after(()=>out.close())
+  out.onConfirmed=id=>{confirmed.push(id)}
+  const sample=audio(offer)
+  out.push('first',0,sample.subarray(0,160))
+  out.finish('first',0)
+  out.push('next',0,sample.subarray(160,320))
+  out.finish('next',0)
+  assert.deepEqual(wire.text,['MARK_MEDIA m1','MARK_MEDIA m2'])
+  out.control('MEDIA_MARK_PROCESSED m2')
+  out.control('MEDIA_MARK_PROCESSED m1')
+  assert.deepEqual(confirmed,[])
+  assert.deepEqual(problems,['playout_mark_order'])
+})
+
 function start(t:TestContext,voice:CampaignVoice,synth?:Synthesize,lookup?:Promise<unknown>,stt?:SttPort,stopRequested?:(text:string)=>boolean,
   rules?:Pick<Options,'openingNotice'|'turnFocus'|'turnGuidance'|'stopRequested'>){
   t.mock.timers.enable({apis:['setTimeout']})
@@ -251,6 +271,27 @@ function capture(){
   const stt:SttPort={listen(e){events=e},push(b){chunks.push(b)},finish(){},close(){},metrics(){return {}}}
   return {stt,chunks,get bus(){return events}}
 }
+
+for(const route of ['hybrid','yandex'])test('SpeechKit · последняя реплика переживает закрытие диалога · '+route,async t=>{
+  if(!recorded)return t.skip('Нужна локальная запись')
+  const f=capture(),[a]=recorded.finals
+  let closed=false
+  f.stt.close=()=>{closed=true}
+  const {api,pbx,end}=start(t,'omni',()=>({write(){},finish(){},cancel(){}}),undefined,f.stt,
+    route==='yandex'?()=>false:undefined)
+  const offset=a.words[0].ms
+  pbx.emit('message',recorded.audio.subarray(8*offset,8*a.endMs),true)
+  f.bus.start('a',0,0)
+  f.bus.stop('a',a.endMs-offset,a.endMs-offset)
+  api.emit('close')
+  await tick()
+  assert.equal(closed,false)
+  f.bus.final('a',a.text)
+  const {transcript}=await end()
+  assert.deepEqual(transcript.map(l=>l.text),[a.text])
+  assert.equal(closed,true)
+  assert.equal(api.events('response.create').length,0)
+})
 
 test('SpeechKit · при пакетной доставке перебивание отсчитывается от получения звука до подтверждения АТС',async t=>{
   if(!recorded||!voiceBank.size)return t.skip('Нужны запись и локальный банк OmniVoice')

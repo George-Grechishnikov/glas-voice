@@ -1,8 +1,9 @@
 import test from 'node:test'
+import { copyTestServer } from './isolated-server.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { basename, join, resolve } from 'node:path'
@@ -30,7 +31,7 @@ import { registerHooks } from 'node:module'
 import { Socket } from 'node:net'
 const offline='export function voiceStatus(){return ${JSON.stringify(ready)}} export async function phoneStatus(){throw Error("SIP disabled")} export async function dial(){throw Error("Dial disabled")}'
 registerHooks({resolve(specifier,context,next) {
-  if(specifier==='./telephony.ts') return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(offline)}
+  if(specifier.endsWith('/telephony.ts')) return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(offline)}
   return next(specifier,context)
 }})
 if(process.env.REPLAY_UTC)Date.now=()=>Date.parse(process.env.REPLAY_UTC)
@@ -58,7 +59,7 @@ async function freePort(){
 function client(port:number,live:()=>void){
   return async function api<T>(path:string,body?:unknown,expected=200):Promise<T>{
     assert.notEqual(port,4343)
-    assert.match(path,/^\/api\/(?:state|search|contacts\/[\w-]+\/plan|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
+    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|calls\/[\w-]+\/correct|contacts\/[\w-]+\/plan|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
     live()
     const result=await new Promise<{status?:number,body:string}>((ok,fail)=>{
       const req=request({
@@ -154,19 +155,8 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
   assert.match(root,/^\/(?:private\/)?tmp\/glas-http-[a-zA-Z0-9]+$/)
   try {
     mkdirSync(socket,{recursive:true,mode:0o700})
-    mkdirSync(join(copy,'server'))
     mkdirSync(join(copy,'dist'))
-    for(const f of ['package.json','shared.ts']) copyFileSync(join(project,f),join(copy,f))
-    for(const f of ['main','recording','callback','follow-up','local-review','relisten','offer-draft','offer-stage','contact-stage','offer-amount','store','domain','history','analysis','refusal-language','analysis-language','yandex-analysis','reanalysis','commercial','tools','tools-http','tools-kb','tools-schema','dialer','dialogue','transcript',
-      'live-conversation','situations','giga-examples','giga-turn','price-clarity','recipient','recipient-live','conversation-patterns','turn-policy','dialogue-library','spoken-edit','spoken-price','training','adapt'])
-      copyFileSync(join(project,'server',f+'.ts'),join(copy,'server',f+'.ts'))
-    // Pure playback history parser. No SIP adapter, lab runtime or recordings.
-    mkdirSync(join(root,'sip-lab/voice'),{recursive:true})
-    for(const name of ['intro-state.ts','recording-holes.ts'])
-      copyFileSync(join(project,'../sip-lab/voice',name),join(root,'sip-lab/voice',name))
-    copyFileSync(join(project,'server/procurement.json'),join(copy,'server/procurement.json'))
-    copyFileSync(join(project,'server/procurement-style.json'),join(copy,'server/procurement-style.json'))
-    symlinkSync(join(project,'node_modules'),join(copy,'node_modules'),'dir')
+    copyTestServer(copy)
     run('initdb',['-D',db,'-U','grain','--auth-local=trust','--auth-host=scram-sha-256','--encoding=UTF8','--no-locale','--no-sync'])
     run('pg_ctl',['-D',db,'-l',join(root,'postgres.log'),'-o',
       '-c listen_addresses= -c unix_socket_permissions=0700 -k '+socket+' -p 54379','-w','start'])
@@ -190,6 +180,17 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
     }
     let paused:Campaign,resumed:Campaign
     await withServer(root,env,async api=>{
+      const health=await api<{ok:boolean,asr:{pending:number,failed:number},gigaContext:{dialogs:number,examples:number}}>('/api/health')
+      assert.ok(health.ok)
+      assert.equal(health.asr.pending,0)
+      assert.equal(health.asr.failed,0)
+      assert.deepEqual(Object.keys(health).sort(),['active','asr','database','gigaContext','ok','uptimeSeconds'])
+      assert.equal(health.gigaContext.dialogs,100)
+      assert.equal(health.gigaContext.examples,0)
+      const latency=await api<{baseline:{calls:number},current:{calls:number,p90Within1500:boolean|null}}>('/api/voice-metrics')
+      assert.equal(latency.baseline.calls,0)
+      assert.equal(latency.current.calls,0)
+      assert.equal(latency.current.p90Within1500,null)
       const c=await onlyCampaign(api)
       const route='/api/campaigns/'+c.id
       assert.deepEqual(c.config,originalConfig)
@@ -288,6 +289,7 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
         assert.equal(check.rows[0].dir,db)
         for(const [name,value] of [['campaigns',campaign],['contacts',candidate],['calls',call]] as const)
           await client.query('insert into '+name+'(id,doc) values($1,$2)',[value.id,value])
+        await client.query('insert into versions values ($1,$2,$3,now())',[campaign.id,campaign.version,campaign.config])
       }finally{await client.end()}
       if(process.env.GLAS_TEST_KANBAN_BROWSER==='1')cpSync(join(project,'dist'),join(copy,'dist'),{recursive:true})
       const serverEnv={...env,REPLAY_UTC:call.ended}
@@ -300,6 +302,18 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
           await exerciseBoard(port,candidate,call.ended!,campaign)
         }
         const original=(await api<State>('/api/state')).contacts.find(p=>p.id===candidate.id)!
+        const item=call.result!.items.find(row=>row.fields.culture?.value)
+        assert.ok(item)
+        const correction='/api/calls/'+call.id+'/correct'
+        const remove={itemId:item.itemId,field:'culture',fact:{value:null}}
+        await api(correction,{...remove,previousFact:null,analysisAt:call.analysisAt??null},409)
+        assert.notEqual(call.analysisAt,call.started)
+        await api(correction,{...remove,previousFact:item.fields.culture,analysisAt:call.started},409)
+        // A tab which never loaded the current plan cannot cancel or
+        // authorise it. Even clearing a date is a versioned operation.
+        await api(path,{scheduled:null},409)
+        await api(path,{scheduled:null,previous:original.scheduled,callId:original.lastCallId},409)
+        assert.deepEqual((await api<State>('/api/state')).contacts.find(p=>p.id===candidate.id),original)
         const move={...form(original),stageId:'later',scheduled:call.result!.callbackAt}
         const changed=await api<Contact>(path,move)
         assert.ok(changed.paused&&!changed.authorizedVersion)
@@ -322,6 +336,19 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
         assert.ok(!final.scheduled&&final.paused&&!final.authorizedVersion)
         assert.deepEqual(state.calls.find(c=>c.id===call.id)?.result,call.result)
         assert.deepEqual(state.calls.find(c=>c.id===call.id)?.transcript,call.transcript)
+        // The current editor can save a cited value. Only a successful
+        // correction creates a revision, even after the rejected writes.
+        const item=call.result!.items.find(row=>row.fields.culture?.value)
+        assert.ok(item)
+        const original=item.fields.culture
+        const update={itemId:item.itemId,field:'culture',previousFact:original,analysisAt:call.analysisAt??null,
+          fact:{value:original.value,ms:original.ms,quote:original.quote}}
+        const before=Number(sql('select count(*) from revisions'))
+        assert.deepEqual(await api('/api/calls/'+call.id+'/correct',update),{ok:true})
+        const edited=(await api<State>('/api/state')).calls.find(c=>c.id===call.id)
+        assert.equal(edited?.edited,true)
+        assert.equal(edited?.result?.items.find(i=>i.itemId===item.itemId)?.fields.culture.value,original.value)
+        assert.equal(Number(sql('select count(*) from revisions')),before+1)
         assert.equal(sql('select count(*) from requests'),'0')
       })
     })

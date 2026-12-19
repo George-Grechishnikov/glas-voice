@@ -1,5 +1,5 @@
 import type { Stereo, Span } from './stereo.ts'
-import {numericText} from '../../platform/server/analysis-language.ts'
+import {numericText} from '../../platform/language/evidence.ts'
 
 type Speaker='user'|'assistant'
 export type Line={speaker:Speaker,text:string,ms:number}

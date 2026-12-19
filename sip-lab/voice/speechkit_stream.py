@@ -107,6 +107,7 @@ class Turns:
         self.ids = set()
         self.covered = set()
         self.finals = {}
+        self.final_candidate = None
         self.closing = False
         self.unassigned = False
 
@@ -135,10 +136,19 @@ class Turns:
     def response(self, msg):
         kind = msg.WhichOneof("Event")
         cur = msg.audio_cursors
+        if kind == "final":
+            self.final_candidate = None
         if kind == "final" and msg.final.alternatives:
             best = msg.final.alternatives[0]
             text = best.text.strip()
             through = cur.final_time_ms or best.end_time_ms
+            # A final alone doesn't prove EOU. Record only a final received
+            # while the oldest cut is pending, inside that cut's observed
+            # silence. Never infer a cut from a word/alternative timestamp.
+            if self.pending and self.ack < cur.final_time_ms <= cur.received_data_ms:
+                turn, sent, _, last = self.pending[0]
+                if cur.eou_time_ms < through and last // 8 <= through <= sent // 8:
+                    self.final_candidate = (turn, through, cur.final_index + 1)
             if text and through > self.ack:
                 # Multiple final fragments may precede an EOU. An empty
                 # duplicate must never overwrite a non-empty fragment.
@@ -150,13 +160,25 @@ class Turns:
                 # from that tail become a new price or a separate consent.
                 if self.residual and (not best.words or best.words[0].start_time_ms * 8 < self.residual):
                     self.unreliable_through = max(self.unreliable_through, through)
-        if kind != "eou_update":
+        if kind == "eou_update":
+            end = cur.eou_time_ms or msg.eou_update.time_ms
+        elif kind in ("status_code", "partial") and self.pending:
+            # SpeechKit repeats an already emitted EOU in AudioCursors.
+            # Recover a missing eou_update only with the same final time,
+            # its next index, and the same outstanding cut. A receive
+            # cursor, a partial hypothesis or a stale EOU cannot close it.
+            # If no final arrived, leave recovery to the local decoder.
+            end = cur.eou_time_ms
+            if (self.final_candidate != (self.pending[0][0], end, cur.final_index)
+                    or cur.final_time_ms != end or cur.received_data_ms < end):
+                return None
+        else:
             return None
         # With ExternalEouClassifier this is the received audio duration
         # at the EOU request. The live received_data_ms can be further ahead.
-        end = cur.eou_time_ms or msg.eou_update.time_ms
         if end <= self.ack or (self.closing and not self.pending):
             return None
+        self.final_candidate = None
         # The service acknowledges its received audio cursor. It may still
         # be behind the client's send cursor. Match the first outstanding
         # boundary by order and actual trailing silence, never a fixed fudge.

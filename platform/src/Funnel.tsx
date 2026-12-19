@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ArrowUpRight, Columns3, Download, FileJson, ListChecks, PhoneOff, Search, Table2, X } from 'lucide-react'
 import type { Call, Campaign, Contact, Fact, Result, PhoneStatus } from '../shared.ts'
 import {cardsFor,needsReview,refusalCards,manualStage,type Card} from './activity.ts'
@@ -46,8 +46,15 @@ function exportCards(cards:Card[],campaign:Campaign,format:'csv'|'json',view:Vie
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 
-function Editor({edit,close,success,openCall}:{edit:Edit,close:()=>void,success:()=>void,openCall:Props['openCall']}){
+function Editor({edit,live,close,success,refresh,openCall}:{
+  edit:Edit,live:Call|undefined,close:()=>void,success:()=>void,refresh:Props['refresh'],openCall:Props['openCall']
+}){
   const {call,field,itemId,fact}=edit
+  const fields=itemId?call.result?.items.find(i=>i.itemId===itemId)?.fields:call.result?.fields
+  const previousFact=fields?.[field.id]??null
+  const stale=useMemo(()=>!live||live.analysisAt!==call.analysisAt||
+    JSON.stringify(live.result)!==JSON.stringify(call.result)||
+    JSON.stringify(live.transcript)!==JSON.stringify(call.transcript),[live,call])
   const index=itemId&&call.result?call.result.items.findIndex(item=>item.itemId===itemId):-1
   const lines=call.transcript.map((l,i)=>({...l,i})).filter(l=>l.speaker==='user'&&l.source!=='local'&&l.text.trim())
   const critical=['price','volume','vat','floor_vat','delivered_price','delivered_vat','wheat_class','protein','moisture','gluten'].includes(field.id)
@@ -75,6 +82,7 @@ function Editor({edit,close,success,openCall}:{edit:Edit,close:()=>void,success:
     setQuote(lines.find(l=>id==='line:'+l.i)?.text ?? '')
   }
   async function submit(){
+    if(stale||busy)return
     setError('')
     let parsed:Fact['value']=value.trim()
     if(clear) parsed=null
@@ -100,8 +108,12 @@ function Editor({edit,close,success,openCall}:{edit:Edit,close:()=>void,success:
     setBusy(true)
     try{
       const response=await fetch('/api/calls/'+encodeURIComponent(call.id)+'/correct',{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({itemId,field:field.id,fact:updated})})
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({itemId,field:field.id,fact:updated,previousFact,analysisAt:call.analysisAt??null})})
       const body=await response.json()
+      if(response.status===409){
+        refresh()
+        throw Error(body.error||'Данные изменились. Проверьте позицию перед повторным сохранением.')
+      }
       if(!response.ok || !body.ok) throw Error(body.error || 'Проверьте значение и источник.')
       success()
     } catch (e) {setError(e instanceof Error ? e.message : 'Не удалось сохранить исправление.'); setBusy(false)}
@@ -114,38 +126,39 @@ function Editor({edit,close,success,openCall}:{edit:Edit,close:()=>void,success:
       </div>
       <label className="field"><span>Значение</span>
       {field.type==='boolean'||field.type==='enum' ?
-        <select value={value} onChange={e=>setValue(e.target.value)} disabled={clear} required>
+        <select value={value} onChange={e=>setValue(e.target.value)} disabled={clear||busy} required>
           <option value="">Выберите</option>
           {(field.type==='boolean'?[true,false]:field.options ?? []).map(v=><option key={String(v)} value={String(v)}>{fmt(v)}</option>)}
         </select> :
         <input type={field.type==='date'?'date':'text'} inputMode={field.type==='number'?'decimal':'text'}
-          value={value} disabled={clear} onChange={e=>setValue(e.target.value)} required/>}
+          value={value} disabled={clear||busy} onChange={e=>setValue(e.target.value)} required/>}
       </label>
       {field.type==='datetime' && <small className="muted">Дата и время в ISO 8601 с часовым поясом.</small>}
-      {fact.value!=null && <label className="fn-clear"><input type="checkbox" checked={clear} onChange={e=>setClear(e.target.checked)}/>Очистить поле</label>}
+      {fact.value!=null && <label className="fn-clear"><input type="checkbox" disabled={busy} checked={clear} onChange={e=>setClear(e.target.checked)}/>Очистить поле</label>}
       {!clear && <>
         <label className="field"><span>Источник</span>
-          <select value={proof} onChange={e=>selectProof(e.target.value)} required>
+          <select value={proof} disabled={busy} onChange={e=>selectProof(e.target.value)} required>
             <option value="">{tools.length?'Выберите реплику или ответ API':'Выберите реплику собеседника'}</option>
             {lines.map(l=><option key={l.i} value={'line:'+l.i}>{timestamp(l.ms)} · {l.text}</option>)}
             {tools.map(t=><option key={t.id} value={'tool:'+t.id}>API · {t.name} · {t.id}</option>)}
           </select>
         </label>
         {line && <label className="field"><span>Дословная цитата собеседника</span>
-          <textarea value={quote} onChange={e=>setQuote(e.target.value)} rows={3} required/></label>}
+          <textarea value={quote} disabled={busy} onChange={e=>setQuote(e.target.value)} rows={3} required/></label>}
         {price && <small className="muted">Укажите слова продавца с ценой этой партии. Единица веса может быть в вопросе менеджера.</small>}
         {showConfirm && <label className="field"><span>Подтверждение после сверки</span>
-          <select value={confirmation} onChange={e=>setConfirmation(e.target.value)} required>
+          <select value={confirmation} disabled={busy} onChange={e=>setConfirmation(e.target.value)} required>
             <option value="">Выберите следующую реплику</option>
             {lines.filter(l=>l.i>line.i && call.transcript[l.i-1]?.speaker==='assistant').map(l=>
               <option key={l.i} value={l.ms}>{timestamp(l.ms)} · {l.text}</option>)}
           </select>
         </label>}
       </>}
-      {error && <div role="alert" className="fn-err">{error}</div>}
+      {stale?<div role="alert" className="fn-err">Данные разговора изменились. Скопируйте нужные правки и откройте позицию заново.</div>:
+        error&&<div role="alert" className="fn-err">{error}</div>}
       <div className="fn-commands">
         <button type="button" className="btn small" disabled={busy} onClick={()=>{close();openCall(call.id,line?.ms)}}>К звонку <ArrowUpRight size={14}/></button>
-        <button className="btn primary" disabled={busy}>{busy?'Сохраняю…':'Сохранить'}</button>
+        <button className="btn primary" disabled={busy||stale}>{busy?'Сохраняю…':'Сохранить'}</button>
       </div>
     </form>
   </dialog>
@@ -154,6 +167,8 @@ function Editor({edit,close,success,openCall}:{edit:Edit,close:()=>void,success:
 export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,contacts,calls,openCall,refresh,editStages}:Props){
   const [query,setQuery]=useState('')
   const [edit,setEdit]=useState<Edit|null>(null)
+  const activeCall=edit&&contacts.some(p=>p.id===edit.call.contactId&&p.lastCallId===edit.call.id)
+    ?calls.find(call=>call.id===edit.call.id):undefined
   const {fields,phone}=campaign.config
   const all=cardsFor(contacts,calls)
   const needle=query.trim().toLowerCase().replace(/\s+/gu,' ')
@@ -276,6 +291,6 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
     })}
     {all.length>0 && !visible.length && view!=='table' && view!=='board' && <div className="panel fn-note">{query?'По вашему запросу ничего не найдено':
       view==='review'?'Нет результатов для ручной проверки':'Отказов пока нет'}</div>}
-    {edit && <Editor edit={edit} close={()=>setEdit(null)} success={()=>{setEdit(null);refresh()}} openCall={openCall}/>}
+    {edit && <Editor edit={edit} live={activeCall} refresh={refresh} close={()=>setEdit(null)} success={()=>{setEdit(null);refresh()}} openCall={openCall}/>}
   </div>
 }

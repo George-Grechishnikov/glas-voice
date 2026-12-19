@@ -1,7 +1,7 @@
 import {lstatSync,readFileSync} from 'node:fs'
 import {describe,type Example} from './conversation-patterns.ts'
 import {baseProfile,conversationFor,styleAvailable,type LocalChoice} from './live-conversation.ts'
-import {contextExamples} from './giga-examples.ts'
+import {contextExamples,gigaProfile,gigaSituations} from './giga-examples.ts'
 import type {Config} from '../shared.ts'
 import {supportTurn,type TurnSupport} from './giga-turn.ts'
 
@@ -23,7 +23,7 @@ export function loadSituations(file=situationsFile):Example[][] {
   return groups
  }catch{return []}
 }
-const situations=loadSituations()
+const situations=gigaSituations??loadSituations()
 
 // Take one vote per conversation. A long or repetitive example can't
 // dominate the outcome. The current deal and repair logic have priority.
@@ -47,7 +47,7 @@ export function matchStyle(features:string[],target:string|undefined,shape:strin
  const compatible=matches.filter(({row})=>target?row.topic===target&&row.shape==='ask':shape&&row.shape===shape)
  if(compatible.length<2||compatible.length*2<=matches.length)return
  const sizes=compatible.map(x=>x.row.words).sort((a,b)=>a-b)
- const short=sizes[Math.floor(sizes.length/2)]<=baseProfile.p90
+ const short=sizes[Math.floor(sizes.length/2)]<=gigaProfile.p90
  const linked=compatible.filter(x=>x.row.linked).length*2>compatible.length
  const type=compatible[0].row.shape
  return [
@@ -59,7 +59,7 @@ export function matchStyle(features:string[],target:string|undefined,shape:strin
 }
 
 export function situationGuide(c:Config,choose?:LocalChoice,withExamples=true){
- const plan=conversationFor(c,choose,false)
+ const plan=conversationFor(c,choose,false,gigaProfile)
  const available=styleAvailable(c)
  // Only a vetted standard campaign can supply this compact style paragraph.
  // The rest of the script remains the source for situational policy.
@@ -107,6 +107,6 @@ export function situationGuide(c:Config,choose?:LocalChoice,withExamples=true){
   }
   return reply
  }
- return {focus,metrics:():Record<string,number>=>available?{...library?.metrics(),styleDialogs:baseProfile.dialogs,styleReplies:baseProfile.replies,
+ return {focus,metrics:():Record<string,number>=>available?{...library?.metrics(),styleDialogs:gigaProfile.dialogs,styleReplies:gigaProfile.replies,
   indexedDialogs:situations.length,similarSituations:matched,situationsConsidered:considered}:{}}
 }

@@ -5,6 +5,7 @@ import type {LocalTranscript,Standby} from './stt-rescue.ts'
 // One warm, private decoder per call. SpeechKit's SttRescue already owns the
 // input clock, VAD, pre-roll and endpoints. Submit its exact PCM16 spans.
 export class GigaAMStandby implements Standby {
+  readonly predecodeDuringPause=true
   private proc?:ReturnType<typeof launchGigaAMWorker>
   private setup?:ReturnType<typeof Promise.withResolvers<void>>
   private ready=false

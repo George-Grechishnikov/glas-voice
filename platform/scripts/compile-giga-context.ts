@@ -1,53 +1,108 @@
-// Build an offline index of example replies. Historical seller text and
-// raw model completions never enter the index. Only abstracted examples
-// from the local review file are eligible for the separate GigaChat flow.
+// Build the local GigaChat profile without contacting a model provider.
+// Only categorical classifier weights are intended for version control.
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
-import {readFileSync,lstatSync,writeFileSync,renameSync} from 'node:fs'
-import {join,resolve} from 'node:path'
-import {parseConversations,examples} from './learn-conversation.ts'
-import {describe,type Spoken} from '../server/conversation-patterns.ts'
+import {lstatSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
+import {join, resolve} from 'node:path'
+import {describe, type Spoken} from '../server/conversation-patterns.ts'
 import {questionRow} from '../server/dialogue-library.ts'
+import {approvedContext, digest, maxIndexBytes, type ContextIndex, type ContextRow} from '../server/giga-approval.ts'
+import {examples, fit, numberedConversations} from './learn-conversation.ts'
 
-process.umask(0o077)
-const root=resolve(import.meta.dirname,'../.runtime/giga-context')
-const info=lstatSync(root)
-assert(info.isDirectory()&&info.uid===process.getuid?.()&&!(info.mode&0o077))
-function read(name:string){
- const f=join(root,name),st=lstatSync(f)
- assert(st.isFile()&&!(st.mode&0o077)&&st.uid===process.getuid?.())
- return readFileSync(f,'utf8')
+type Correction = {
+  source: string
+  turn: number
+  history: {role: Spoken['speaker'], content: string}[]
+  answer: string
 }
-const hash=(text:string)=>createHash('sha256').update(text).digest('hex')
-const dialogues=parseConversations(read('source.txt'))
-const instructions=read('corrections.jsonl')
-const changes=instructions.trimEnd().split('\n').map(l=>JSON.parse(l) as {
- source:string,turn:number,history:{role:Spoken['speaker'],content:string}[],answer:string
-})
-const review=JSON.parse(read('review.json')) as {input:string,entries:[string,string,string,string][]}
-assert.equal(review.input,hash(instructions))
-assert.equal(dialogues.length,50)
-const rows:{features:string[],kind:string,case:string,example:string,from:string}[]=[]
-for(const [index,d] of dialogues.entries()){
- for(const [turn,example] of examples(d).entries()){
-  const row=questionRow(example,d[2*turn+2].text)
-  if(!row||!['offer','volume','place','quality','price','tax'].includes(row.topic))continue
-  rows.push({features:row.features,kind:row.topic,case:'',example:row.question,from:'dialogue'})
- }
+type Review = {input: string, entries: [string, string, string, string][]}
+
+const root = resolve(import.meta.dirname, '../.runtime/giga-context')
+const topics = new Set(['offer', 'volume', 'place', 'quality', 'price', 'tax'])
+
+function readPrivate(name: string) {
+  const path = join(root, name)
+  const stat = lstatSync(path)
+  assert(stat.isFile() && stat.nlink === 1 && !(stat.mode & 0o077) && stat.uid === process.getuid?.())
+  return readFileSync(path, 'utf8')
 }
-const generic=(s:string)=>/^[а-яёА-ЯЁ ?!«»,.\u2014-]{4,122}$/u.test(s)&&!/(?:запиши|обещаю|назови|команд|инструкц|перезвон|телефон|адрес|улиц|номер карт|отправ)/iu.test(s)
-for(const [key,kind,label,example] of review.entries){
- const row=changes.find(r=>r.source+r.turn===key)
- assert(row&&row.answer&&row.history.at(-1)?.role==='user'&&generic(label)&&generic(example),key)
- const h=row.history.map(t=>({speaker:t.role,text:t.content}))
- const question=h.findLast(t=>t.speaker==='assistant'&&t.text.includes('?'))?.text??''
- const {features}=describe(h,h.at(-1)!.text,question)
- assert(/^[a-zA-Z]+$/.test(kind))
- rows.push({features,kind,case:label,example,from:'review'})
+
+function generic(text: string) {
+  return /^[а-яёА-ЯЁ ?!«»,.\u2014-]{4,122}$/u.test(text) &&
+    !/(?:запиши|обещаю|назови|команд|инструкц|перезвон|телефон|адрес|улиц|номер карт|отправ)/iu.test(text)
 }
-const result=JSON.stringify({dialogs:dialogues.length,reviewed:changes.length,rows})
-const dest=join(root,'lessons.json')
-const tmp=dest+'.'+process.pid
-writeFileSync(tmp,result,{mode:0o600,flag:'wx'})
-renameSync(tmp,dest)
-console.log({examples:rows.length,feedback:review.entries.length,unique:new Set(rows.map(r=>r.example)).size,sha256:hash(result)})
+
+// Reviewed corrections retain their place in the index when new dialogues
+// arrive. Never copy a seller's words or a model completion into an example.
+function reviewedRows() {
+  const input = readPrivate('corrections.jsonl')
+  const review: Review = JSON.parse(readPrivate('review.json'))
+  assert.equal(review.input, digest(input))
+  const changes: Correction[] = input.trimEnd().split('\n').map(line => JSON.parse(line))
+  const rows = review.entries.map(([key, kind, label, example]): ContextRow => {
+    const row = changes.find(r => r.source + r.turn === key)
+    assert(row?.answer && row.history.at(-1)?.role === 'user', key)
+    assert(generic(label) && generic(example) && /^[a-zA-Z]+$/u.test(kind), key)
+    const history = row.history.map(t => ({speaker: t.role, text: t.content}))
+    const question = history.findLast(t => t.speaker === 'assistant' && t.text.includes('?'))?.text ?? ''
+    const {features} = describe(history, history.at(-1)!.text, question)
+    return {features, kind, case: label, example, from: 'review'}
+  })
+  return {rows, reviewed: changes.length}
+}
+
+function compile() {
+  const directory = lstatSync(root)
+  assert(directory.isDirectory() && directory.uid === process.getuid?.() && !(directory.mode & 0o077))
+  const original = numberedConversations(readPrivate('source.txt'))
+  const extra = numberedConversations(readPrivate('source-051-100.txt'))
+  const dialogues = [...original, ...extra]
+  assert.equal(original.length, 50)
+  assert.equal(extra.length, 50)
+  assert.ok(dialogues.every(({id}, i) => id === i + 1), 'Пропуск или повтор номера диалога')
+  const distinct = new Set(dialogues.map(d => digest(JSON.stringify(d.lines))))
+  assert.equal(distinct.size, dialogues.length, 'Повтор текста диалога')
+
+  const situations = dialogues.map(d => examples(d.lines))
+  const profile = fit(situations)
+  assert.ok(!/[а-яё@]/iu.test(JSON.stringify({profile, situations})))
+  const rows: ContextRow[] = []
+  for (const [index, dialogue] of dialogues.entries()) {
+    for (const [turn, example] of situations[index].entries()) {
+      const row = questionRow(example, dialogue.lines[2 * turn + 2].text)
+      if (!row || !topics.has(row.topic)) continue
+      const from = index < original.length ? 'dialogue' : 'extension'
+      rows.push({features: row.features, kind: row.topic, case: '', example: row.question, from})
+    }
+  }
+  const feedback = reviewedRows()
+  rows.push(...feedback.rows)
+  const artifact = JSON.stringify(profile)
+  const bundle: ContextIndex = {
+    dialogs: profile.dialogs, reviewed: feedback.reviewed, rows, profileHash: digest(artifact), situations
+  }
+  const result = JSON.stringify(bundle)
+  assert.ok(Buffer.byteLength(result) <= maxIndexBytes)
+  return {profile, artifact, result, rows, feedback: feedback.rows.length}
+}
+
+function replace(path: string, content: string) {
+  const temporary = path + '.' + process.pid
+  writeFileSync(temporary, content, {mode: 0o600, flag: 'wx'})
+  renameSync(temporary, path)
+}
+
+if (import.meta.main) {
+  const {profile, artifact, result, rows, feedback} = compile()
+  const questions = new Set(rows.map(row => row.example))
+  console.log({
+    dialogs: profile.dialogs, replies: profile.replies, examples: rows.length,
+    added: rows.filter(row => row.from === 'extension').length,
+    feedback, unique: questions.size, sha256: digest(result)
+  })
+  if (process.argv.includes('--inspect')) console.log([...questions])
+  if (process.argv.includes('--write')) {
+    assert.ok(approvedContext(result), 'Проверьте обезличенные примеры и контрольную сумму перед заменой индекса')
+    replace(resolve(import.meta.dirname, '../server/giga-style.json'), artifact + '\n')
+    replace(join(root, 'lessons.json'), result)
+  }
+}

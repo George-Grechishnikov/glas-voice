@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { BookOpen, Braces, ChevronDown, CircleAlert, FileText, Link2, Loader2, Plus, Search, Trash2, Upload, Webhook } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Braces, ChevronDown, CircleAlert, FileText, Link2, Loader2, Plus, Search, Trash2, Upload, Webhook } from 'lucide-react'
 import type { Config, Knowledge, RestTool } from '../shared.ts'
 import './resources.css'
 
@@ -55,14 +55,27 @@ function KnowledgePanel({config,change}:Props) {
   const [error,setError]=useState('')
   const [open,setOpen]=useState('')
   const pending=useRef<AbortController|null>(null)
-  useEffect(()=>{
-    setHits(null)
-    setSearching(false)
-    return ()=>pending.current?.abort()
-  },[documents])
+  // A poll returns fresh arrays even when none of the documents changed.
+  // Keep the search, but retire outstanding work on a real revision or unmount.
+  const source=useRef(documents)
+  const editor=useRef<typeof change|null>(change)
+  useLayoutEffect(()=>{
+    editor.current=change
+    const previous=source.current
+    if(documents.length!==previous.length||documents.some((doc,i)=>
+      doc.id!==previous[i].id||doc.name!==previous[i].name||
+      doc.format!==previous[i].format||doc.content!==previous[i].content)){
+      source.current=documents
+      pending.current?.abort()
+      setHits(null)
+      setSearching(false)
+    }
+  },[documents,change])
+  useLayoutEffect(()=>()=>{editor.current=null;pending.current?.abort()},[])
   const [over,setOver]=useState(false)
   async function add(files:File[]) {
-    if (!files.length) return
+    if (!files.length || uploading) return
+    const baseline=source.current
     setUploading(true)
     setError('')
     try {
@@ -72,13 +85,15 @@ function KnowledgePanel({config,change}:Props) {
         const index=updated.findIndex(d=>d.name===file.name)
         if (index!==-1 && !window.confirm('Заменить содержимое «'+file.name+'» в черновике?')) continue
         const doc=await loadDoc(file)
+        if (!editor.current) return
+        if (source.current!==baseline) return bad('Справочники изменились. Проверьте список и выберите файлы заново.')
         if (index===-1) updated.push(doc)
         else updated[index]={...doc,id:updated[index].id}
         last=updated[index===-1?updated.length-1:index].id
         if (updated.length>64 || updated.reduce((n,d)=>n+bytes(d.content),0)>limit) bad('В кампании доступно до 64 источников общим объёмом до 6 МБ')
       }
-      if (last) {
-        change({knowledge:updated})
+      if (last && editor.current) {
+        editor.current({knowledge:updated})
         setOpen(last)
       }
     } catch (e) {setError(describe(e))}

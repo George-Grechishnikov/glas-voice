@@ -3,6 +3,10 @@ import {pcma} from './pcma.ts'
 export type LocalTranscript={text:string,raw?:string}
 type Deliver=(id:string,text:string,raw?:string)=>void
 export type Standby={
+  /** A prepared worker can still exit or time out during the call. */
+  readonly alive?:boolean
+  /** Opt in only for a warm decoder that can keep up with phone audio. */
+  readonly predecodeDuringPause?:boolean
   prepare():Promise<void>
   transcribe(pcm:Buffer):Promise<string|LocalTranscript>
   close():void
@@ -27,7 +31,7 @@ export class SttRescue {
   private previewed=new Map<string,{received:number,end:number,result:Promise<LocalTranscript>}>()
   private reused=0
   private delayed=0
-  private busy=false
+  private computing?:Promise<LocalTranscript>
   private empty=0
   private ids:number[]=[]
   private repaired:number[]=[]
@@ -40,7 +44,9 @@ export class SttRescue {
       this.ready=!this.stopped
     }catch{this.close()}
   }
-  get available(){return this.ready&&!this.stopped}
+  get available(){return this.ready&&!this.stopped&&this.standby.alive!==false}
+  get pendingPreview(){return this.computing}
+  get eager(){return this.available&&this.standby.predecodeDuringPause===true}
   get active(){return !!this.deliver}
   append(input:Buffer){
     if(!this.available)return
@@ -60,10 +66,9 @@ export class SttRescue {
   // stays inside the offline decoder. No EOU, speaker text or external
   // request is emitted until every predicted quiet sample is verified.
   preview(id:string,received:number,end:number){
-    // While the cloud is healthy do not duplicate recognition. After a
-    // missed turn we can hide a local pass in the next two trailing pauses.
-    // Its result can only be used after the cloud declines that turn.
-    if((!this.active&&!this.previewBudget)||!this.available||this.busy||this.spans.size)return
+    // The warm, streaming-capable standby can start inside a pause. A
+    // heavier decoder only does so on failover or after a missed turn.
+    if((!this.eager&&!this.active&&!this.previewBudget)||!this.available||this.computing||this.spans.size)return
     const start=this.starts.get(id)
     if(start===undefined||start<this.wiped||received>this.end||received<=start||
        end<=received||end>this.stream.length||end-start>30*8000)return
@@ -81,7 +86,7 @@ export class SttRescue {
        end<=start||end>this.stream.length||end-start>30*8000)return
     const previous=this.verified(id,end)
     if(previous)return previous
-    if(this.busy)return
+    if(this.computing)return
     this.delayed++
     return this.precompute(id,start,end,end)
   }
@@ -91,8 +96,8 @@ export class SttRescue {
       return early.result
   }
   private precompute(id:string,start:number,received:number,end:number){
-    this.busy=true
-    const result=this.decode(start,received,end).finally(()=>{this.busy=false})
+    const result=this.decode(start,received,end).finally(()=>{this.computing=undefined})
+    this.computing=result
     this.previewed.set(id,{received,end,result})
     return result
   }
@@ -131,7 +136,7 @@ export class SttRescue {
   cloudFinal(id:string,text:string,deliver:Deliver){
     if(this.stopped||this.active)return
     this.previewBudget=text?Math.max(0,this.previewBudget-1):2
-    if(!text)return this.schedule(id,deliver)
+    if(!text&&this.available)return this.schedule(id,deliver)
     this.accept(id)
     this.chain=this.chain.then(()=>{if(!this.stopped)deliver(id,text)})
   }

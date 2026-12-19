@@ -113,6 +113,7 @@ tokens.json
 # Bundled campaign template, aggregate classifier and public TLS root
 !/platform/server/procurement.json
 !/platform/server/procurement-style.json
+!/platform/server/giga-style.json
 !/sip-lab/voice/gigachat-root.pem
 # Public aggregate statistics used by the import tests
 !/platform/examples/stat-gov-kz-2026-12-01-table-1.csv

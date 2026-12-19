@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {CalendarClock,ChevronLeft,ChevronRight,CircleAlert,Clock3,Globe2,RefreshCw,Search,Server,ShieldCheck,Smartphone,UploadCloud} from 'lucide-react'
+import {CalendarClock,ChevronLeft,ChevronRight,CircleAlert,Clock3,RefreshCw,Search,Server,ShieldCheck,Smartphone,UploadCloud} from 'lucide-react'
 import type {Campaign,Config,Contact,PhoneStatus,ContactFile,ImportPreview} from '../shared.ts'
 import {campaignVoices,isCampaignVoice,voiceName,maleVoice,voiceProblem,voiceNotice} from '../shared.ts'
 import {api,Dialog,err,lineStatus,phases,pretty,sipClient,Spin,zoiperSetup} from './ui.tsx'

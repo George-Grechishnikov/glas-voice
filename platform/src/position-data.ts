@@ -1,7 +1,7 @@
 import {recognitionConflicts} from '../shared.ts'
 import type { Call, Field, Item, Fact, Mention, OfferAmount, Result } from '../shared.ts'
-import { compareReadings, quoteSource, tradeNumbers, numericText } from '../server/analysis-language.ts'
-import {cropIds} from '../server/conversation-patterns.ts'
+import { compareReadings, quoteSource, tradeNumbers, numericText } from '../language/evidence.ts'
+import {cropIds} from '../language/crops.ts'
 
 export const cell=(r:Result|null,item:Item|null,f:Field):Fact=>
   (f.scope==='contact'?r?.fields[f.id]:item?.fields[f.id])??{value:null}

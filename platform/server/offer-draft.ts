@@ -1,6 +1,6 @@
 import {recognitionConflicts} from '../shared.ts'
 import type {Call,Config,Fact,Mention,Result} from '../shared.ts'
-import {cropStem,taxReply,verifiedOfferAmount,verifiedFact,verifyExtraction,type Extraction} from './analysis.ts'
+import {cropStem,sellerAnchors,taxReply,verifiedOfferAmount,verifiedFact,verifyExtraction,type Extraction} from './analysis.ts'
 import {appointment,compareReadings,norm,quoteSource,tradeNumbers} from './analysis-language.ts'
 import {answerPrompt,commonTax,uncertainScale,appliesToQuote,asksBuyer,loadingRequest,possibleQuantity,procurement,requestsBuyerLoading,tonneAnswer} from './commercial.ts'
 import {cropMentions,questionTopic,unclearOffer} from './conversation-patterns.ts'
@@ -31,6 +31,8 @@ const doubtful=/[?]|(?:^|\s)(?:не|нет|если|был[аио]?|купим|�
 // A later change of basis by the buyer never converts a total to a rate.
 function linkPriceDiscussion(config:Config,call:Call,mentions:Mention[],result:Result){
   const lines=call.transcript
+  const proposed=result.items.map(i=>cropStem(String(i.fields.culture?.value??'')))
+  const anchors=sellerAnchors(lines,proposed)
   const whole=/за (?:всю |весь |все )?(?:партию|объем|разом)|за все(?!\p{L})|общая сумма/u
   const perTon=/за (?:одну )?тонну|на тонну|\/т(?!\p{L})/u
   for(const [index,m] of mentions.entries()){
@@ -65,9 +67,8 @@ function linkPriceDiscussion(config:Config,call:Call,mentions:Mention[],result:R
     if(!short&&!heardTotal)continue
     m.status='unclear'
     if(related.length)m.related=related
-    const anchors=result.items.map(i=>cropStem(String(i.fields.culture?.value??'')))
     const anchor=cropStem(String(item.fields.culture?.value??''))
-    const spoken=short&&m.field==='price'&&!item.fields.buyer_quote_request?.value&&anchors.filter(v=>v===anchor).length===1?
+    const spoken=short&&m.field==='price'&&!item.fields.buyer_quote_request?.value&&proposed.filter(v=>v===anchor).length===1?
       verifiedOfferAmount(call,m.ms,anchor,anchors):undefined
     if(spoken){
       item.amount=m.amount=spoken
@@ -92,9 +93,25 @@ function names(text:string):Name[]{
     cropMentions(word).map(({id})=>({id,word})))
 }
 
+// The raw list has a single tax clause. Expand its receipt only after
+// verification has tied that exact clause to each lot's price and recap.
+function bindSharedTax(result:Result,mentions:Mention[]){
+  for(let i=mentions.length-1;i>=0;i--){
+    const m=mentions[i]
+    if(m.field!=='vat'||m.itemId!=null||m.source!=='stream'||m.status!=='unclear')continue
+    const shared=commonTax(m.quote)
+    if(!shared)continue
+    const rows=result.items.filter(({fields:{price,vat}})=>price?.ms===m.ms&&price.value!=null&&
+      vat?.ms===m.ms&&vat.value===shared&&vat.quote===shared&&vat.readbackMs!=null)
+    if(rows.length<2)continue
+    mentions.splice(i,1,...rows.map(({itemId})=>({...m,itemId,quote:shared,status:'stated' as const})))
+  }
+}
+
 // Keep short answers with the exact question, its price and its lot.
 // Neither the word "yes" nor a leading question is a tax declaration.
 function reviewTerms(call:Call,result:Result,mentions:Mention[]){
+  bindSharedTax(result,mentions)
   for(const item of result.items){
     const own=mentions.filter(m=>m.itemId===item.itemId)
     const price=item.fields.price
@@ -104,6 +121,11 @@ function reviewTerms(call:Call,result:Result,mentions:Mention[]){
       const prompt=prev?.speaker==='user'&&!prev.source&&!amount(prev.text).length&&
         !tax.test(norm(prev.text))&&m.field==='vat'&&m.ms-prev.ms<5000?call.transcript[index-2]:prev
       const question=prompt?.speaker==='assistant'&&prompt.source!=='local'?answerPrompt(prompt.text):''
+      if(m.field==='quality'&&m.status==='unclear'&&questionTopic(question)==='quality'&&
+        amount(m.quote).some(n=>n.unit==='%')&&!qualityTerms(norm(m.quote)).some(key=>key!=='wheat_class')){
+        m.related=[{ms:prompt.ms,quote:question}]
+        m.reason='Уточнить, к какому показателю относится процент'
+      }
       if(m.field==='wheat_class'&&!item.fields.wheat_class?.value&&/класс/iu.test(question)){
         m.related=[{ms:prompt.ms,quote:question}]
         m.reason='Нужен номер класса по документам'
@@ -114,12 +136,14 @@ function reviewTerms(call:Call,result:Result,mentions:Mention[]){
       if(m.field!=='vat'||!question||!tax.test(norm(question)))continue
       if(!tax.test(norm(m.quote))&&m.ms!==item.fields.vat?.ms){
         const sale=own.findLast(q=>q.field==='price'&&q.ms<=m.ms)
-        if(!sale)continue
+        const percent=amount(m.quote).some(n=>n.unit==='%')
+        if(!sale&&!percent)continue
         m.related=[{ms:prompt.ms,quote:question}]
-        if(sale.ms<m.ms)m.related.unshift({ms:sale.ms,quote:sale.quote})
+        if(sale&&sale.ms<m.ms)m.related.unshift({ms:sale.ms,quote:sale.quote})
         m.status='unclear'
-        m.reason=sale.ms===m.ms?'НДС прозвучал только в вопросе':'Проверить ответ на вопрос о НДС'
-        if(price?.ms!=null&&price.ms>m.ms&&sale.status==='replaced'){
+        m.reason=percent?'Уточнить ставку и входит ли НДС в цену':
+          sale?.ms===m.ms?'НДС прозвучал только в вопросе':'Проверить ответ на вопрос о НДС'
+        if(price?.ms!=null&&price.ms>m.ms&&sale?.status==='replaced'){
           m.status='replaced'
           m.reason='Ответ относился к прежней цене'
           if(price.quote)m.related.push({ms:price.ms,quote:price.quote})
@@ -254,6 +278,18 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
     const terms=qualityTerms(s)
     const qTerms=qualityTerms(q)
     const buyer=asksBuyer(s)
+    // Keep an unlabelled percentage as a review clip only. A grade is
+    // not a percentage, and a tax rate alone cannot establish inclusion.
+    // Never submit a null correction that would erase an earlier fact.
+    const prev=call.transcript[source.line-1]
+    if(detailed&&lot&&prev?.speaker==='assistant'&&prev.source!=='local'&&
+       quote===call.transcript[source.line].text.trim()&&nums.length===1&&nums[0].unit==='%'&&
+       !money&&!weight&&!tax.test(s)&&!buyer&&terms.every(key=>key==='wheat_class')){
+      const field=tax.test(q)&&!qTerms.length&&kind==='price'&&!terms.length?'vat':
+        topic==='quality'&&!tax.test(q)&&terms.includes('wheat_class')?'quality':undefined
+      if(field&&fields.get(field)?.scope==='item')
+        raw.review.push({field,itemId:lot.itemId,source,status:'unclear'})
+    }
     if(buyer)record('buyer_quote_request',quote)
     if(weight&&!tonneAnswer(s)||bare&&!money&&!terms.length&&!price.test(q)&&topic==='volume'){
       const volume=nums.filter(n=>n.role==='volume'||bare)
@@ -315,7 +351,11 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
     // or conversion into a district, and no inferred address from the bot.
     const location=quote.replace(/^(?:(?:[Дд]а|[Нн]у|[Вв]от)[, ]+)+/u,'')
     const multiword=/^(?:[Сс]о?|[Ии]з|[Вв]|[Пп]од) [А-ЯЁ][а-яё-]{2,}(?:,? [А-ЯЁ][а-яё-]{2,}){1,3}(?: (?:обхода|обход|трассы|шоссе|района|улицы|округа|края|области|склада|базы|районе|базе))?[.! ]*$/u.test(location)
-    if(detailed&&topic==='place'&&/откуда|забир|отгруз|самовывоз/u.test(q)&&multiword&&!names(location).length){
+    if(detailed&&topic==='place'&&/^(?:их|обе партии|все партии) (?:можно )?(?:забрать|забирать|загрузить|вывезти) (?:с|со|в|из|на|под) \p{L}/u.test(norm(location))){
+      // Preserve a shared pickup answer for review without silently assigning
+      // the location to the last active lot or overwriting its own address.
+      add('pickup_point',source,undefined,null,true)
+    }else if(detailed&&topic==='place'&&/откуда|забир|отгруз|самовывоз/u.test(q)&&multiword&&!names(location).length){
       record('pickup_point',location)
     }else if(detailed&&topic==='place'&&/откуда|забир|отгруз|самовывоз/u.test(q)&&
       /^(?:[Нн]у,? )?(?:[Сс]о?|[Ии]з|[Вв]|[Пп]од) [А-ЯЁ][а-яё-]{2,}(?:,? (?:с|со|из|на) (?:(?:моей|нашей|моего|нашего|собственной|собственного) )?(?:базы|склада|элеватора|базе|складе|элеваторе))?[.!]?$/u.test(quote)){

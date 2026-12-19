@@ -93,11 +93,12 @@ export class Playout {
       if (this.barrier?.id === id) return this.settle(false)
       const mark = this.marks.get(id)
       if (!mark) return
-      this.marks.delete(id)
-      // MARKs are ordered on this WebSocket. A hole must not promote the
-      // packet after it to a confirmation of the missing audio.
-      if(mark.offset<=mark.part.confirmed || mark.offset-mark.part.confirmed>this.frame)
+      // MARKs share one ordered WebSocket across all parts. Checking only
+      // a part's offset misses a lost ACK at the boundary between two parts.
+      if (this.marks.keys().next().value !== id ||
+          mark.offset <= mark.part.confirmed || mark.offset - mark.part.confirmed > this.frame)
         return this.abort('playout_mark_order')
+      this.marks.delete(id)
       // Only time consecutive ACKs when more frames were already queued.
       // A pause between utterances and the FLUSH barrier are not dropouts.
       if(!this.barrier){

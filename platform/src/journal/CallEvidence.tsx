@@ -1,0 +1,236 @@
+import { useState } from 'react'
+import { ArrowUpRight, ChevronRight, Headphones, Link2 } from 'lucide-react'
+import { recognitionConflicts, type Campaign, type Call, type Fact, type Field, type Item, type Mention, type Result } from '../../shared.ts'
+import { compareReadings } from '../../language/evidence.ts'
+import type { TranscriptView } from '../Conversation.tsx'
+import { actionText } from '../activity.ts'
+import { indicators, projectedMentions, sourceClip, unassigned } from '../position-data.ts'
+import { positionLabel } from '../Positions.tsx'
+import { api, err } from '../ui.tsx'
+import { duration } from './presentation.ts'
+
+type Seek = (ms: number, view?: TranscriptView) => void
+export function sourceView(call: Call, ms?: number): TranscriptView {
+  if (ms != null && !call.transcript.some(l => l.source !== 'local' && l.ms === ms)) {
+    if (call.transcriptState?.secondPass?.some(l => l.ms === ms) || call.transcript.some(l => l.source === 'local' && l.ms === ms)) return 'local'
+    const gap = call.transcriptState?.gaps.find(g => !g.reviewed && g.ms === ms)
+    if (gap) return gap.acoustic && !gap.proposal ? 'noise' : 'gaps'
+  }
+  return 'lines'
+}
+function Readings({ call, seek, fields }: { call: Call, seek: Seek, fields: Field[] }) {
+  const differences = compareReadings(call)
+  const conflicts = recognitionConflicts(call)
+  const mentions = projectedMentions(call)
+  const statuses = { replaced: 'Исправлено позже', stated: 'Со слов собеседника', unclear: 'Неясно' }
+  const schema = new Map(fields.map(f => [f.id, f]))
+  const items = call.result?.items ?? []
+  const groups = new Map(items.map((item, i) => [item.itemId, { title: positionLabel(item, i), quotes: [] as Mention[] }]))
+  const shared = { title: 'По контакту', quotes: [] as Mention[] }
+  const unassigned = { title: 'Без привязки к партии', quotes: [] as Mention[] }
+  for (const m of [...mentions].sort((a, b) => a.ms - b.ms)) {
+    // Older receipts omitted itemId. Explicit null always means unassigned.
+    const id = m.itemId === undefined && items.length === 1 ? items[0].itemId : m.itemId
+    const group = schema.get(m.field)?.scope === 'contact' ? shared : (id && groups.get(id)) || unassigned
+    group.quotes.push(m)
+  }
+  return <>
+    {(!!differences.length || !!conflicts.length) && <div className="jr-readings">
+      <h4>Сверить по записи</h4>
+      {conflicts.map(({ ms, raw, normalized, source }, i) => <div className="jr-difference" key={'asr-' + i}>
+        <b>{source === 'speechkit_late' ? 'Распознаватели по-разному услышали число' : 'Разные варианты числа'}</b>
+        <p><button type="button" className="jr-jump" onClick={() => seek(ms)}>{duration(ms)}</button><span>{source === 'speechkit_late' ? 'SpeechKit · поздний ответ' : 'Словами'} · «{raw}»</span></p>
+        <p><button type="button" className="jr-jump" onClick={() => seek(ms)}>{duration(ms)}</button><span>{source === 'speechkit_late' ? 'Во время разговора' : 'Цифрами'} · «{normalized}»</span></p>
+      </div>)}
+      {differences.map(({ label, live, ms, local }, i) => <div className="jr-difference" key={i}>
+        <b>{label}</b>
+        <p><button type="button" className="jr-jump" onClick={() => seek(ms)}>{duration(ms)}</button><span>В звонке · «{live}»</span></p>
+        <p><button type="button" className="jr-jump" onClick={() => seek(local.ms, 'local')}>{duration(local.ms)}</button><span>На Mac · черновик · «{local.text}»</span></p>
+      </div>)}
+    </div>}
+    {!!mentions.length && <details className="jr-alternate">
+      <summary>История упоминаний · {mentions.length}</summary>
+      <p className="jr-explain">В истории есть черновики и исправления. Нажмите на время, чтобы прослушать исходную реплику.</p>
+      {[...groups.values(), shared, unassigned].filter(group => group.quotes.length).map(({ title, quotes }) =>
+        <section className="jr-readings" key={title}>
+          <h4>{title}</h4>
+          {quotes.map((m, i) => <div className="jr-audit-row" key={i}>
+            <button type="button" className="jr-jump" onClick={() => seek(m.ms, m.source === 'local' ? 'local' : 'lines')}>{duration(m.ms)}</button>
+            <div><b>{schema.get(m.field)?.label ?? m.field}</b><span> · {m.source === 'local' ? 'На Mac · черновик' : statuses[m.status]}</span><p>«{m.quote}»</p>{m.reason && <p>{m.reason}</p>}</div>
+          </div>)}
+        </section>)}
+    </details>}
+  </>
+}
+
+
+type EvidenceProps = { campaign: Campaign, call: Call, seek: Seek, openTool: (id: string) => void }
+
+export function ReplaySummary(props: EvidenceProps) {
+  const [preview, setPreview] = useState<Pick<Call, 'analysis' | 'result'>>()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const { call } = props
+  const canReplay = call.giga && call.source === 'platform' && call.ended && call.status === 'answered' &&
+    call.result?.refusal === 'active' && call.transcript.length > 0
+  async function toggle() {
+    if (preview) { setPreview(undefined); return }
+    if (pending) return
+    setPending(true); setError('')
+    try {
+      const data = await api<Pick<Call, 'analysis' | 'result'> & { analysisAt: string | null }>('calls/' + call.id + '/preview')
+      if (data.analysisAt !== (call.analysisAt ?? null)) throw Error('Разговор изменился. Обновите журнал.')
+      setPreview({ analysis: data.analysis, result: data.result })
+    } catch (e) { setError(err(e)) } finally { setPending(false) }
+  }
+  return <>
+    {canReplay && <div className="jr-local-review">
+      <button type="button" className="btn small" disabled={pending} onClick={toggle} aria-pressed={!!preview}>
+        {preview ? 'Показать сохранённый итог' : pending ? 'Проверяем…' : 'Проверить без сохранения'}</button>
+      {error ? <p role="alert" className="jr-problem">{error}</p> :
+        <p role="status">{preview ? 'Предпросмотр по текущей расшифровке. Карточка и очередь не изменены.' : 'Показан сохранённый итог звонка.'}</p>}
+    </div>}
+    <Evidence {...props} call={preview ? { ...call, ...preview } : call} />
+  </>
+}
+
+
+const asText = (value: Fact['value']) => value == null ? '—' : typeof value === 'boolean' ? value ? 'Да' : 'Нет' : String(value)
+type Citation = { label: string, proof: Fact, text?: string }
+type EvidenceSchema = Pick<Campaign['config'], 'fields' | 'stages'>
+
+function citationValue({ label, proof, text }: Citation, result: Result, schema: EvidenceSchema, zone: string) {
+  if (text != null) return text
+  if (label === 'Этап') return schema.stages.find(stage => stage.id === proof.value)?.label ?? asText(proof.value)
+  if (label === 'Отказ') return proof.value === 'refused_do_not_call' ? 'Не звонить' : 'Нецелевой'
+  if (label === 'Перезвон' && result.callbackAt) return new Date(result.callbackAt).toLocaleString('ru-RU', { timeZone: zone })
+  return asText(proof.value)
+}
+
+// Compute all rows and citations before rendering to preserve their order
+// independently of which sections are expanded in the UI.
+function evidenceRows(call: Call, result: Result, schema: EvidenceSchema) {
+  const facts: Citation[] = []
+  function add(label: string, proof?: Fact, text?: string) {
+    if (proof?.quote || proof?.toolCallId) facts.push({ label, proof, text })
+  }
+  function collect(fields: Record<string, Fact>, item: Item | null, title?: string) {
+    const scope = item ? 'item' : 'contact'
+    const definition = schema.fields.filter(f => f.scope === scope)
+    const rows = indicators(result, call, item, definition)
+    for (const [id, proof] of Object.entries(fields)) {
+      const label = definition.find(f => f.id === id)?.label ?? id
+      add(title ? title + ' · ' + label : label, proof, rows.find(r => r.id === id && r.kind === 'saved')?.text)
+    }
+    const captured = rows.filter(r => r.kind !== 'empty')
+    const missing = definition.filter(f => f.required && fields[f.id]?.value == null && !captured.some(r => r.id === f.id))
+    return { captured, missing, fields }
+  }
+  const contact = collect(result.fields, null)
+  const positions = result.items.map((item, i) => {
+    const title = positionLabel(item, i)
+    return { id: item.itemId, title, rows: collect(item.fields, item, title) }
+  })
+  const loose = unassigned(call, schema.fields)
+  add('Этап', result.evidence?.stage)
+  add('Перезвон', result.evidence?.callback)
+  add('Отказ', result.evidence?.refusal)
+  add('Отказ от разговора', result.evidence?.declined, 'Автоповтор снят')
+  add('Повторное уточнение', result.evidence?.clarification)
+  return { contact, positions, loose, facts }
+}
+
+type EvidenceGroupProps = Pick<EvidenceProps, 'call' | 'seek' | 'openTool'> & {
+  rows: ReturnType<typeof evidenceRows>['contact']
+}
+
+function EvidenceGroup({ call, seek, openTool, rows }: EvidenceGroupProps) {
+  const { captured, missing, fields } = rows
+  return <>
+    {!!captured.length && <dl className="jr-facts">{captured.map(row => {
+      const proof = fields[row.id]
+      // A comparison can point at the local recording slightly before
+      // the actual statement. Keep the primary jump on the source words.
+      const ms = row.field && sourceView(call, row.ms) === 'local' ?
+        row.clips.findLast(c => sourceView(call, c.ms) === 'lines')?.ms ?? row.ms : row.ms
+      const isDraft = row.kind === 'check'
+      const value = <><b>{row.text}</b><small>{isDraft ? 'Черновик · ' : ''}{row.note}</small></>
+      return <div key={row.id} className={isDraft ? 'jr-draft' : ''}>
+        <dt>{row.label}</dt>
+        <dd>{row.clips.length ? <details className="jr-quotes">
+          <summary title="Показать цитаты">{value}<ChevronRight size={14} /></summary>
+          {row.clips.map((clip, i) => <div key={i}>
+            <button type="button" className="jr-jump" onClick={() => seek(clip.ms, sourceView(call, clip.ms))}>
+              {duration(clip.ms)}</button> {clip.label} · «{clip.text}»
+          </div>)}
+          {proof?.readbackMs != null && !row.clips.some(c => c.ms === proof.readbackMs) && <button type="button" className="jr-jump" onClick={() => seek(proof.readbackMs!)}>Сверка · {duration(proof.readbackMs)}</button>}
+          {proof?.confirmedMs != null && !row.clips.some(c => c.ms === proof.confirmedMs) && <button type="button" className="jr-jump" onClick={() => seek(proof.confirmedMs!)}>Подтверждение · {duration(proof.confirmedMs)}</button>}
+        </details> : value}</dd>
+        <dd>{ms != null && <button type="button" className="jr-jump" title={proof?.quote ?? row.clips.find(q => q.ms === ms)?.text}
+          aria-label={'К записи · ' + row.label + ' · ' + duration(ms)} onClick={() => seek(ms, sourceView(call, ms))}><Headphones size={14} />{duration(ms)}</button>}
+          {proof?.toolCallId && <button type="button" className="jr-jump" onClick={() => openTool(proof.toolCallId!)}>API <ArrowUpRight size={13} /></button>}</dd>
+      </div>
+    })}</dl>}
+    {!!missing.length && <p className="jr-missing">Нужно уточнить · {missing.map(f => f.label).join(', ')}</p>}
+  </>
+}
+
+function Evidence({ campaign, call, seek, openTool }: EvidenceProps) {
+  const result = call.result
+  if (!result) return null
+  const schema = call.schema ?? campaign.config
+  const { contact, positions, loose, facts } = evidenceRows(call, result, schema)
+  const actions = { call, seek, openTool }
+  const stage = schema.stages.find(s => s.id === result.stageId)
+  const next = actionText[result.action]
+  const zone = call.schema?.timezone ?? campaign.config.phone.timezone
+  return <section className="jr-section"><h3><Link2 size={17} />Результат и источники</h3>
+    <div className="jr-finding">
+      <dl className="jr-dl">
+        <div><dt>Этап</dt><dd>{stage?.label || 'Не определён'}</dd></div>
+        <div><dt>Действие по итогам звонка</dt><dd>{next}</dd></div>
+        {result.conversationDeclined && <div><dt>Отказ от разговора</dt><dd>Автоповтор снят. Постоянного запрета нет.</dd></div>}
+        {result.refusal !== 'active' && <div><dt>Причина отказа</dt><dd>{result.refusal === 'refused_do_not_call' ? 'Не звонить' : 'Нецелевой'}</dd></div>}
+        {result.callbackAt && <div><dt>Запрошенное время</dt><dd>{new Date(result.callbackAt).toLocaleString('ru-RU', { timeZone: zone })} · {zone} · <a href="#phone/contacts">Открыть очередь</a></dd></div>}
+      </dl>
+      <EvidenceGroup rows={contact} {...actions} />
+      {positions.map(({ id, title, rows }) => <section className="jr-readings" key={id}>
+        <h4>{title}</h4>
+        <EvidenceGroup rows={rows} {...actions} />
+      </section>)}
+      {!!loose.length && <section className="jr-readings">
+        <h4>Без привязки к партии</h4>
+        {loose.map((m, i) => {
+          const other = result.items.flatMap((item, n) => {
+            const fact = item.fields[m.field]
+            if (fact?.value == null || fact.ms == null || !fact.quote || fact.ms === m.ms) return []
+            return [<button type="button" className="jr-jump" key={item.itemId} onClick={() => seek(fact.ms!)}>
+              {duration(fact.ms)} · Позиция {n + 1} · «{fact.quote}»</button>]
+          })
+          return <div className="jr-audit-row" key={i}>
+            <button type="button" className="jr-jump" onClick={() => seek(m.ms)}>{duration(m.ms)}</button>
+            <div><b>{m.label}</b><span> · уточнить</span><p>«{m.quote}»</p>
+              {!!other.length && <div className="jr-other"><span>Сравнить с другими репликами</span>{other}</div>}
+            </div>
+          </div>
+        })}
+      </section>}
+      {result.reason && result.reason !== stage?.label && (call.analysis?.status === 'completed' ?
+        <details className="jr-why"><summary>{result.action === 'manager_review' ? 'Почему нужна проверка' : 'Как принято решение'}</summary><p>{result.reason}</p></details> : <p>{result.reason}</p>)}
+    </div>
+    <Readings call={call} fields={schema.fields} seek={seek} />
+    {!!facts.length && <details className="jr-alternate"><summary>Цитаты к результату · {facts.length}</summary>
+      {facts.map(({ label, proof: f, text }, i) => <div className="jr-proof" key={i}>
+        <div><span>{label === 'Этап' ? 'Основание этапа' : label}</span>
+          <b>{citationValue({ label, proof: f, text }, result, schema, zone)}</b></div>
+        {f.quote && <div className="jr-cite">
+          {f.ms != null && <button className="jr-jump" onClick={() => seek(f.ms!)}>{duration(f.ms)}</button>}
+          <span>«{f.quote}»</span>
+          {f.related?.map((q, i) => <span key={i}><button className="jr-jump" onClick={() => seek(q.ms)}>{sourceClip(call, q).label} · {duration(q.ms)}</button> «{q.quote}»</span>)}
+          {f.readbackMs != null && <button className="jr-jump" onClick={() => seek(f.readbackMs!)}>Пересказ робота · {duration(f.readbackMs)}</button>}
+          {f.confirmedMs != null && <button className="jr-jump" onClick={() => seek(f.confirmedMs!)}>Подтверждение · {duration(f.confirmedMs)}</button>}
+        </div>}
+        {f.toolCallId && <button className="jr-jump" onClick={() => openTool(f.toolCallId!)}>API · {f.toolCallId}<ArrowUpRight size={13} /></button>}
+      </div>)}</details>}
+  </section>
+}

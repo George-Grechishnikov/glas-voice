@@ -1,8 +1,9 @@
 import test from 'node:test'
+import { copyTestServer } from './isolated-server.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'csv-parse/sync'
@@ -46,17 +47,7 @@ test('PostgreSQL · черновик, две версии агропрофиля
   try {
     assert.match(root,/^\/(?:private\/)?tmp\/grain-pg-[a-zA-Z0-9]+$/)
     mkdirSync(socket,{recursive:true,mode:0o700})
-    mkdirSync(join(copy,'server'))
-    for (const f of ['server/store.ts','server/domain.ts','server/history.ts','server/analysis.ts',
-      'server/analysis-language.ts','server/refusal-language.ts','server/offer-amount.ts','server/commercial.ts','server/recipient.ts','server/conversation-patterns.ts','server/callback.ts','package.json','shared.ts'])
-      copyFileSync(join(project,f),join(copy,f))
-    if(process.env.GLAS_TEST_LOCAL_OFFERS==='1'){
-      for(const module of ['local-review','relisten','offer-draft','offer-stage','contact-stage','follow-up','transcript','reanalysis'])
-        copyFileSync(join(project,'server',module+'.ts'),join(copy,'server',module+'.ts'))
-      mkdirSync(join(root,'sip-lab/voice'),{recursive:true})
-      copyFileSync(join(project,'../sip-lab/voice/recording-holes.ts'),join(root,'sip-lab/voice/recording-holes.ts'))
-    }
-    symlinkSync(join(project,'node_modules'),join(copy,'node_modules'),'dir')
+    copyTestServer(copy)
     run('initdb',['-D',db,'-U','grain','--auth-local=trust','--auth-host=scram-sha-256','--encoding=UTF8','--no-locale','--no-sync'])
     // The port only names a socket in this 0700 directory. No TCP listener.
     run('pg_ctl',['-D',db,'-l',join(root,'postgres.log'),'-o',
@@ -89,6 +80,12 @@ test('PostgreSQL · черновик, две версии агропрофиля
     let campaignId=''
     let firstVersion=0
     await load('save',async store=>{
+      // The advisory lock is held for the server lifetime. A rejected
+      // second start must return its client, or the pool eventually stalls.
+      const checkedOut=()=>store.pool.totalCount-store.pool.idleCount
+      const before=checkedOut()
+      await assert.rejects(store.initialize(),/уже запущен/u)
+      assert.equal(checkedOut(),before)
       const all=await store.all('campaigns')
       assert.equal(all.length,1)
       const [c]=all
@@ -119,6 +116,9 @@ test('PostgreSQL · черновик, две версии агропрофиля
         current.version++
         current.updated=now()
         await store.version(current,q)
+        // A new version is visible inside the publishing transaction only.
+        // Reading via the pool here would wait for a second connection.
+        assert.deepEqual(await store.snapshot(current.id,current.version,q),current.config)
         await store.put('campaigns',current,q)
       })
     })

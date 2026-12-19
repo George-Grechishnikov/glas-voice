@@ -69,22 +69,19 @@ export function setPausedPlan(person:Contact,scheduled:string|null,authorizeCall
 // transcript in the source call is changed by a board operation.
 export function applyContactPlan(c:Contact,b:Edit,campaign:Campaign,source:Call|undefined,blocked:boolean,clock=Date.now()){
   const moving=b.stageId!==undefined
-  const versioned=moving||b.previousStageId!==undefined||b.previousStageAt!==undefined
   ensure(moving||b.scheduled!==undefined,'Укажите этап или изменение времени.')
   ensure(c.campaignId===campaign.id,'Контакт относится к другой кампании.',409)
   ensure((!moving&&!b.scheduled)||!blocked&&(!c.result||c.result.refusal==='active'),
     'Номер в базе отказов. Изменить этап или назначить перезвон нельзя.',409)
-  ensure(b.version===undefined||b.version===campaign.version,'Версия кампании изменилась. Обновите страницу.',409)
-  if(versioned){
-    ensure(b.version===campaign.version&&b.previousStageAt===changedAt(c)&&b.previousStageId===effectiveStage(c)&&
-      b.previous===c.scheduled&&b.callId===c.lastCallId,'Карточка изменилась. Откройте её заново.',409)
-    ensure(!['dialing','ringing'].includes(c.status),'Дождитесь окончания звонка.',409)
-  }
-  ensure((b.previous===undefined||b.previous===c.scheduled)&&(b.callId===undefined||b.callId===c.lastCallId),
-    'Время или последний разговор изменились. Откройте очередь заново.',409)
+  // The calendar and the board share a revision. A stale cancellation
+  // must not erase a newer appointment, even if its date is unchanged.
+  ensure(b.version===campaign.version,'Версия кампании изменилась. Обновите страницу.',409)
+  ensure(b.previousStageAt===changedAt(c)&&b.previousStageId===effectiveStage(c)&&
+    b.previous===c.scheduled&&b.callId===c.lastCallId,'Карточка изменилась. Откройте её заново.',409)
+  ensure(!['dialing','ringing'].includes(c.status),'Дождитесь окончания звонка.',409)
   // A queued job may already be due while the line is busy. A manager can
   // still stop that exact revision without creating or authorising a new date.
-  const pausing=versioned&&!moving&&!b.authorizeCallback&&!c.paused&&b.scheduled===c.scheduled
+  const pausing=!moving&&!b.authorizeCallback&&!c.paused&&b.scheduled===c.scheduled
   ensure(!b.scheduled||pausing||Date.parse(b.scheduled)>clock,'Укажите время в будущем.')
   ensure(!b.authorizeCallback||!moving&&!!b.scheduled,'Автонабор требует отдельного разрешения на выбранное время.',409)
   ensure(!b.confirmNonTarget||b.stageId==='nontarget','Подтверждение относится к другому этапу.')

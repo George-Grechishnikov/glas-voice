@@ -245,6 +245,7 @@ if(process.env.GLAS_TEST_TRANSCRIPT==='1')test('Записанные разго�
   assert.ok(recorded.length)
   const limit=Number(process.env.GLAS_TEST_TRANSCRIPT_LIMIT??recorded.length)
   assert.ok(Number.isSafeInteger(limit)&&limit>0)
+  let extensions=0
   for(const original of recorded.slice(0,limit)){
     const c=structuredClone(original)
     assert.match(c.id,/^[a-f\d-]{36}$/iu)
@@ -265,6 +266,26 @@ if(process.env.GLAS_TEST_TRANSCRIPT==='1')test('Записанные разго�
       .reduce((n,r)=>n+Math.max(0,Math.min(r.endMs,turn.endMs)-Math.max(r.ms,turn.ms)),0),0)
     assert.deepEqual(timeline,callerTimeline(original))
     assert.ok(covered(s)<=timeline.reduce((ms,r)=>ms+r.endMs-r.ms,0))
+    // Replay a pre-fix archive without using a call ID, expected wording,
+    // or a hand-selected timestamp. An extension must retain the original
+    // clause on one edge and must not add another row over the same turn.
+    if(process.env.GLAS_TEST_PARTIAL==='1')for(const turn of timeline){
+      const inside=(state?:TranscriptState)=>(state?.secondPass??[])
+        .filter(r=>r.ms<turn.endMs&&r.endMs>turn.ms)
+      const old=inside(first),updated=inside(s)
+      if(old.length!==1||old[0].ms<turn.ms||old[0].endMs>turn.endMs||
+         Math.max(old[0].ms-turn.ms,turn.endMs-old[0].endMs)<1000)continue
+      const prior=old[0]
+      if(!updated.some(r=>r.endMs-r.ms>=prior.endMs-prior.ms+500))continue
+      assert.equal(updated.length,1)
+      const next=updated[0]
+      assert.ok(next.ms>=turn.ms&&next.endMs<=turn.endMs)
+      const literal=(text:string)=>text.toLowerCase().replace(/\s+/gu,' ').replace(/^[ .!?,:;…]+|[ .!?,:;…]+$/gu,'')
+      const fragment=literal(prior.text),full=literal(next.text)
+      assert.ok(fragment&&(full.startsWith(fragment+' ')||full.endsWith(' '+fragment)))
+      assert.equal(full.split(fragment).length,2)
+      extensions++
+    }
     const refreshed=JSON.stringify(s)
     const audio=readFileSync(resolve(files,'platform/.runtime/audio',c.id+'.wav'))
     try{refreshSecondPass(c,s.secondPass!,audio)}finally{audio.fill(0)}
@@ -287,6 +308,10 @@ if(process.env.GLAS_TEST_TRANSCRIPT==='1')test('Записанные разго�
       ', возможное эхо '+s.gaps.filter(g=>g.acoustic==='possible_echo').length+
       ', тихий звук '+s.gaps.filter(g=>g.acoustic==='quiet').length+
       ', черновиков на месте пропусков '+s.gaps.filter(g=>!g.reviewed&&g.proposal).length)
+  }
+  if(process.env.GLAS_TEST_PARTIAL==='1'){
+    assert.ok(extensions>0,'Нужен архив с частично распознанной репликой до обновления')
+    t.diagnostic('Расширено ранее частичных фрагментов — '+extensions)
   }
 })
 

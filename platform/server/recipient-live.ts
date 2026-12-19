@@ -1,6 +1,6 @@
 import {companyQuestion,recipientQuestion,lastSpokenQuestion,declineReply} from '../../sip-lab/voice/intro-state.ts'
 import {isDoNotCall,endConversation} from './refusal-language.ts'
-import {norm} from './analysis-language.ts'
+import {norm,numericText} from './analysis-language.ts'
 import {classifyRecipient} from './recipient.ts'
 import {cropMentions,questionTopic} from './conversation-patterns.ts'
 import {automationQuestion} from './turn-policy.ts'
@@ -41,15 +41,32 @@ function personalContact(t:string,q:string){
 }
 
 function statedOffer(t:string,crops:ReturnType<typeof cropMentions>){
-  if(!crops.length||/покупа|закупа|берем|купить|ищем|нужна|интересует|не (?:прода|выращива)|вы (?:берете|ищете|хотите)/u.test(t))return false
-  const first=crops[0]
-  const prefix=t.slice(0,first.start)
-  const part=t.slice(first.start).split(/[.!…]/u)[0]
-  if(!/^(?:[,.!… ]|у нас |и |да|еще |только |есть |продавать можем |можем продать )*$/u.test(prefix)||
+  if(/покупа|закупа|берем|купить|ищем|нужна|интересует|не (?:прода|выращива)|вы (?:берете|ищете|хотите)/u.test(t))return false
+  // A named lot with its weight can be volunteered before the first
+  // commercial question. Never infer the seller's role from a weight alone.
+  const first=crops[0]?.start??t.search(/(?<!\p{L})(?:лен|льна|льном|зерно|зерна|зерновых|масличных)(?!\p{L})/u)
+  if(first<0)return false
+  const prefix=t.slice(0,first).replace(/^(?:(?:да|ну|слушаю|это я|это мы|здравствуйте)[,.!… ]+)+/u,'')
+  const weight=/^(?:у нас )?(?:тонн[аы]? \d+|\d+ тонн[аы]?)$/u.test(numericText(prefix))
+  // An exclusion of OTHER crops is not a denial of this lot.
+  const part=t.slice(first).split(/[.!…]/u)[0].replace(/\sдругих (?:культур|партий|сортов) нет(?=[,; ]|$)/gu,'')
+  if(!crops.length&&!weight)return false
+  if(!weight&&!/^(?:[,.!… ]|у нас |и |да|еще |только |од(?:ин|на|но) |есть |продавать можем |можем продать )*$/u.test(prefix)||
      /[?]|нет|не будет|может|не осталось/u.test(part))return false
-  return /^(?:[,.!… ]|у нас |и |да|все|еще |только |есть )*$/u.test(crops.reduce((rest,c)=>rest.replace(c.word,''),t))||
+  return weight||/^(?:[,.!… ]|у нас |и |да|все|еще |только |есть )*$/u.test(crops.reduce((rest,c)=>rest.replace(c.word,''),t))||
     /тонн|цен[ауые]|рубл|район|склад|отгруз|протеин|влажност|ндс|класс|парти|будет/u.test(t)||
     /продавать можем|можем продать/u.test(prefix)
+}
+
+// An unavailable contact is not proof of an unrelated business. Stop this
+// conversation without excluding the number from future campaigns.
+function unavailableContact(t:string){
+  if(t.includes('?'))return false
+  const s=t.replace(/[^\p{L}]+/gu,' ').trim()
+  if(/^(?:(?:понятно|хорошо|извините|ну|мне|нам|сейчас) )*не до (?:этого|разговоров|звонков)$/u.test(s))return true
+  const absent=/(?:^| )(?:он|она|сотрудник|сотрудница) (?:здесь |тут |у нас |сейчас |уже |больше )*не (?:работает|у телефона|на месте)(?: |$)/u.test(s)
+  return absent&&/(?:^| )не (?:подскажу|знаю|скажу|могу помочь)(?: |$)/u.test(s)||
+    /(?:^| )(?:раньше|прежде) .{0,55}номер .{0,70}(?:сейчас|теперь) (?:здесь |уже )?(?:другая (?:компания|организация|фирма)|другое (?:хозяйство|предприятие))$/u.test(s)
 }
 
 // Owned by one live call. The actual last *heard* question determines what
@@ -111,6 +128,7 @@ export class RecipientCheck {
     // commercial plan. They do not reopen business verification.
     if(this.seller)return
     const crops=cropMentions(words),explicit=statedOffer(t,crops)
+    if(kind==='unclear'&&!crops.length&&!explicit&&unavailableContact(t))return unresolved()
     if(kind==='unavailable'&&!explicit){
       if(q===stockQuestion||++this.clarifications>2)return unresolved()
       return local('recipientClarify',stockQuestion)

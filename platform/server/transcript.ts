@@ -1,20 +1,10 @@
 import {recognitionConflicts} from '../shared.ts'
-import {execFile} from 'node:child_process'
-import {constants,existsSync} from 'node:fs'
+import {interpreter,localPass} from './asr-worker.ts'
+import {constants} from 'node:fs'
 import {open} from 'node:fs/promises'
-import {join,resolve} from 'node:path'
-import {homedir} from 'node:os'
 import {inputHoles} from '../../sip-lab/voice/recording-holes.ts'
 import type {Call,Gap,Line,ListeningSegment,Result,TranscriptState} from '../shared.ts'
 import {compareReadings} from './analysis-language.ts'
-
-const base=resolve(import.meta.dirname,'..')
-const model=join(base,'.runtime/whisper-turbo')
-function interpreter(){
- return [process.env.GLAS_ASR_PYTHON,join(base,'.runtime/asr/bin/python'),
-  join(homedir(),'Library/Application Support/VoiceStudio/runtime/project/.venv/bin/python')]
-  .find((f):f is string=>!!f&&f.startsWith('/')&&existsSync(f))
-}
 
 export function asGap(raw:unknown):Gap|undefined{
  if(!raw||typeof raw!=='object')return
@@ -63,18 +53,6 @@ export function markGaps(call:Call){
  call.transcriptState={...previous,complete:complete&&!unlocated(call),
    unplaced:Array.isArray(call.metrics.transcriptUnplaced)?call.metrics.transcriptUnplaced.filter(x=>typeof x==='string'):previous?.unplaced??[],
    gaps:rows}
-}
-
-function localPass(python:string,script:'recover.py'|'second-pass.py',path:string,signal:AbortSignal,payload=''){
-  return new Promise<string>((ok,fail)=>{
-   const child=execFile(python,['-I',join(base,'scripts',script),path,model],{
-     signal,timeout:45000,maxBuffer:500000,encoding:'utf8',
-     env:{PATH:'/usr/bin:/bin:/opt/homebrew/bin',HOME:homedir(),HF_HUB_OFFLINE:'1',
-       TRANSFORMERS_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',LC_ALL:'en_US.UTF-8'}
-   },(err,stdout)=>err?fail(err):ok(stdout))
-   child.stdin?.on('error',()=>{})
-   child.stdin?.end(payload)
-  })
 }
 
 type RecoveryCall=Pick<Call,'transcriptState'|'recording'>&Partial<Pick<Call,'metrics'|'transcript'|'durationMs'>>
@@ -267,7 +245,7 @@ export async function recover(call:RecoveryCall,path:string,signal:AbortSignal){
  const state=call.transcriptState
  if(!state||!call.recording)return
  const python=interpreter()
- if(!python||!existsSync(join(model,'weights.safetensors'))){state.local=state.secondStatus='unavailable';return}
+ if(!python){state.local=state.secondStatus='unavailable';return}
  state.local='pending'
  // Alternative readings never become turns, tool input or proof of consent.
  try{

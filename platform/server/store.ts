@@ -19,13 +19,18 @@ function document<K extends keyof Rows>(k:K,row:{doc:Rows[K]}):Rows[K]{
 }
 export async function write<T>(fn:(q:pg.PoolClient)=>Promise<T>){
  const q=await pool.connect()
+ let discard=false
  try{
   await q.query('BEGIN')
   await q.query('select pg_advisory_xact_lock(783004)')
   const result=await fn(q)
   await q.query('COMMIT')
   return result
- }catch(e){await q.query('ROLLBACK');throw e}finally{q.release()}
+ }catch(error){
+  // A broken connection must not mask the original failure or be reused.
+  try{await q.query('ROLLBACK')}catch{discard=true}
+  throw error
+ }finally{q.release(discard)}
 }
 export async function all<K extends keyof Rows>(k:K,q:Client=pool):Promise<Rows[K][]>{
  return (await q.query('select doc from '+k+' order by created desc')).rows.map(r=>document(k,r))
@@ -34,6 +39,31 @@ export async function one<K extends keyof Rows>(k:K,key:string,q:Client=pool):Pr
  const r=(await q.query('select doc from '+k+' where id=$1',[key])).rows[0]
  ensure(r,'Запись не найдена',404)
  return document(k,r)
+}
+// A single statement reads one committed snapshot. Three independent pool
+// reads can pair a newly scheduled contact with an older call or campaign.
+type StateRow = {[K in keyof Rows]: {kind:K,doc:Rows[K]}}[keyof Rows]
+export async function readState(){
+ const {rows}=await pool.query<StateRow>(`
+   SELECT 'campaigns' AS kind, doc, created, id FROM campaigns
+   UNION ALL SELECT 'contacts', doc, created, id FROM contacts
+   UNION ALL SELECT 'calls', doc, created, id FROM calls
+   ORDER BY created DESC, id`)
+ const result:{[K in keyof Rows]:Rows[K][]}={campaigns:[],contacts:[],calls:[]}
+ for(const row of rows){
+  switch(row.kind){
+   case 'campaigns':result.campaigns.push(document('campaigns',row));break
+   case 'contacts':result.contacts.push(row.doc);break
+   case 'calls':result.calls.push(row.doc);break
+  }
+ }
+ return result
+}
+
+export async function campaignContact(campaignId:string,phone:string,q:pg.PoolClient):Promise<Contact|undefined>{
+ const {rows}=await q.query<{doc:Contact}>(
+  "SELECT doc FROM contacts WHERE doc->>'campaignId'=$1 AND doc->>'phone'=$2",[campaignId,phone])
+ return rows[0]?.doc
 }
 // Keep both sources authoritative. An import or a later contact card
 // cannot hide a ban already recorded in a different campaign.
@@ -62,15 +92,28 @@ export async function put<K extends keyof Rows>(name:K,row:Rows[K],q:Client=pool
 export async function version(c:Campaign,q:Client){
  await q.query('insert into versions values ($1,$2,$3,now())',[c.id,c.version,c.config])
 }
-export async function snapshot(id:string,v:number):Promise<Config>{
- const r=await pool.query('select doc from versions where campaign=$1 and number=$2',[id,v])
+export async function snapshot(id:string,v:number,q:Client=pool):Promise<Config>{
+ const r=await q.query('select doc from versions where campaign=$1 and number=$2',[id,v])
  ensure(r.rowCount,'Версия не найдена',404)
  return r.rows[0].doc
 }
 export async function initialize(){
  const client=await pool.connect()
- if(!(await client.query('select pg_try_advisory_lock(782101) as ok')).rows[0].ok)throw Error('Сервер уже запущен')
- client.on('error',()=>process.exit(1))
+ try{
+  const {rows}=await client.query('select pg_try_advisory_lock(782101) as ok')
+  if(!rows[0].ok)throw Error('Сервер уже запущен')
+  client.on('error',()=>process.exit(1))
+  await prepareDatabase(client)
+  // A session lock survives release() to an idle pool. Close its owner
+  // on both normal shutdown and failure so a restart can acquire it.
+  return ()=>client.release(true)
+ }catch(error){
+  client.release(true)
+  throw error
+ }
+}
+
+async function prepareDatabase(client:pg.PoolClient){
  for(const table of ['campaigns','contacts','calls'])
   await client.query('create table if not exists '+table+'(id text primary key,doc jsonb not null,created timestamptz not null default clock_timestamp())')
  await client.query(`create table if not exists versions(campaign text,number int,doc jsonb not null,published timestamptz,primary key(campaign,number));
@@ -78,15 +121,22 @@ export async function initialize(){
  create table if not exists local_training(campaign text,version int,doc jsonb not null,primary key(campaign,version));
  create unique index if not exists unique_contact on contacts((doc->>'campaignId'),(doc->>'phone'));
  create index if not exists call_campaign on calls((doc->>'campaignId'));
+ create index if not exists contact_phone on contacts((doc->>'phone'));
+ create index if not exists call_phone on calls((doc->>'phone'));
+ create index if not exists last_conversation on calls((doc->>'contactId'),created DESC)
+   where doc->>'status'='answered' and doc->>'ended' is not null;
+ create index if not exists pending_contacts on contacts((doc->>'phone'),(doc->>'scheduled'))
+   where doc->>'paused'='false' and doc->>'scheduled' is not null;
  create table if not exists requests(key text primary key,call_id text not null);`)
  await write(async q=>{
-  if(!(await all('campaigns',q)).length){
+  if(!(await q.query('SELECT 1 FROM campaigns LIMIT 1')).rowCount){
    const c=campaign(agro())
    c.paused=false
    await put('campaigns',c,q);await version(c,q)
    for(const call of history(c.id))await put('calls',call,q)
   }
-  for(const a of await all('calls',q))if(!a.ended){
+  const interrupted=await q.query<{doc:Call}>("SELECT doc FROM calls WHERE doc->>'ended' IS NULL")
+  for(const {doc:a} of interrupted.rows){
    a.ended=now()
    if(a.status!=='answered')a.status='failed'
    a.recording=existsSync(resolve(recordings,a.id+'.wav'))
@@ -110,5 +160,4 @@ export async function initialize(){
    if(refusal)await pauseNumber(a.phone,q)
   }
  })
- return ()=>client.release()
 }

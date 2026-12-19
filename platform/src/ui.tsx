@@ -1,8 +1,8 @@
 import {useEffect,useRef,type ReactNode} from 'react'
 import {X,LoaderCircle} from 'lucide-react'
 import type {CallStatus,PhoneStatus} from '../shared.ts'
-export const api=async<T=any>(path:string,body?:unknown):Promise<T>=>{
- const res=await fetch('/api/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+export const api=async<T=any>(path:string,body?:unknown,signal?:AbortSignal):Promise<T>=>{
+ const res=await fetch('/api/'+path,body===undefined?{cache:'no-store',signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  const val=await res.json()
  if(!res.ok)throw Error(val.error||'Не удалось выполнить операцию')
  return val

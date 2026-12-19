@@ -2,10 +2,15 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {describe,questionTopic,predict,predictSubject,type Classifier,type Example,type Profile,type Spoken} from '../server/conversation-patterns.ts'
 
-export function parseConversations(data:string){
-  const blocks=data.replaceAll('\r','').split(/^\d{2}\. .+$/mu).slice(1)
-  assert.ok(blocks.length,'Нет диалогов')
-  return blocks.map(block=>{
+export function numberedConversations(data:string){
+  const text=data.replaceAll('\r','')
+  const headers=[...text.matchAll(/^(\d+)\.[ \t]+[^\n]+$/gmu)]
+  assert.ok(headers.length,'Нет диалогов')
+  return headers.map((header,i)=>{
+    const block=text.slice(header.index+header[0].length,headers[i+1]?.index)
+    const id=Number(header[1])
+    assert.ok(Number.isSafeInteger(id)&&id>0)
+    if(i)assert.equal(id,Number(headers[i-1][1])+1,'Нарушена нумерация диалогов')
     const lines:Spoken[]=[]
     for(const line of block.split('\n')){
       const m=/^(Агроцентр|Собеседник): (.+)$/u.exec(line)
@@ -15,8 +20,11 @@ export function parseConversations(data:string){
       lines.push({speaker,text:m[2].trim()})
     }
     assert.ok(lines.length>=3&&lines.length%2===1)
-    return lines
+    return {id,lines}
   })
+}
+export function parseConversations(data:string){
+  return numberedConversations(data).map(d=>d.lines)
 }
 export function examples(lines:Spoken[]){
   const rows:Example[]=[]

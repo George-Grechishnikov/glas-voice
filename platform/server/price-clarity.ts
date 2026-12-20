@@ -171,7 +171,19 @@ export function priceStep(move:string,history:readonly Spoken[],words:string,que
   const body=t.replace(heading,'').replace(/[.!]+$/u,'').trim()
   const source=body.replace(vat,'').replace(/^[, ]+|[, ]+$/gu,'').replace(heading,'').trim()
   const numbers=tradeNumbers(source).filter(n=>!n.superseded)
-  if(!numbers.length)return
+  if(!numbers.length){
+    // The recognizer can finalize VAT as a second consecutive turn.
+    // Keep an unresolved unit open only across that immediate split.
+    const previous=prior.at(-1)
+    if(asked&&vat.test(t)&&!cropIds(t).length&&previous?.speaker==='user'&&prior.at(-2)?.speaker==='assistant'){
+      const quotes=tradeNumbers(previous.text)
+      if(quotes.length===1&&quotes[0].unit==='incompatible'){
+        const pending=priceStep('sum',prior,previous.text,q,voice)
+        if(pending?.repair)return pending
+      }
+    }
+    return
+  }
   const raw=numericText(source)
   const repeat=():PriceStep=>{
     const first='Повторите цену за тонну целиком, пожалуйста?'
@@ -186,6 +198,10 @@ export function priceStep(move:string,history:readonly Spoken[],words:string,que
   if(simple&&(numbers.length!==1||prev?.speaker==='user'&&tradeNumbers(prev.text).length||
      /\d[.,]\d/u.test(source)||/\d\s*[, .]\s*\d|[.,]$/u.test(raw)))return repeat()
   const prices=numbers.filter(n=>n.role==='price'||simple&&n.role==='other')
+  // An unrecognized unit after a quoted amount must not inherit the
+  // buyer's unit. Keep the same bounded repair as for unclear amounts.
+  if(asked&&numbers.length===1&&prices.length===1&&prices[0].currency==='RUB'&&
+     prices[0].unit==='incompatible'&&/за \p{L}+/u.test(source)&&!ambiguousLot(prior,q))return repeat()
   if(!prices.length||prices.some(n=>n.unit==='incompatible'||n.basis==='kg'||n.shorthand||
     !Number.isSafeInteger(n.value)||n.value<=0||n.value>=1_000_000||n.value<1000&&!n.currency))
     return simple&&!prices[0]?.shorthand?repeat():undefined

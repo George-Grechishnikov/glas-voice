@@ -133,7 +133,7 @@ export function buyerContext(history:readonly Spoken[],words:string,question:str
    if(ids.length<2)lot.dispatch.observe(asked,s)
    const values=tradeNumbers(s).filter(n=>!n.superseded)
    if(values.some(n=>n.unit==='t'&&n.role!=='price'))lot.mass=true
-   const prices=values.filter(n=>n.role==='price'&&n.value>0)
+   const prices=values.filter(n=>n.role==='price'&&n.value>0&&n.unit!=='incompatible')
    const rate=currencyCompletion(history,at)??priceInRubles(s,asked)??(prices.length===1&&ids.length<=1&&/рубл|₽|тысяч/u.test(s)&&
       !/достав|перевоз|предлагали|доллар|евро|чужая|(?:^| )(?:если|около|либо|или) /u.test(s)?prices[0].value:undefined)
    if(rate!=null){
@@ -331,7 +331,7 @@ export function purchaseProgress(h:readonly Spoken[],ctx:Context,words:string,qu
    }else if(pendingAmount&&weightBasis(text)&&/тонну|парти|объем|сумм/u.test(last)){
      pendingAmount=false
      price=true
-   }else if(currencyCompletion(h,at)||priceInRubles(text,last)||/рубл|₽|тысяч/u.test(text)&&tradeNumbers(text).some(n=>!n.superseded&&n.role==='price')){
+   }else if(currencyCompletion(h,at)||priceInRubles(text,last)||/рубл|₽|тысяч/u.test(text)&&tradeNumbers(text).some(n=>!n.superseded&&n.role==='price'&&n.unit!=='incompatible')){
      pendingAmount=false
      price=true
    }

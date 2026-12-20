@@ -12,7 +12,7 @@ import {existsSync} from 'node:fs'
 import type {AnalysisReceipt,Call,Config,Result} from '../shared.ts'
 import {ensure,now} from './domain.ts'
 import {localOfferDraft} from './offer-draft.ts'
-import {decide,localYandexReview,recipientRefusal} from './analysis.ts'
+import {cropStem,decide,localYandexReview,recipientRefusal} from './analysis.ts'
 import {callerTimeline,checkedResult,recover} from './transcript.ts'
 import {relisten} from './relisten.ts'
 import {withWhisper,type WhisperPass} from './asr-worker.ts'
@@ -60,7 +60,8 @@ export function localReview(config:Config,call:Call):{result:Result,analysis:Ana
    if(roles.has('vat')&&!result.reason?.includes('НДС')&&result.items.some(it=>it.fields.price?.value&&it.fields.vat?.value==null))
      notes.push('Уточните НДС по партиям.')
    if(mentions.some(m=>m.field==='wheat_class'&&m.status==='unclear'&&m.itemId&&
-     !result.items.find(it=>it.itemId===m.itemId)?.fields.wheat_class?.value))notes.push('Уточните класс пшеницы по документам.')
+     result.items.some(it=>it.itemId===m.itemId&&cropStem(String(it.fields.culture?.value??''))==='пшениц'&&
+       !it.fields.wheat_class?.value)))notes.push('Уточните класс пшеницы по документам.')
    const missing=config.fields.filter(f=>f.scope==='item'&&f.required&&result.items.some(it=>it.fields[f.id]?.value==null))
    if(missing.length)notes.push('Нужно уточнить '+missing.map(f=>f.label.toLowerCase()).join(', ')+'.')
    if(notes.length){

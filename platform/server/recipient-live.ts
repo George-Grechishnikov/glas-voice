@@ -1,4 +1,4 @@
-import {companyQuestion,recipientQuestion,lastSpokenQuestion,declineReply} from '../../sip-lab/voice/intro-state.ts'
+import {businessQuestion,companyQuestion,recipientQuestion,lastSpokenQuestion,declineReply} from '../../sip-lab/voice/intro-state.ts'
 import {isDoNotCall,endConversation} from './refusal-language.ts'
 import {norm,numericText} from './analysis-language.ts'
 import {classifyRecipient} from './recipient.ts'
@@ -12,6 +12,14 @@ const transferQuestion='Можете соединить с тем, кто отв
 const contactQuestion='К кому тогда обратиться по продаже зерна?'
 const stockQuestion='Всё уже продали или ваше хозяйство не занимается продажей зерна?'
 const yes=/^(?:(?:да|точно|конечно|верно|правильно|можно|ага|угу|все верно|так и есть|это мы)[,!.… ]*)+$/u
+// Only a reply to the question about the employee's role can use a
+// willingness to discuss the sale as confirmation. Never strip a qualifier.
+function acceptsDiscussion(t:string){
+  if(yes.test(t))return true
+  const clean=t.replace(/[,!.… ]+/gu,' ').trim()
+    .replace(/^(?:(?:да|ну|конечно|хорошо|ладно|ага|угу) )+/u,'')
+  return /^(?:(?:давай(?:те)?|можем|можно|готов[аы]?) )?(?:обсудим|обсудить|поговорим|поговорить|говорите|обсуждайте)(?: это| продажу(?: зерна| урожая)?| по зерну)?$|^давай(?:те)?$/u.test(clean)
+}
 const no=/^(?:ну |да )?(?:нет|ничего нет|нет ничего)[.!… ]*$/u
 const purpose=/ч(?:то|е) (?:вы |вам )?(?:хотели|хотите|надо|нужно|закупаете)|зачем|для чего|по какому (?:делу|вопросу|поводу)/u
 type Move='recipientCheck'|'recipientClarify'|'recipientRedirect'|'recipientWrong'|'recipientUnknown'|'decline'
@@ -28,7 +36,7 @@ const unresolved=()=>local('recipientUnknown','Спасибо за ваше вр
 // about the responsible person. Keep every qualification or negation so
 // a mixed reply cannot pass merely because it contains a pronoun.
 function personalContact(t:string,q:string){
-  if(q!==recipientQuestion&&q!==employeeQuestion&&q!==contactQuestion)return false
+  if(q!==businessQuestion&&q!==recipientQuestion&&q!==employeeQuestion&&q!==contactQuestion)return false
   const reply=t.replace(/[,!.… ]+/gu,' ').trim()
     .replace(/^(?:(?:алл?о|здравствуйте|здравствуй|приветствую|добрый (?:день|вечер)|доброе утро|да|ну|конечно|пожалуйста) )+/u,'')
   if(/^(?:это я|я сама?|я этим занимаюсь|я отвечаю за продажи)$/u.test(reply))return true
@@ -77,6 +85,7 @@ export class RecipientCheck {
   private redirects=0
   private waiting=false
   private companyConfirmed=false
+  private sellsGrain=false
   get verified(){return this.seller}
 
   private transfer(){
@@ -89,7 +98,8 @@ export class RecipientCheck {
     if(++this.clarifications>2)return unresolved()
     const reason=purpose.test(norm(words))?'Мы закупаем зерновые и масличные. ':''
     if(!q&&!this.companyConfirmed&&!this.redirects)
-      return local('recipientCheck',reason+recipientQuestion)
+      return local('recipientCheck',reason+(mode==='company'?recipientQuestion:businessQuestion))
+    if(this.sellsGrain)return local('recipientRedirect',q===employeeQuestion?contactQuestion:employeeQuestion)
     const ask=q===sellerQuestion||q===recipientQuestion&&yes.test(norm(words))||
       !q&&mode==='company'&&this.companyConfirmed?employeeQuestion:sellerQuestion
     return local('recipientClarify',reason+ask)
@@ -102,8 +112,8 @@ export class RecipientCheck {
     if(decline)return decline
     const kind=classifyRecipient(words)
     const company=companyQuestion.test(q)||mode==='company'&&q==='Подскажите, это «[название скрыто]»?'
-    const denial=/^(?:нет[, ]+)?мы (?:вообще )?этим (?:вообще )?не занимаемся[.! ]*$/u.test(t)
-    if(kind==='wrong'||denial&&(q===sellerQuestion||q===stockQuestion)){
+    const denial=/^(?:нет[, ]+)?(?:мы )?(?:вообще )?(?:этим )?(?:вообще )?не занимаемся[.! ]*$/u.test(t)
+    if(kind==='wrong'||denial&&(q===businessQuestion||q===sellerQuestion||q===stockQuestion)){
       const sorry=voice==='eva'?'Извините, ошиблась номером.':'Извините, ошибся номером.'
       return local('recipientWrong',sorry+' Всего доброго!',true)
     }
@@ -136,7 +146,7 @@ export class RecipientCheck {
     const companyOnly=!crops.length&&/^(?:да[, .]+)?(?:это |мы )?(?:хозяйство|производители|фермеры|занимаемся)[.! ]*$/u.test(t)
     const offered=kind==='seller'&&!companyOnly||explicit
     const personal=personalContact(t,q)
-    const ready=!this.waiting&&q===employeeQuestion&&yes.test(t)
+    const ready=!this.waiting&&q===employeeQuestion&&acceptsDiscussion(t)
     if(offered||personal||ready){
       this.seller=true
       this.waiting=false
@@ -150,12 +160,17 @@ export class RecipientCheck {
       return local('recipientCheck',employeeQuestion)
     }
     if(q===transferQuestion&&yes.test(t))return this.transfer()
-    if(companyOnly||q===sellerQuestion&&yes.test(t)||company&&(yes.test(t)||/^(?:да[, ]+)?(?:это )?(?:(?:ооо|кфх|ао) )?«?\[название скрыто\]»?[.! ]*$/u.test(t)||
+    if(company&&(yes.test(t)||/^(?:да[, ]+)?(?:это )?(?:(?:ооо|кфх|ао) )?«?\[название скрыто\]»?[.! ]*$/u.test(t)||
       /^(?:все )?правильно (?:попали|позвонили|набрали)[.! ]*$/u.test(t))){
-      if(this.companyConfirmed&&++this.clarifications>2)return unresolved()
       this.companyConfirmed=true
+      return local('recipientCheck',businessQuestion)
+    }
+    if((q===businessQuestion||q===sellerQuestion)&&(yes.test(t)||companyOnly&&/занимаемся/u.test(t))){
+      this.sellsGrain=true
+      this.clarifications=0
       return local('recipientCheck',employeeQuestion)
     }
+    if(q===businessQuestion&&no.test(t))return local('recipientUnknown','Спасибо, до свидания!',true)
     if(q===stockQuestion||q===contactQuestion)return unresolved()
     if(q===transferQuestion)return no.test(t)?local('recipientRedirect',contactQuestion):unresolved()
     if(no.test(t)&&!company){

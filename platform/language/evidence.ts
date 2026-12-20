@@ -1,4 +1,6 @@
-import type { Fact, Call, ListeningSegment } from '../shared.ts'
+import { overlaps } from './turn-audio.ts'
+import { taxSignal } from './tax.ts'
+import type { Fact, Call, ListeningSegment, Result } from '../shared.ts'
 
 export const norm = (text: string) => text.toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, ' ').trim()
 
@@ -151,8 +153,12 @@ const revision=/(?:^| )(?:нет|вернее|точнее|забыл\p{L}*|ош
 const isMass=(s:string)=>tonne.test(s)||kilo.test(s)||otherMass.test(s)
 const money=(s:string)=>rouble.test(s)||currency.test(s)
 
+// In a price denominator the word «одну» specifies the unit, not a second
+// quantity. Preserve the original wording everywhere we quote the caller.
+export const rateUnits = (s:string) => s.replace(/(?<!\p{L})за\s+(?:одну|1)\s+(?=(?:тонну|т)(?!\p{L}))/giu, 'за ')
+
 export function tradeNumbers(text:string):TradeNumber[] {
-  const {words,shortened}=numericTokens(text)
+  const {words,shortened}=numericTokens(rateUnits(text))
   const out:TradeNumber[]=[]
   let last=-1, usedThrough=-1
   for(let i=0;i<words.length;i++){
@@ -210,8 +216,22 @@ export function tradeNumbers(text:string):TradeNumber[] {
   return out
 }
 
-type ReadingDifference={label:string,field:'quality'|'price'|'volume',ms:number,live:string,local:ListeningSegment}
+export type ReadingDifference={label:string,field:'quality'|'price'|'volume'|'vat',ms:number,live:string,local:ListeningSegment}
 const qualityTerm=/(?:протеин|влажност|клейковин|сорност|масличност|белок|белка|натур[аыуе](?!\p{L}))/u
+
+const qualityKey = (text: string) => {
+  const name = norm(text).match(qualityTerm)?.[0]
+  return name === 'белок' || name === 'белка' ? 'протеин' : name
+}
+
+// Two representations of the very same phrase. Never reconcile a late
+// correction, an abbreviated scale, a changed unit or a lost negation.
+export function sameReading(a: string, b: string) {
+  const normalize = (s: string) => numericText(s).replace(/[.! ]+$/u, '').trim()
+  const numbers = tradeNumbers(a)
+  return numbers.length > 0 && !numbers.some(n => n.shorthand || n.superseded || n.unit === 'incompatible') &&
+    normalize(a) === normalize(b) && JSON.stringify(numbers) === JSON.stringify(tradeNumbers(b))
+}
 
 // Local ASR often drops the pause before the next «за <товар> <сумма>».
 // Only disregard a punctuation artefact if the same next item occurs in
@@ -232,7 +252,9 @@ function missingPriceBoundary(text:string,live:string,n:TradeNumber,x:TradeNumbe
 // Two recognizers split a long utterance at different points. Only match
 // nearby caller speech with a numeric anchor. Never merge drafts into proof.
 export function compareReadings(call:Pick<Call,'transcript'|'transcriptState'|'analysis'|'metrics'>):ReadingDifference[]{
-  const second=[...call.transcriptState?.secondPass??[],...call.transcriptState?.focusedPass??[]].filter(s=>s.text)
+  const extra=call.transcriptState?.gigaPass?.filter(g=>call.transcript.some(l=>
+    l.speaker==='user'&&!l.source&&l.ms===g.ms))??[]
+  const second=[...call.transcriptState?.secondPass??[],...call.transcriptState?.focusedPass??[],...extra].filter(s=>s.text)
   if(!second?.length)return []
   const reviewed=call.transcriptState?.gaps.filter(g=>g.speaker==='user'&&g.reviewed)??[]
   const ends=new Map<number,number>()
@@ -242,7 +264,7 @@ export function compareReadings(call:Pick<Call,'transcript'|'transcriptState'|'a
       ends.set(span.ms,Math.max(ends.get(span.ms)??0,span.endMs))
   }
   const live=call.transcript.filter(l=>l.speaker==='user'&&!l.source)
-    .map(l=>({...l,end:ends.get(l.ms),numbers:tradeNumbers(l.text),term:norm(l.text).match(qualityTerm)?.[0]}))
+    .map(l=>({...l,end:ends.get(l.ms),numbers:tradeNumbers(l.text),term:qualityKey(l.text)}))
   const differences:ReadingDifference[]=[]
   const last=new Map<string,number>()
   for(const local of second){
@@ -251,11 +273,30 @@ export function compareReadings(call:Pick<Call,'transcript'|'transcriptState'|'a
     if(reviewed.some(g=>g.ms<=local.ms&&g.endMs>=local.endMs))continue
     const distance=(l:typeof live[number])=>l.end==null?Math.abs(l.ms-local.ms):
       Math.max(0,l.ms-local.endMs,local.ms-l.end)
-    const focused=call.transcriptState?.focusedPass?.includes(local)
-    const nearby=live.filter(l=>focused?l.ms===local.ms:l.end==null?l.ms<=local.endMs+500&&l.ms>=local.ms-7500:distance(l)<=350)
+    const focused=call.transcriptState?.focusedPass?.includes(local)||extra.some(g=>g===local)
+    // An utterance ending before a seller starts cannot veto that seller's
+    // next number. On legacy recordings a start time is only a lower bound.
+    const nearby=live.filter(l=>focused?l.ms===local.ms:
+      l.end==null?l.ms<local.endMs&&l.ms>=local.ms-7500:overlaps({ms:l.ms,endMs:l.end},local))
       .sort((a,b)=>distance(a)-distance(b)||Math.abs(a.ms-local.ms)-Math.abs(b.ms-local.ms))
-    const term=norm(local.text).match(qualityTerm)?.[0]
+    if(nearby.length===1&&nearby[0].end!=null){
+      const l=nearby[0]
+      const prev=call.transcript.findLast(x=>x.ms<l.ms&&x.source!=='local')
+      const asked=prev?.speaker==='assistant'&&/ндс/iu.test(prev.text)
+      const initial=taxSignal(l.text,asked), replay=taxSignal(local.text,asked)
+      if(initial!=null&&replay!=null&&initial!==replay&&!differences.some(d=>d.field==='vat'&&d.ms===l.ms))
+        differences.push({label:'Включение НДС',field:'vat',ms:l.ms,live:l.text,local})
+    }
+    const term=qualityKey(local.text)
     const secondary=tradeNumbers(local.text)
+    // A clipped unit can signal a conflicting quantity. It must not be
+    // sufficient to establish tonnes or to change the recorded amount.
+    if(focused&&nearby.length===1&&secondary.length===1&&secondary[0].role==='other'&&
+       /(?:^|\s)тон(?!\p{L})/u.test(norm(local.text))){
+      const l=nearby[0]
+      if(l.numbers.length===1&&l.numbers[0].unit==='t'&&l.numbers[0].value!==secondary[0].value)
+        differences.push({label:'Объём',field:'volume',ms:l.ms,live:l.text,local})
+    }
     // A bare amount is meaningful only in a price exchange and only when
     // both engines cover the same utterance. Do not compare dates or lot counts.
     const single=(ns:TradeNumber[])=>ns.length===1&&ns[0].role==='other'&&
@@ -266,7 +307,8 @@ export function compareReadings(call:Pick<Call,'transcript'|'transcriptState'|'a
       if(aligned.length===1&&single(l.numbers)&&!l.term&&secondary[0].value!==l.numbers[0].value){
         const prev=call.transcript.findLast(x=>x.ms<l.ms&&x.source!=='local')
         if(prev?.speaker==='assistant'&&/за тонну|рубл|цена|сумма/u.test(norm(prev.text)))
-          differences.push({label:'Цена',field:'price',ms:l.ms,live:l.text,local})
+          if(!differences.some(d=>d.field==='price'&&d.ms===l.ms&&sameReading(d.local.text,local.text)))
+            differences.push({label:'Цена',field:'price',ms:l.ms,live:l.text,local})
       }
     }
     for(const n of secondary){
@@ -291,5 +333,27 @@ export function compareReadings(call:Pick<Call,'transcript'|'transcriptState'|'a
       differences.push({label,field:quality?'quality':n.role==='price'?'price':'volume',ms:l.ms,live:excerpt?.quote??l.text,local})
     }
   }
-  return differences
+  return differences.filter((d,i)=>!differences.slice(0,i).some(other=>
+    d.ms===other.ms&&d.label===other.label&&sameReading(d.local.text,other.local.text)))
+}
+
+// Keep the earlier discrepancy visible. Only a later, separately quoted
+// seller answer can supersede it. Never reuse this as call permission.
+export function reconciliation(call: Pick<Call, 'transcript'|'transcriptState'|'analysis'|'metrics'>, result?: Result | null) {
+  const resolved: (ReadingDifference & { replacement: Fact })[] = []
+  const pending: ReadingDifference[] = []
+  for (const diff of compareReadings(call)) {
+    const matches = result?.items.flatMap(item => Object.values(item.fields)).filter(f => {
+      if (!f.audio || f.audio.supersedesMs !== diff.ms || f.ms == null || f.ms <= diff.ms ||
+          !f.quote || f.value == null || f.audio.ms !== f.ms) return false
+      if (diff.field === 'price' ? typeof f.value !== 'number' : diff.field !== 'vat' || typeof f.value !== 'string') return false
+      const state = call.transcriptState
+      const rows = f.audio.method === 'giga' ? state?.gigaPass : f.audio.method === 'context' ? state?.secondPass : state?.focusedPass
+      return rows?.some(r => r.ms === f.ms && r.endMs === f.audio?.endMs && r.text.trim()) &&
+        call.transcript.some(l => l.speaker === 'user' && l.ms === f.ms && !l.source && l.text.includes(f.quote!))
+    })
+    if (matches?.length === 1) resolved.push({ ...diff, replacement: matches[0] })
+    else pending.push(diff)
+  }
+  return { pending, resolved }
 }

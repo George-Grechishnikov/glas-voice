@@ -13,7 +13,13 @@ export function cropStem(s: string) {
 
 export function anchorPosition(text: string, anchor: string) {
   // Anchors contain only letters, digits and spaces from cropStem.
-  return text.search(new RegExp('(?<![\\p{L}\\p{N}])' + anchor.replaceAll(' ', '[^\\p{L}\\p{N}]+') + '(?:[ауыиеяюь]|ом|ем|ой)?(?![\\p{L}\\p{N}])', 'u'))
+  const direct = text.search(new RegExp('(?<![\\p{L}\\p{N}])' + anchor.replaceAll(' ', '[^\\p{L}\\p{N}]+') + '(?:[ауыиеяюь]|ом|ем|ой)?(?![\\p{L}\\p{N}])', 'u'))
+  if (direct >= 0) return direct
+  // Some crop names change their stem in oblique cases. Resolve only
+  // whole dictionary entries. Keep the original stem for historic item ids.
+  const [entry] = cropMentions(anchor)
+  if (entry?.word !== anchor) return -1
+  return cropMentions(text).find(c => c.id === entry.id)?.start ?? -1
 }
 
 // An extractor may omit a lot. Other crops actually named by the seller

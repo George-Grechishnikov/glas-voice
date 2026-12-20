@@ -3,11 +3,12 @@ import { copyTestServer } from './isolated-server.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'csv-parse/sync'
-import type {State,Call,Contact} from '../shared.ts'
+import type {State,Call,Contact,Item} from '../shared.ts'
 import { agro, id, now, validate, nextContact } from '../server/domain.ts'
 import { searchKB, validateKB } from '../server/tools-kb.ts'
 
@@ -193,6 +194,43 @@ test('PostgreSQL · черновик, две версии агропрофиля
         assert.deepEqual(stored.transcript,original.transcript)
         assert.deepEqual(person.result,stored.result)
         assert.ok(person.paused&&!person.scheduled)
+      })
+      // Execute the actual completion transaction against a disposable
+      // socket. No telephony implementation is present in the copied tree.
+      const owner=state.campaigns.find(c=>c.id===call.campaignId)!
+      const keys=new Map(cfg.fields.map(field=>[field.id,'field_'+id().slice(0,8)]))
+      const renamed=validate({...cfg,
+        fields:cfg.fields.map(f=>({...f,id:keys.get(f.id)!})),
+        rules:cfg.rules.map(r=>({...r,field:keys.get(r.field)!}))})
+      const projected:Call={...call,result:null,analysis:undefined,
+        schema:{...original.schema,fields:renamed.fields}}
+      const next=reviewAfterCall(renamed,projected)
+      assert.ok(projected.giga&&next.analysis.status==='completed'&&next.result.action==='manager_review')
+      Object.assign(projected,next)
+      const isolated:Store=await import(pathToFileURL(join(copy,'server','store.ts')).href)
+      assert.equal(isolated.pool.options.host,socket)
+      assert.equal(isolated.base,copy)
+      try{
+        const {completeCall}:typeof import('../server/call-completion.ts')=await import(
+          pathToFileURL(join(copy,'server','call-completion.ts')).href)
+        await isolated.write(async q=>{
+          await isolated.put('campaigns',{...owner,config:renamed,draft:renamed,paused:true},q)
+        })
+        await completeCall(projected,renamed,live,new AbortController().signal)
+      }finally{await isolated.pool.end()}
+      await load('read-renamed',async store=>{
+        const stored=await store.one('calls',call.id),person=await store.one('contacts',contact.id)
+        assert.ok(person.paused&&!person.scheduled&&!person.authorizedVersion)
+        assert.equal(person.result?.items.length,draft.result.items.length)
+        for(const row of draft.result.items){
+          for(const result of [stored.result,person.result]){
+            const record:Item|undefined=result?.items.find(i=>i.itemId===row.itemId)
+            assert.ok(record&&!('culture' in record.fields))
+            assert.ok(isDeepStrictEqual(row.amount,record.amount))
+            for(const [key,fact] of Object.entries(row.fields))
+              assert.ok(isDeepStrictEqual(record.fields[keys.get(key)!],fact))
+          }
+        }
       })
       assert.ok(before===JSON.stringify(original))
     })

@@ -12,11 +12,13 @@ os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                   HF_HUB_DISABLE_TELEMETRY="1")
 
 import numpy as np
-import mlx_whisper
+sys.path.append(str(Path(__file__).resolve().parent))
+import whisper_backend
 from scipy.signal import resample_poly
 
 RATE = 8000
 FRAME = RATE // 50  # 20 ms of G.711 decoded to PCM16
+MARGIN = FRAME * 6
 CREDITS = re.compile(
     r"\b(?:субтитр\w*|продолжение\s+следует|спасибо\s+за\s+просмотр|"
     r"подписывайтесь\s+на\s+канал|редактор\s+текста|subtitles?|thanks\s+for\s+watching)\b",
@@ -34,19 +36,28 @@ def speech_frames(pcm):
 
 
 def acoustic_hint(tracks, start, end):
-    """Review order only. Compare the incoming signal against actual playback.
+    """Flag ambiguous audio for review by comparing it to actual playback.
     Echo on softphones may be delayed, filtered or partly suppressed, so raw
     sample correlation and simultaneous playback alone are not sufficient.
     """
-    if start < 0 or end > len(tracks) or end - start < RATE * .24:
+    return channel_hint(tracks[:, 0], tracks[:, 1], start, end, scale=32768.)
+
+
+def quiet_energy(energy):
+    return np.max(energy) < 10 ** (-42 / 10) and np.mean(energy) < 10 ** (-48 / 10)
+
+
+def channel_hint(caller, playback, start, end, *, scale=1.):
+    """Same acoustic check on either raw PCM or unit-range channels."""
+    if start < 0 or end > min(len(caller), len(playback)) or end - start < RATE * .24:
         return
-    sample = tracks[start:end, 0].astype(np.float32) / 32768.
+    sample = caller[start:end].astype(np.float32) / scale
     # An absent packet is not quiet audio.
     if np.any(sample == 0):
         return
     frames = np.pad(sample, (0, -len(sample) % FRAME)).reshape(-1, FRAME)
     energy = np.mean(frames ** 2, axis=1)
-    if np.max(energy) < 10 ** (-42 / 10) and np.mean(energy) < 10 ** (-48 / 10):
+    if quiet_energy(energy):
         return 'quiet'
     if np.max(energy) > 10 ** (-21 / 10) or len(sample) > RATE*20:
         return
@@ -54,7 +65,7 @@ def acoustic_hint(tracks, start, end):
     if start < lag * hop:
         return
     near = np.lib.stride_tricks.sliding_window_view(sample, size)[::hop]
-    far = tracks[start-lag*hop:end, 1].astype(np.float32) / 32768.
+    far = playback[start-lag*hop:end].astype(np.float32) / scale
     ref = np.lib.stride_tricks.sliding_window_view(far, size)[::hop]
     level = np.mean(near * near, axis=1)
     playing = np.mean(ref * ref, axis=1)
@@ -138,6 +149,35 @@ def proposal(segments, duration, active):
     return text
 
 
+def quiet_window(tracks, start, end):
+    """Return original caller audio with room tone on both sides, or nothing."""
+    if start < MARGIN or end + MARGIN > len(tracks) or not RATE <= end - start <= 3 * RATE:
+        return
+    clip = tracks[start - MARGIN:end + MARGIN, 0].astype(np.float32) / 32768.
+    if np.any(clip == 0):
+        return
+    for edge in (clip[:MARGIN], clip[-MARGIN:]):
+        if not quiet_energy(np.mean(edge.reshape(-1, FRAME) ** 2, axis=1)):
+            return
+    return clip
+
+
+def retry_number(clip, model, active, original):
+    """One more alignment of the same words. Never select between different amounts."""
+    samples = resample_poly(clip, 2, 1).astype(np.float32)
+    segments = whisper_backend.transcribe(samples, model)['segments']
+    if len(segments) != 1 or segments[0]['text'].strip().casefold() != original.strip().casefold():
+        return
+    offset = MARGIN / RATE
+    duration = (len(clip) - 2 * MARGIN) / RATE
+    for word in segments[0].get('words', []):
+        if word['end'] <= offset or word['start'] >= offset + duration:
+            return
+        word['start'] = max(0., word['start'] - offset)
+        word['end'] = min(duration, word['end'] - offset)
+    return proposal(segments, duration, active)
+
+
 def recover(path, weights, requests):
     # Leave headroom for the caller's 45 s deadline. Unprocessed gaps
     # remain visible for review without losing earlier proposals.
@@ -153,11 +193,11 @@ def recover(path, weights, requests):
             raise ValueError('truncated recording')
         tracks = np.frombuffer(data, dtype='<i2').reshape(-1, 2)
     weights = weights.resolve(strict=True)
-    if not all((weights / name).is_file() for name in ('config.json', 'weights.safetensors')):
-        raise ValueError('missing local model')
+    whisper_backend.require_weights(weights)
     model = str(weights)
     rows = []
     acoustic = []
+    retries = []
     failed = False
     for i, req in enumerate(requests):
         if req.get('reviewed') or req['speaker'] not in ('user', 'assistant'):
@@ -170,6 +210,9 @@ def recover(path, weights, requests):
             hint = acoustic_hint(tracks, start, end)
             if hint:
                 acoustic.append({'index': i, 'hint': hint})
+                # Do not let a confident transcription of the assistant's
+                # echo become a caller draft. Keep the gap for inspection.
+                continue
         if end - start < RATE * .3:
             continue
         channel = 0 if req['speaker'] == 'user' else 1
@@ -188,10 +231,7 @@ def recover(path, weights, requests):
         # The lab captures 8 kHz per track. Decode only the missing time range.
         samples = resample_poly(pcm, 2, 1).astype(np.float32)
         try:
-            segments = mlx_whisper.transcribe(
-                samples, path_or_hf_repo=model, language='ru', temperature=0.,
-                word_timestamps=True, condition_on_previous_text=False, verbose=None,
-            )['segments']
+            segments = whisper_backend.transcribe(samples, model)['segments']
             text = proposal(segments, len(pcm) / RATE, active)
         except (ValueError, KeyError, TypeError, RuntimeError):
             # One decoder fault should not discard earlier suggestions.
@@ -199,6 +239,22 @@ def recover(path, weights, requests):
             continue
         if text:
             rows.append({'index': i, 'text': text})
+        elif (channel == 0 and req.get('reason') == 'empty_transcript' and
+              len(retries) < 3 and len(segments) == 1 and re.search(r'\d', segments[0]['text'])):
+            clip = quiet_window(tracks, start, end)
+            if clip is not None:
+                retries.append((i, clip, active, segments[0]['text']))
+    # Give every original window its first pass before spending spare time.
+    for i, clip, active, original in retries:
+        if time.monotonic() + 2 >= deadline:
+            break
+        try:
+            text = retry_number(clip, model, active, original)
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            continue
+        if text:
+            rows.append({'index': i, 'text': text})
+    rows.sort(key=lambda row: row['index'])
     return {'rows': rows, 'acoustic': acoustic, 'finished': not failed}
 
 

@@ -4,8 +4,9 @@ import { summarizeVoice, voiceSampleQuery } from '../voice-metrics.ts'
 import { asrStatus } from '../asr-worker.ts'
 import { gigaContextStatus } from '../giga-examples.ts'
 import type { FastifyInstance } from 'fastify'
+import type { ReviewJobs } from '../review-jobs.ts'
 
-export function registerSystem(app: FastifyInstance) {
+export function registerSystem(app: FastifyInstance, jobs: ReviewJobs) {
   // Process-local counters only. A health check never reads calls or opens
   // a connection to a speech provider, the PBX or a model server.
   app.get('/api/health', async (_req, reply) => {
@@ -24,6 +25,10 @@ export function registerSystem(app: FastifyInstance) {
     }
   })
 
-  app.get('/api/state', state)
+  app.get('/api/state', async () => {
+    const snapshot = await state()
+    jobs.annotate(snapshot.calls)
+    return snapshot
+  })
   app.get('/api/phone', () => status(true))
 }

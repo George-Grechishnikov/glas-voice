@@ -5,6 +5,7 @@ import { scanQueue } from './follow-up.ts'
 import type { Call, Contact, State, PhoneStatus } from '../shared.ts'
 import { voiceProblem } from '../shared.ts'
 import { runCall } from './call-session.ts'
+import { t2Enabled } from './t2-line.ts'
 import { destination, validateLaunch, reserveCall, type CallRequest, type Launch } from './call-reservation.ts'
 
 export { destination } from './call-reservation.ts'
@@ -15,6 +16,7 @@ export { transcriptionHints } from './call-session.ts'
 let active: { call: Call, abort: AbortController } | undefined
 let starting: Launch | undefined
 let draining = false
+const callsDisabled = process.env.GLAS_DISABLE_CALLS === '1'
 const statusTtlMs = 4_500
 let phone: PhoneStatus | undefined
 let until = 0
@@ -23,6 +25,12 @@ let checking: Promise<PhoneStatus> | undefined
 // Share the same probe across polling clients. An explicit refresh bypasses
 // the cache but does not open another AMI connection while a probe is running.
 export async function status(refresh = false): Promise<PhoneStatus> {
+  if (callsDisabled) {
+    return {
+      online: false, registered: false, busy: false, callerIds: [], extension: '',
+      detail: 'Звонки на этом сервере отключены', ...voiceStatus()
+    }
+  }
   if (checking) return checking
   if (!refresh && phone && Date.now() < until) return phone
 
@@ -48,6 +56,7 @@ export async function state(): Promise<State> {
   // Results and the next contact plan are committed together. Keep the
   // previous snapshot until then instead of exposing half of that update.
   if (index >= 0 && live && !live.ended) calls[index] = structuredClone(live)
+  if (index >= 0 && live?.ended && live.analysisProgress) calls[index].analysisProgress = { ...live.analysisProgress }
   calls.sort((a, b) => Date.parse(b.started) - Date.parse(a.started))
   return { ...snapshot, phone: p, active: index >= 0 && live ? live.id : null }
 }
@@ -59,11 +68,19 @@ export function drainDialer() {
 export function stop(callId: string) {
   if (starting?.id === callId) { starting.abort.abort(); return }
   ensure(active?.call.id === callId, 'Активного звонка нет', 409)
-  active.abort.abort()
+  stopMedia(active.call, active.abort)
+}
+
+// A stale browser may still show the hangup button after the PBX ended
+// the conversation. Never pass that command on to the analysis worker.
+export function stopMedia(call: Pick<Call, 'ended' | 'analysisProgress'>, abort: AbortController) {
+  ensure(!call.ended && !call.analysisProgress, 'Разговор уже завершён. Разбор записи продолжается.', 409)
+  abort.abort()
 }
 export function current() { return active?.call.id ?? starting?.id }
 
 export async function startCall(input: CallRequest) {
+  ensure(!callsDisabled, 'Звонки на этом сервере отключены', 403)
   validateLaunch(input)
   // Reserve synchronously, before the status check or the transaction yields.
   // This also lets shutdown cancel a pending request before AMI origination.
@@ -91,7 +108,7 @@ export async function startCall(input: CallRequest) {
 
 let scanning = false
 export async function tick() {
-  if (draining || active || starting || scanning) return
+  if (callsDisabled || t2Enabled || draining || active || starting || scanning) return
   scanning = true
   try {
     const { rows } = await pool.query<{ doc: Contact }>(`

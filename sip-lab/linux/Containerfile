@@ -1,0 +1,6 @@
+# Build in a private directory with the verified Alpine rootfs beside this file.
+FROM scratch
+ADD alpine-minirootfs-3.25.1-x86_64.tar.gz /
+RUN apk add --no-cache --no-scripts asterisk asterisk-sample-config asterisk-srtp wireguard-tools-wg iproute2-minimal socat \
+    && test -f /usr/lib/asterisk/modules/chan_websocket.so \
+    && /usr/sbin/asterisk -V && wg --version && apk info -v > /var/lib/glas-versions

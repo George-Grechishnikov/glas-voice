@@ -2,6 +2,9 @@ import {maleVoice,type CampaignVoice} from '../shared.ts'
 import {norm,numericText,tradeNumbers} from './analysis-language.ts'
 import {cropIds,type Spoken} from './conversation-patterns.ts'
 import {colloquialRubles} from './offer-amount.ts'
+import {currencyCompletion} from './currency-reply.ts'
+import {asksInclusion} from '../language/tax.ts'
+import {rateUnits} from '../language/evidence.ts'
 
 const request=/(?:цен[ауеы]|стоимость|сколько|почем|сумм|рубл|₽)/u
 const perTonne=/(?:за|на) тонну(?!\p{L})|\/т(?!\p{L})/u
@@ -124,21 +127,41 @@ function clarifyAmount(prior:readonly Spoken[],t:string,q:string):PriceStep|unde
   return {repair:checks.at(-1)?.text===candidate?amountOnly:candidate}
 }
 
+// The seller may repeat the exact amount after a VAT question. A disputed
+// ASR answer is absent from dialogue history, leaving two adjacent prompts.
+// Keep the unit only across this short exchange, never across offers.
+function repeatsRate(prior:readonly Spoken[],text:string){
+  if(!amountWords.test(numericText(text.replace(/[.!]+$/u,''))))return false
+  const at=prior.findLastIndex(line=>line.speaker==='user')
+  const prompts=prior.slice(at+1)
+  if(at<0||!prompts.length||prompts.length>2||!prompts.every(line=>asksInclusion(line.text)))return false
+  const original=rateUnits(norm(prior[at].text))
+  if(!amountWords.test(numericText(original.replace(/[.!]+$/u,'')))||ambiguousLot(prior,''))return false
+  const before=tradeNumbers(original),after=tradeNumbers(text)
+  return before.length===1&&after.length===1&&before[0].unit==='RUB/t'&&after[0].unit==='missing'&&
+    after[0].currency==='RUB'&&!before[0].shorthand&&!after[0].shorthand&&
+    before[0].value>0&&before[0].value===after[0].value
+}
+
 // Conversation policy only. The CRM checks its own evidence independently.
 // A verbal yes is unnecessary for a seller's explicit, unconverted rate.
 export function priceStep(move:string,history:readonly Spoken[],words:string,question:string,voice:CampaignVoice):PriceStep|undefined{
   if(!priceMoves.includes(move))return
-  const t=norm(words)
+  const t=rateUnits(norm(words))
   const end=history.at(-1)
-  const prior=end?.speaker==='user'&&norm(end.text)===t?history.slice(0,-1):history
+  const includesAnswer=end?.speaker==='user'&&norm(end.text)===norm(words)
+  const prior=includesAnswer?history.slice(0,-1):history
   const last=prior.findLast(l=>l.speaker==='assistant')
-  const prompt=norm(last?.text??question)
+  const prompt=rateUnits(norm(last?.text??question))
+  if(asksInclusion(prompt)&&repeatsRate(prior,t))return {move:'askTax',basis:'tonne'}
+  if(includesAnswer&&currencyCompletion(history,history.length-1)&&
+      !ambiguousLot(prior,norm(history.at(-4)!.text)))return {move:'askTax',basis:'tonne'}
   const abbreviated=knownAmount(prior,t,prompt)??clarifyAmount(prior,t,prompt)
   if(abbreviated)return abbreviated
   if(!t||/[?;…]|(?<!\p{L})(?:если|около|примерно|вроде|между|от|до|возможно|наверное|либо|или|кажется|не знаю|не помню)(?!\p{L})/u.test(t)||
      excluded.test(t)||/в месяц|в год|за всю|за весь|по памяти|не отдам|не продам|не прода|не хочу|не буду|не готов/u.test(t))return
   // LastSpokenQuestion can be stale after a request ending with a period.
-  const q=norm(last?.text??question).split(/(?<=[.!?])\s+/u).at(-1)??''
+  const q=prompt.split(/(?<=[.!?])\s+/u).at(-1)??''
   // The actual last utterance may be an imperative followed by an aside.
   // Limit scope to its price clause. Never infer a unit from an older question.
   const priceClause=q.split(/[,;]? (?:с учет|учитывая|раз |пока |поскольку )/u)[0]

@@ -4,11 +4,15 @@ import { ensure, ensureVoice, ensureSpeechkit, ensureGiga, contact, now, inWindo
 import { callRoute, dueAppointment, dueGigaRetry } from './follow-up.ts'
 import type { Call, Contact, Campaign, PhoneStatus, CampaignVoice } from '../shared.ts'
 import { isCampaignVoice } from '../shared.ts'
+import { readT2Grant, sameGrant, type T2Grant } from './t2-line.ts'
+import { gigaContextStatus } from './giga-examples.ts'
+import { styleAvailable } from './live-conversation.ts'
 
 export const destination = 'sip:labuser'
 
 export type Launch = { id: string, abort: AbortController }
 export type CallRequest = {
+  transport?: 't2'
   campaignId: string
   request: string
   version: number
@@ -26,6 +30,7 @@ export type CallRequest = {
 })
 
 export type ReservedCall = {
+  t2?: T2Grant
   call: Call
   campaign: Campaign
   person: Contact
@@ -34,6 +39,9 @@ export type ReservedCall = {
 }
 
 export function validateLaunch(input: CallRequest) {
+  ensure(!input.transport || input.transport === 't2' && input.kind === 'once' && input.gigaVoice === 'omni' &&
+    input.speechkit && !input.yandexOnly && !input.yandexAnalysis && !input.retryOptIn && !input.callbackOptIn,
+    'Для Т2 доступен только один звонок Гласа через SpeechKit и GigaChat Pro.', 409)
   if (input.kind === 'due') return
   const { kind, speechkit, yandexOnly, yandexAnalysis, gigaVoice, callbackOptIn, retryOptIn } = input
   ensure(!retryOptIn || kind === 'auto' && isCampaignVoice(gigaVoice), 'Нужно отдельное разрешение на серию звонков с выбранным голосом.')
@@ -92,19 +100,27 @@ async function scheduledRoute(q: PoolClient, c: Campaign, person: Contact | unde
 // SIP operations must stay outside this transaction.
 export async function reserveCall(input: CallRequest, launch: Launch, line: PhoneStatus): Promise<ReservedCall> {
   const { kind, request, campaignId, version } = input
+  ensure(input.transport === line.transport, 'Изменилась телефонная линия. Обновите страницу.', 409)
+  const t2 = input.transport === 't2' ? readT2Grant() : undefined
+  if (input.transport) {
+    ensure(t2 && t2.campaignId === campaignId && t2.version === version, 'Нет разрешения Т2 для этой версии кампании.', 409)
+  }
+  const target = t2?.target ?? destination
   const yandexOnly = kind !== 'due' && input.yandexOnly
   const yandexAnalysis = kind !== 'due' && input.yandexAnalysis
   ensure(!launch.abort.signal.aborted, 'Вызов отменён', 409)
   return write(async q => {
     const c = await one('campaigns', campaignId, q)
     ensure(c.version === version && c.version > 0, 'Обновите опубликованную версию', 409)
-    ensure(line.online && line.registered && !line.busy && line.extension === 'labuser', 'Откройте Zoiper на iPhone в сети стенда. Линия должна быть свободна.', 409)
+    ensure(line.online && line.registered && !line.busy && line.extension === 'labuser', t2 ? line.detail : 'Откройте Zoiper на iPhone в сети стенда. Линия должна быть свободна.', 409)
+    if (t2) ensure(styleAvailable(c.config) && gigaContextStatus().indexedDialogs === 100,
+      'Не удалось подключить 100 диалогов к этой кампании.', 409)
     // A pause may have committed between tick's scan and the SIP health check.
     // Recheck under the same advisory transaction lock as POST /pause.
     if (kind === 'due' || input.retryOptIn) ensure(!c.paused, 'Кампания на паузе. Автоматический повтор отложен.', 409)
     ensure(line.callerIds.includes(c.config.phone.callerId), 'Исходящая линия недоступна')
-    let person = await campaignContact(campaignId, destination, q)
-    ensure(!await blockedNumber(destination, q), 'Номер в базе отказов. Дозвон запрещён.', 409)
+    let person = await campaignContact(campaignId, target, q)
+    ensure(!await blockedNumber(target, q), 'Номер в базе отказов. Дозвон запрещён.', 409)
     ensure(kind === 'once' || !person?.result?.conversationDeclined, 'Собеседник завершил разговор. Автоповтор на паузе до решения менеджера.', 409)
     const { speechkit, gigaVoice, retryOptIn, callbackOptIn } = kind === 'due'
       ? await scheduledRoute(q, c, person, request)
@@ -119,13 +135,13 @@ export async function reserveCall(input: CallRequest, launch: Launch, line: Phon
       throw new Problem('На эту линию уже назначен автоповтор. Дождитесь его или отмените план в разделе «Телефония».', 409)
     }
     if (kind !== 'once') ensure(inWindow(c.config, new Date()), 'Сейчас вне рабочего окна')
-    if (!person) person = contact(c.id, '', destination)
+    if (!person) person = contact(c.id, '', target)
     // A technical failure must not hide the last actual conversation.
     const previous = (await q.query<{doc: Call}>(`select doc from calls where doc->>'contactId'=$1
     and doc->>'status'='answered' and doc->>'ended' is not null
     and jsonb_array_length(doc->'transcript')>0 order by created desc limit 1`, [person.id])).rows[0]?.doc
     const call: Call = {
-      id: launch.id, campaignId, version: c.version, contactId: person.id, company: person.company, phone: destination,
+      id: launch.id, campaignId, version: c.version, contactId: person.id, company: person.company, phone: target,
       ...(gigaVoice ? { giga: true, ...(speechkit ? { gigaSpeechkit: true } : {}) } : {}),
       ...(callbackOptIn ? { callbackOptIn: true } : {}),
       ...(retryOptIn ? { retryOptIn: true } : {}),
@@ -135,7 +151,7 @@ export async function reserveCall(input: CallRequest, launch: Launch, line: Phon
       ...(yandexAnalysis ? { yandexAnalysis: true } : {}),
       schema: { fields: c.config.fields, stages: c.config.stages, timezone: c.config.phone.timezone },
       started: now(), ended: null, durationMs: 0, recording: false, transcript: [], status: 'dialing',
-      tools: [], metrics: {}, result: null, source: 'platform', profile: effective.phone.voice
+      tools: [], metrics: t2 ? { transport: 't2' } : {}, result: null, source: 'platform', profile: effective.phone.voice
     }
     const accepted = await q.query('insert into requests values ($1,$2) on conflict do nothing', [request, call.id])
     ensure(accepted.rowCount, 'Попытка уже обработана', 409)
@@ -154,12 +170,15 @@ export async function reserveCall(input: CallRequest, launch: Launch, line: Phon
     await put('contacts', person, q)
     await put('calls', call, q)
     ensure(!launch.abort.signal.aborted, 'Вызов отменён', 409)
-    return { call, campaign: { ...c, config: effective }, person, previous, speechkit }
+    return { call, campaign: { ...c, config: effective }, person, previous, speechkit, t2 }
   })
 }
 
-export function stillAuthorized({ call, campaign, person }: ReservedCall, signal: AbortSignal) {
+export function stillAuthorized({ call, campaign, person, t2 }: ReservedCall, signal: AbortSignal) {
   if (signal.aborted) return false
+  if (t2 && !sameGrant(t2, readT2Grant())) return false
+  const target = t2?.target ?? destination
+  if (target !== call.phone) return false
   const config = campaign.config
   // The user can stop, pause, re-plan or publish during local synthesis setup.
   // Recheck the committed version and consent before the PBX gets an originate.
@@ -167,9 +186,9 @@ export function stillAuthorized({ call, campaign, person }: ReservedCall, signal
     const current = await one('campaigns', campaign.id, q)
     if (current.version !== call.version) return false
     if (call.callbackScheduled && Date.now() >= Date.parse(call.callbackScheduled) + 60_000) return false
-    if (await blockedNumber(destination, q)) return false
+    if (await blockedNumber(target, q)) return false
     const live = await one('contacts', person.id, q)
-    if (live.campaignId !== campaign.id || live.phone !== destination || live.lastCallId !== call.id ||
+    if (live.campaignId !== campaign.id || live.phone !== target || live.lastCallId !== call.id ||
       live.paused !== person.paused || live.scheduled !== person.scheduled ||
       live.authorizedVersion !== person.authorizedVersion) return false
     if (call.retryOptIn && (live.paused || live.planOverride || live.authorizedVersion !== call.version ||

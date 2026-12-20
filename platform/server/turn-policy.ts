@@ -6,7 +6,7 @@ type Context=ReturnType<typeof describe>
 type Target='offer'|'place'|'volume'|'quality'|'price'|'tax'
 const question:Record<Target,string>={
   offer:'Что сейчас продаёте?',place:'А откуда забирать?',volume:'Сколько тонн на продажу?',
-  quality:'А что по качеству?',price:'Сколько хотите за тонну с места?',tax:'А НДС в эту сумму входит?'
+  quality:'А что по качеству?',price:'Сколько рублей хотите за тонну с места?',tax:'А НДС в эту сумму входит?'
 }
 const measure=/в чем|чего|чем (?:измер|счит)|единиц|что (?:значит|имеете в виду|за|именно|это)|это (?:про )?что/u
 const product=/прода(?:ете|ть|жу)|в наличии|на продаж|культур|какое зерно|что (?:у вас )?есть/u
@@ -157,7 +157,7 @@ export function checkReply(ctx:Context,move:string,target:Target|undefined,words
     if(automationQuestion(words)){
       if(wrongName||!/автоматическ|голосовой (?:ии|помощник)|робот/u.test(s)||!/агроцентр/u.test(s)||
          /(?:не|нет) .*?(?:робот|автомат|бот|ии)|человек/u.test(s)||ask||claimed)
-        return reject('identity','Да, это автоматический звонок из «Агроцентр».')
+        return reject('identity','Да, это автоматический звонок из компании «Агроцентр».')
     }else if(wrongName||!s.includes(norm(name))||ask||claimed)return reject('identity',name+', отдел закупок «Агроцентр».')
     return
   }

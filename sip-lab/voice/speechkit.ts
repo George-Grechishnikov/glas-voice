@@ -1,20 +1,28 @@
 import {spawn} from 'node:child_process'
 import {existsSync, lstatSync} from 'node:fs'
-import {join} from 'node:path'
+import {isAbsolute,join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {pcma} from './pcma.ts'
 import {SttRescue,type LocalTranscript,type Standby} from './stt-rescue.ts'
 import type {SpeakerFocus} from './speaker-focus.ts'
 
 const runtime=join(import.meta.dirname,'../.runtime')
+// A Linux release may keep its private data outside the code directory.
+// The launcher and Python must check exactly the same non-symlink parent.
+const secrets=process.env.GLAS_SPEECHKIT_DIR||runtime
+if(!isAbsolute(secrets))throw Error('speechkit_directory')
 const python=join(runtime,'stt-venv/bin/python')
 const worker=join(import.meta.dirname,'speechkit_stream.py')
 
 // Availability is a local check. A dashboard refresh cannot start an RPC.
 export function speechkitConfigured(){
-  const cfg=lstatSync(join(runtime,'speechkit-stt.json'),{throwIfNoEntry:false})
-  return !!cfg&&cfg.isFile()&&cfg.nlink===1&&cfg.uid===process.getuid?.()&&!(cfg.mode&0o077)&&
-    cfg.size>40&&cfg.size<1024&&existsSync(python)&&existsSync(worker)
+  try{
+    const dir=lstatSync(secrets)
+    if(!dir.isDirectory()||dir.uid!==process.getuid?.()||dir.mode&0o077)return false
+    const cfg=lstatSync(join(secrets,'speechkit-stt.json'))
+    return cfg.isFile()&&cfg.nlink===1&&cfg.uid===process.getuid?.()&&!(cfg.mode&0o077)&&
+      cfg.size>40&&cfg.size<1024&&existsSync(python)&&existsSync(worker)
+  }catch{return false}
 }
 
 const frame=160, packet=frame*2
@@ -134,7 +142,7 @@ function launchWorker(){
     stdio:['pipe','pipe','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'en_US.UTF-8',
       // On this Mac gRPC's bundled DNS resolver stalled before opening TLS.
       // Use the system resolver only for this process, before importing grpc.
-      GRPC_DNS_RESOLVER:'native'}
+      GLAS_SPEECHKIT_DIR:secrets,GRPC_DNS_RESOLVER:'native'}
   })
 }
 type PendingFinal={
@@ -298,11 +306,18 @@ export class SpeechKit implements SttPort {
     const standby=this.rescue?.available
     const fast=this.rescue?.eager
     const choiceMs=fast?fastChoiceMs:standbyTimeoutMs
+    let emptyPreview:LocalTranscript|undefined
     const expire=()=>{
       if(this.queue.get(id)===item&&!item.recovered)this.fail('stt_final_timeout')
     }
     const recover=(result:LocalTranscript)=>{
-      if(this.queue.get(id)!==item||item.recovered||!result.text)return
+      if(this.queue.get(id)!==item||item.recovered)return
+      if(!result.text){
+        // An empty preview isn't a positive recognition. Give SpeechKit
+        // the full turn budget before releasing this span as a gap.
+        if(fast)emptyPreview=result
+        return
+      }
       item.candidate=result
       this.releaseReady()
     }
@@ -317,8 +332,16 @@ export class SpeechKit implements SttPort {
     const deadline=()=>{
       // A stalled preview may still resolve as a worker failure. Never
       // retire the only working transport on the shorter local budget.
-      if(!this.rescue?.available||fast&&this.rescue.pendingPreview){
+      // On hangup there is no more dialogue to delay. The 4500 ms cloud
+      // deadline still fits inside the campaign's 5000 ms drain window.
+      const waitingForLocal=fast&&!emptyPreview&&this.rescue?.pendingPreview
+      if(!this.rescue?.available||waitingForLocal||(this.ending&&emptyPreview)){
         item.timeout=setTimeout(expire,cloudOnlyTimeoutMs-finalBudgetMs)
+      }else if(emptyPreview){
+        // Silence or a weak noise must not retire the stream for every
+        // subsequent turn. Keep the ordered ACK and watchdog active.
+        item.candidate=emptyPreview
+        this.releaseReady()
       }else expire()
     }
     const item:PendingFinal={

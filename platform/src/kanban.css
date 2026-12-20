@@ -26,6 +26,9 @@
 .kb-lots,.kb-plan strong{font-size:13px}
 .kb-lots span:first-letter{text-transform:uppercase}
 .kb-lots span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.kb-quote {display:flex;justify-content:space-between;align-items:baseline;gap:3px 8px;flex-wrap:wrap}
+.kb-quote span:last-child {font-variant-numeric:tabular-nums;font-weight:560;color:#292821;overflow-wrap:break-word}
+.kb-quote span[data-check=true] {color:#924410;font-size:12px}
 .kb-plan{border-top:1px solid #eeede9;padding-top:10px;color:#67655e;font-variant-numeric:tabular-nums}
 .kb-plan strong{display:flex;align-items:center;gap:5px;color:#282721;font-weight:600}
 .kb-plan[data-status=blocked] strong{color:#ab3026}

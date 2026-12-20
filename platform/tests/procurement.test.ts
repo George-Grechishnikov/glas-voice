@@ -173,7 +173,7 @@ test('Агроцентр · краткая инструкция сохраняе
   for(const stage of profile.stages)assert.ok(s.includes(stage.label))
   assert.ok(s.length<instructions(profile,undefined).length)
   const notice=procurementOpening(profile)??''
-  assert.match(notice,/отдела закупок.*Агроцентр.*Разговор записывается\. С кем у вас можно обсудить продажу зерна\?$/)
+  assert.match(notice,/отдела закупок.*Агроцентр.*Разговор записывается\. Подскажите, вы занимаетесь продажей зерна\?$/)
   assert.doesNotMatch(notice,/робот|автоматическ|бот|человек/iu)
   assert.equal(procurementOpening({...profile,manager:''}),undefined)
 })

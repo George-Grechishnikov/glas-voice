@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import type { Config, ToolLog, RestTool, Call, Fact } from '../shared.ts'
+import { hasProvisionalFacts } from '../shared.ts'
 import { fetchTool, publicData, sensitive, ToolError } from './tools-http.ts'
 import { confirmation, refreshFor, schema } from './tools-schema.ts'
 import { searchKB } from './tools-kb.ts'
@@ -154,7 +155,7 @@ function values(fields:Record<string,Fact>) {
 }
 
 export async function executeAfter(pool:Pool,config:Config,call:Call):Promise<ToolLog[]> {
-  if (!call.ended) return []
+  if (!call.ended || call.result && hasProvisionalFacts(call.result)) return []
   const {id,campaignId,version,contactId,status,durationMs,result}=call
   const data:Args={id,campaignId,version,contactId,status,durationMs,result:result && {
     stageId:result.stageId,action:result.action,refusal:result.refusal,callbackAt:result.callbackAt,

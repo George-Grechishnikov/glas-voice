@@ -1,0 +1,105 @@
+.field-edit .field-settings {
+  min-width: 0;
+  margin-top: -6px;
+  container-type: inline-size;
+}
+.field-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 540;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.field-settings summary::-webkit-details-marker { display: none }
+.field-settings summary:hover, .field-settings details[open] summary { color: var(--ink) }
+.field-settings details[open] summary svg { transform: rotate(90deg) }
+.field-settings .field-binding {
+  font-weight: 430;
+  margin-left: 5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.field-settings details[open] .field-binding { white-space: normal; overflow-wrap: anywhere }
+.field-settings summary > :is(svg, span:first-of-type) { flex-shrink: 0 }
+.field-settings .field-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 14px;
+  padding: 14px;
+  margin-top: 4px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.field-settings .field-options :is(input, select) { min-width: 0; width: 100% }
+.field-settings .field-warning { font-size: 13px; color: #963e34; margin-top: 3px }
+.builder .script-pane > .hint.script-compatibility { display: flex }
+.fields-editor .fields-toolbar {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.fields-toolbar .tabs { align-self: center }
+.fields-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 220px;
+  max-width: 325px;
+}
+.fields-search > svg { position: absolute; left: 13px; color: var(--muted); pointer-events: none }
+.fields-search input[type=search] { padding: 9px 36px; font-size: 14px }
+.fields-search input::-webkit-search-cancel-button { display: none }
+.fields-search button {
+  position: absolute;
+  right: 3px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.fields-editor .fields-found { font-size: 13px; color: var(--muted); margin: -5px 0 }
+.fields-editor .field-edit { grid-template-columns: minmax(0, 1fr) minmax(150px, 26%) auto 34px }
+.fields-editor .field-edit textarea.field-label, .stage-edit textarea {
+  field-sizing: content;
+  min-height: 46px;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+@supports (field-sizing: content) {
+  .field-edit textarea.field-label, .stage-edit textarea { resize: none }
+}
+.script-pane .instructions { display: grid; gap: 8px; min-width: 0 }
+.instructions label { font-size: 14px; font-weight: 550 }
+.instructions small { font-size: 12px; color: var(--muted); white-space: nowrap }
+.instructions textarea[data-full=false] { max-height: min(52vh, 420px); min-height: 180px }
+.instructions .journal-link { justify-self: start; font-size: 14px; color: var(--accent); min-height: 32px }
+@media (max-width: 760px) {
+  .fields-editor .field-edit { grid-template-columns: minmax(0, 1fr) auto 34px; gap: 8px }
+  .fields-editor .field-edit .field-label { grid-column: 1 / -1; font-weight: 520 }
+  .fields-editor .field-edit > select { padding: 10px 8px }
+  .fields-editor .field-edit .check { align-items: center; gap: 6px; min-height: 42px }
+  .fields-editor .fields-search { max-width: none }
+  .fields-search input[type=search] { font-size: 16px }
+  .fields-editor .field-edit .field-settings { margin-top: -3px }
+}
+@media (max-width: 600px) {
+  .editor .fields-editor .block-head { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px }
+  .fields-editor .block-head > div { display: contents }
+  .fields-editor .block-head p { grid-column: 1 / -1; grid-row: 2 }
+  .fields-toolbar .tabs { width: 100%; flex-wrap: nowrap }
+  .fields-toolbar .tabs button { flex: 1 1 auto; padding: 9px 5px }
+  .stage-edit .row:has(> .stage-label) { display: grid; grid-template-columns: 1fr auto }
+  .stage-edit .stage-label { grid-column: 1 / -1; grid-row: 2 }
+}
+@container (max-width: 560px) {
+  .field-settings .field-options { grid-template-columns: minmax(0, 1fr) }
+  .field-settings summary { min-height: 36px }
+}

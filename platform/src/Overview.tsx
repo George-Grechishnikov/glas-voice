@@ -26,16 +26,17 @@ export function Overview(p:Props){
  const logs=(id:string)=>callBuckets?callBuckets.get(id)??[]:s.calls.filter(a=>a.campaignId===id)
  const contacts=forCampaign(c.id),calls=logs(c.id)
  const {review,tried,spoken,items,label,running,live,scheduled}=activity(c,contacts,calls,s.active)
- const blocked=blockedLine(s.contacts,s.calls)
+ const t2=s.phone.transport==='t2'
+ const blocked=!t2&&blockedLine(s.contacts,s.calls)
  const config=c.version?c.config:c.draft
  const voiceWarning=voiceProblem(config.phone.voice,s.phone)
  const localOnly=contacts.every(p=>p.phone==='sip:labuser')
- const anyScheduled=scheduled.length>0
+ const anyScheduled=!t2&&scheduled.length>0
  const regular=calls.filter(a=>a.source==='platform')
  const recent=regular.length?regular:calls
  const desc=contacts.length?tried+' из '+contacts.length:'Нет контактов'
- const runningHere=running&&!c.paused
- const launchLabel=runningHere?'Пауза':!c.version?'Настроить':c.paused&&anyScheduled?'Продолжить':live?'Идёт звонок':tried?'Новый запуск':'Запустить'
+ const runningHere=!t2&&running&&!c.paused
+ const launchLabel=runningHere?'Пауза':!c.version?'Настроить':live?.analysisProgress?'Идёт анализ':c.paused&&anyScheduled?'Продолжить':live?'Идёт звонок':t2?'Тестовый звонок':tried?'Новый запуск':'Запустить'
  return <section className="overview">
   <div className="page-title"><h1>Кампании</h1>
    <button className="btn primary create-campaign" onClick={p.create}><Plus/><span>Создать<span className="full-label"> кампанию</span></span></button>
@@ -78,10 +79,11 @@ export function Overview(p:Props){
     <button onClick={()=>p.results('table')}><span>Позиции</span><strong>{items}</strong></button>
 
    </div>
-   {live&&c.paused?<p className="project-caption">Разговор продолжается. Новые попытки на паузе.</p>:
+   {live&&c.paused?<p className="project-caption">{live.analysisProgress?'Идёт анализ звонка.':'Разговор продолжается.'} Новые попытки на паузе.</p>:
    blocked?<p className="project-caption">На внутренней линии зафиксирован отказ. Дозвон запрещён.</p>:
    voiceWarning&&anyScheduled&&!c.paused&&!live?<p className="project-caption">{voiceWarning}</p>:
    anyScheduled?<p className="project-caption">{c.paused?'На паузе':Date.parse(scheduled[0].scheduled!)<=Date.now()?'Ожидает линии и рабочего окна с':'Следующая попытка'} · {pretty(scheduled[0].scheduled!,config.phone.timezone)}</p>:
+   t2?<p className="project-caption">Т2 · только один разрешённый номер, без повторов.</p>:
    contacts.length>0&&<p className="project-caption">{localOnly?'Учтена только внутренняя SIP-линия.':'Набор внешних номеров отключён.'}</p>}
   </section>
   <div className="overview-links">
@@ -91,7 +93,7 @@ export function Overview(p:Props){
   {calls.length>0&&<section className="recent-calls">
     <div><h2>{!regular.length?'Проверки связи':'Последние звонки'}</h2><button onClick={()=>p.history()}>Весь журнал <ArrowUpRight size={15}/></button></div>
     {recent.slice(0,3).map(a=><button className="recent-entry" key={a.id} onClick={()=>p.openCall(a.id)}>
-      <PhoneOutgoing size={16}/><b>{logName(a)}</b><span>{a.source==='sip-lab'?'SIP-стенд':phases[a.status]}</span><time>{pretty(a.started,config.phone.timezone)}</time><span>{a.durationMs?duration(a.durationMs):phases[a.status]}</span><ChevronRight size={16}/>
+      <PhoneOutgoing size={16}/><b>{logName(a)}</b><span>{a.source==='sip-lab'?'SIP-стенд':a.analysisProgress?'Идёт анализ':phases[a.status]}</span><time>{pretty(a.started,config.phone.timezone)}</time><span>{a.durationMs?duration(a.durationMs):phases[a.status]}</span><ChevronRight size={16}/>
     </button>)}
   </section>}
   </>}

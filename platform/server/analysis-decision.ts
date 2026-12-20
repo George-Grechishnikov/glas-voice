@@ -1,5 +1,8 @@
+import { logicalValue, numericLimit } from '../field-rules.ts'
+import { fieldRole } from '../field-roles.ts'
+import { bindFields } from './schema-binding.ts'
 // Turn verified facts and refusal evidence into the next CRM action.
-import { type Action, type Call, type Config, type Fact, type Field, type Result, type Rule } from '../shared.ts'
+import { hasProvisionalFacts, type Action, type Call, type Config, type Fact, type Field, type Result, type Rule } from '../shared.ts'
 import { blank, empty, same } from './analysis-field.ts'
 import { procurement } from './commercial.ts'
 import { classifyRecipient, wrongRecipient } from './recipient.ts'
@@ -9,13 +12,19 @@ export const validStage = (cfg: Pick<Config, 'stages'>, id: unknown) => cfg.stag
 
 const scheduling = (a: Action) => a === 'schedule_date' || a === 'callback_evening'
 
-function matches(rule: Rule, value: Fact['value'] | undefined) {
+function matches(field: Field, rule: Rule, value: Fact['value'] | undefined) {
   if (rule.op === 'empty') return empty(value)
   if (empty(value)) return false
   if (rule.op === 'filled') return true
-  if (rule.op === 'eq') return same(value, rule.value)
-  const n = Number(rule.value.replace(',', '.'))
-  if (!rule.value.trim() || !Number.isFinite(n) || typeof value !== 'number') return false
+  if (rule.op === 'eq') {
+    if (typeof value === 'boolean') return value === logicalValue(rule.value)
+    if (typeof value === 'number') return value === numericLimit(rule.value)
+    if (field.type === 'datetime') return Date.parse(String(value)) === Date.parse(rule.value)
+    if (field.type === 'enum') return value === rule.value
+    return same(value, rule.value)
+  }
+  const n = numericLimit(rule.value)
+  if (n == null || typeof value !== 'number') return false
   return rule.op === 'gt' ? value > n : rule.op === 'lt' && value < n
 }
 
@@ -29,15 +38,22 @@ function blockContact(config: Pick<Config, 'stages'>, result: Result): Result {
 
 /** Does not set the technical status. Only the PBX owns it. */
 export function decide(config: Config, result: Result, eveningRequest?: boolean): Result {
+  const binding = bindFields(config)
+  if (binding) return binding.output(decide(binding.config, binding.input(result), eveningRequest))
   const r = { ...result }
+  // An old acceptance receipt is never an input to a fresh decision.
+  delete r.acceptance
   const stage = r.evidence?.stage?.value ?? r.stageId
   r.stageId = validStage(config, stage)
   if (r.refusal !== 'active') return blockContact(config, r)
   if (r.conversationDeclined) return { ...r, action: 'manager_review', callbackAt: null }
+  if (hasProvisionalFacts(r))
+    return { ...r, action: 'manager_review', reason: 'Цена восстановлена по фрагментам записи. Сверьте её с аудио.' }
   const values = (f: Field) => f.scope === 'contact' ? [r.fields[f.id]?.value] : r.items.map(it => it.fields[f.id]?.value)
   const callback = r.callbackAt && Number.isFinite(Date.parse(r.callbackAt)) ? r.callbackAt : null
   const agreed = !!callback && r.evidence?.callback?.value === callback && !!r.evidence.callback.quote
   const detailed = procurement(config)
+  const wants = (id: string) => config.fields.some(f => f.id === id && f.scope === 'item')
   const requested = detailed && r.items.some(it => !empty(it.fields.buyer_quote_request?.value))
   const rule = config.rules.find(rule => {
     if (detailed && rule.id === 'check_price' && r.stageId !== 'offer') return false
@@ -46,14 +62,18 @@ export function decide(config: Config, result: Result, eveningRequest?: boolean)
     if (agreed && rule.id === 'check_price' && rule.field === 'price' && rule.op === 'empty' &&
       rule.stageId === 'offer' && rule.action === 'manager_review') return false
     const field = config.fields.find(f => f.id === rule.field)
-    return field && values(field).some(value => matches(rule, value))
+    return field && values(field).some(value => matches(field, rule, value))
   })
   if (rule?.stageId) r.stageId = validStage(config, rule.stageId)
   const evening = r.stageId === 'evening' || (eveningRequest ?? /вечер/iu.test(r.evidence?.callback?.quote ?? ''))
   const action = rule?.action ?? (callback || evening || r.stageId === 'later'
     ? evening ? 'callback_evening' : 'schedule_date'
     : 'complete')
-  const absent = config.fields.filter(f => f.required && values(f).some(empty))
+  // A positive contact rule cannot prove an obligatory row exists.
+  // Procurement separately allows an explicit no-stock stage without lots.
+  const requiresRow = !config.fields.some(f => f.id === 'culture') && !r.items.length
+  const absent = config.fields.filter(f => f.required &&
+    ((requiresRow && f.scope === 'item') || values(f).some(empty)))
   let review = ''
   if (requested) review = 'Передать партию на расчёт. Продавец просит покупателя первым назвать цену. Повторно запрашивать её и НДС не нужно.'
   else if (r.evidence?.clarification) review = 'После повторных уточнений данные остались неоднозначными.'
@@ -63,8 +83,8 @@ export function decide(config: Config, result: Result, eveningRequest?: boolean)
   else if (!scheduling(action) && r.stageId === 'offer' && config.fields.some(f => f.scope === 'item') && !r.items.length)
     review = 'Нет подтверждённых позиций.'
   else if (detailed && r.stageId === 'offer' && !scheduling(action) && r.items.some(({ fields: f }) =>
-    f.price?.value != null && f.vat?.value == null || f.delivered_price?.value != null &&
-    (f.delivered_vat?.value == null || f.delivery_to?.value == null)))
+    f.price?.value != null && wants('vat') && f.vat?.value == null || f.delivered_price?.value != null &&
+    ((wants('delivered_vat') && f.delivered_vat?.value == null) || (wants('delivery_to') && f.delivery_to?.value == null))))
     review = r.items.some(it => it.fields.delivered_price?.value != null) ?
       'Проверьте НДС по партиям и пункт доставки.' : 'Уточните НДС по партиям.'
   else if (detailed && rule?.id === 'check_price' && r.items.some(it => it.fields.price?.value == null))
@@ -86,7 +106,7 @@ export function recipientRefusal(config: Pick<Config, 'fields' | 'stages'>, call
   if (call.status !== 'answered') return
   const refusalTurn = callRefusal(call.transcript)
   const stop = refusalTurn?.kind === 'ban' ? refusalTurn.line : undefined
-  const grain = config.fields.some(f => f.id === 'culture' && f.scope === 'item')
+  const grain = config.fields.some(f => fieldRole(f) === 'culture')
   const source = stop ?? (grain ? wrongRecipient(call.transcript) : undefined)
   if (!source) return
   const refusal = stop ? 'refused_do_not_call' : 'refused_non_target'

@@ -1,0 +1,41 @@
+.dialog-body .test-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: center;
+}
+.line-guidance {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #565550;
+}
+.call-version, .call-details {
+  display: grid;
+  gap: 10px;
+}
+.call-version { gap: 3px }
+.call-version span { color: var(--muted); font-size: 13px }
+.call-disclosure {
+  border-block: 1px solid var(--line);
+}
+.call-disclosure summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+  list-style: none;
+}
+.call-disclosure summary::-webkit-details-marker { display: none }
+.call-disclosure[open] summary svg { transform: rotate(180deg) }
+.call-disclosure .call-details { padding-bottom: 14px }
+@media (max-width: 360px) {
+  .dialog-body .test-line { grid-template-columns: minmax(0, 1fr) auto }
+  .dialog-body .test-icon { display: none }
+}

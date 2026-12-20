@@ -47,6 +47,7 @@ export function queueState(c:Campaign,p:Contact,blocked:boolean,sip:PhoneStatus,
  if(p.retryJob&&(p.retryJob.scheduled!==p.scheduled||p.retryJob.callId!==p.lastCallId)||
     p.callbackJob&&p.callbackJob.callId!==p.lastCallId)return paused('Нужно обновить план')
  if(!workingAt(timezone,start,end,time))return paused('Вне рабочего окна')
+ if(sip.transport==='t2')return paused('Автодозвон через Т2 отключён')
  if(p.phone!=='sip:labuser')return paused('Внешний набор отключён')
  if(p.authorizedVersion&&p.authorizedVersion!==c.version)return paused('Версия кампании изменилась')
  if(c.paused)return paused('Кампания на паузе')

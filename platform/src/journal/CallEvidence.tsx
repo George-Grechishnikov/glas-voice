@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { ArrowUpRight, ChevronRight, Headphones, Link2 } from 'lucide-react'
-import { recognitionConflicts, type Campaign, type Call, type Fact, type Field, type Item, type Mention, type Result } from '../../shared.ts'
-import { compareReadings } from '../../language/evidence.ts'
+import { recognitionReview, type Campaign, type Call, type Fact, type Field, type Item, type Mention, type Result } from '../../shared.ts'
+import { reconciliation } from '../../language/evidence.ts'
 import type { TranscriptView } from '../Conversation.tsx'
 import { actionText } from '../activity.ts'
 import { indicators, projectedMentions, sourceClip, unassigned } from '../position-data.ts'
 import { positionLabel } from '../Positions.tsx'
+import { OfferSummary } from '../OfferSummary.tsx'
 import { api, err } from '../ui.tsx'
 import { duration } from './presentation.ts'
 
@@ -18,14 +19,37 @@ export function sourceView(call: Call, ms?: number): TranscriptView {
   }
   return 'lines'
 }
+// Suggestions stay out of the editable value and the confirmed prices.
+export function PriceReview({ call, seek }: { call: Call, seek: Seek }) {
+  const hints = call.analysis?.priceCandidates ?? []
+  const conflicts = call.analysis?.gapPriceConflicts ?? []
+  if (call.edited || !hints.length && !conflicts.length) return null
+  return <section className="jr-readings">
+    <h4>Возможная цена · требуется сверка</h4>
+    {hints.map(({ rubles, ms, relatedMs, kind }) => <div className="jr-difference" key={ms}>
+      <b>{rubles.toLocaleString('ru-RU')} ₽/т</b>
+      <p>{kind === 'split' ? 'Сумма прозвучала по частям. Проверьте последнюю поправку продавца.' :
+        'Валюта в потоке и на записи различается. Уточните валюту и партию.'}</p>
+      {[...new Set([ms, ...relatedMs])].map((at, i) => <button key={at} type="button" className="jr-jump"
+        onClick={() => seek(at, sourceView(call, at))}>{i ? 'Сверить' : 'Слушать'} · {duration(at)}</button>)}
+    </div>)}
+    {conflicts.map(({ ms, first, second }) => <div className="jr-difference" key={ms}>
+      <b>Разные суммы в пропущенном ответе</b>
+      <p>Whisper · «{first}»</p><p>GigaAM · «{second}»</p>
+      <button type="button" className="jr-jump" onClick={() => seek(ms, sourceView(call, ms))}>
+        Слушать · {duration(ms)}</button>
+    </div>)}
+  </section>
+}
+
 function Readings({ call, seek, fields }: { call: Call, seek: Seek, fields: Field[] }) {
-  const differences = compareReadings(call)
-  const conflicts = recognitionConflicts(call)
-  const mentions = projectedMentions(call)
+  const differences = reconciliation(call, call.result).pending
+  const { pending: conflicts, resolved } = recognitionReview(call, call.result)
+  const mentions = projectedMentions(call, fields)
   const statuses = { replaced: 'Исправлено позже', stated: 'Со слов собеседника', unclear: 'Неясно' }
   const schema = new Map(fields.map(f => [f.id, f]))
   const items = call.result?.items ?? []
-  const groups = new Map(items.map((item, i) => [item.itemId, { title: positionLabel(item, i), quotes: [] as Mention[] }]))
+  const groups = new Map(items.map((item, i) => [item.itemId, { title: positionLabel(item, i, fields), quotes: [] as Mention[] }]))
   const shared = { title: 'По контакту', quotes: [] as Mention[] }
   const unassigned = { title: 'Без привязки к партии', quotes: [] as Mention[] }
   for (const m of [...mentions].sort((a, b) => a.ms - b.ms)) {
@@ -45,9 +69,17 @@ function Readings({ call, seek, fields }: { call: Call, seek: Seek, fields: Fiel
       {differences.map(({ label, live, ms, local }, i) => <div className="jr-difference" key={i}>
         <b>{label}</b>
         <p><button type="button" className="jr-jump" onClick={() => seek(ms)}>{duration(ms)}</button><span>В звонке · «{live}»</span></p>
-        <p><button type="button" className="jr-jump" onClick={() => seek(local.ms, 'local')}>{duration(local.ms)}</button><span>На Mac · черновик · «{local.text}»</span></p>
+        <p><button type="button" className="jr-jump" onClick={() => seek(local.ms, 'local')}>{duration(local.ms)}</button><span>По записи · черновик · «{local.text}»</span></p>
       </div>)}
     </div>}
+    {resolved.map(({ ms, raw, normalized, replacement }) =>
+      <details className="jr-alternate" key={ms}>
+        <summary>Продавец уточнил ставку · {replacement.value}</summary>
+        <p><button type="button" className="jr-jump" onClick={() => seek(ms)}>{duration(ms)}</button>
+          Первое распознавание · «{raw}» / «{normalized}»</p>
+        <p><button type="button" className="jr-jump" onClick={() => seek(replacement.ms!)}>{duration(replacement.ms!)}</button>
+          Повтор продавца · «{replacement.quote}»</p>
+      </details>)}
     {!!mentions.length && <details className="jr-alternate">
       <summary>История упоминаний · {mentions.length}</summary>
       <p className="jr-explain">В истории есть черновики и исправления. Нажмите на время, чтобы прослушать исходную реплику.</p>
@@ -56,7 +88,7 @@ function Readings({ call, seek, fields }: { call: Call, seek: Seek, fields: Fiel
           <h4>{title}</h4>
           {quotes.map((m, i) => <div className="jr-audit-row" key={i}>
             <button type="button" className="jr-jump" onClick={() => seek(m.ms, m.source === 'local' ? 'local' : 'lines')}>{duration(m.ms)}</button>
-            <div><b>{schema.get(m.field)?.label ?? m.field}</b><span> · {m.source === 'local' ? 'На Mac · черновик' : statuses[m.status]}</span><p>«{m.quote}»</p>{m.reason && <p>{m.reason}</p>}</div>
+            <div><b>{schema.get(m.field)?.label ?? m.field}</b><span> · {m.source === 'local' ? 'По записи · черновик' : statuses[m.status]}</span><p>«{m.quote}»</p>{m.reason && <p>{m.reason}</p>}</div>
           </div>)}
         </section>)}
     </details>}
@@ -71,7 +103,7 @@ export function ReplaySummary(props: EvidenceProps) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const { call } = props
-  const canReplay = call.giga && call.source === 'platform' && call.ended && call.status === 'answered' &&
+  const canReplay = !call.analysisProgress && call.giga && call.source === 'platform' && call.ended && call.status === 'answered' &&
     call.result?.refusal === 'active' && call.transcript.length > 0
   async function toggle() {
     if (preview) { setPreview(undefined); return }
@@ -90,7 +122,7 @@ export function ReplaySummary(props: EvidenceProps) {
       {error ? <p role="alert" className="jr-problem">{error}</p> :
         <p role="status">{preview ? 'Предпросмотр по текущей расшифровке. Карточка и очередь не изменены.' : 'Показан сохранённый итог звонка.'}</p>}
     </div>}
-    <Evidence {...props} call={preview ? { ...call, ...preview } : call} />
+    <Evidence {...props} call={canReplay && preview ? { ...call, ...preview } : call} />
   </>
 }
 
@@ -128,7 +160,7 @@ function evidenceRows(call: Call, result: Result, schema: EvidenceSchema) {
   }
   const contact = collect(result.fields, null)
   const positions = result.items.map((item, i) => {
-    const title = positionLabel(item, i)
+    const title = positionLabel(item, i, schema.fields)
     return { id: item.itemId, title, rows: collect(item.fields, item, title) }
   })
   const loose = unassigned(call, schema.fields)
@@ -193,6 +225,10 @@ function Evidence({ campaign, call, seek, openTool }: EvidenceProps) {
         {result.refusal !== 'active' && <div><dt>Причина отказа</dt><dd>{result.refusal === 'refused_do_not_call' ? 'Не звонить' : 'Нецелевой'}</dd></div>}
         {result.callbackAt && <div><dt>Запрошенное время</dt><dd>{new Date(result.callbackAt).toLocaleString('ru-RU', { timeZone: zone })} · {zone} · <a href="#phone/contacts">Открыть очередь</a></dd></div>}
       </dl>
+      {result.acceptance?.card && result.action === 'complete' &&
+        <p className="pos-accepted">Карточка принята автоматически</p>}
+      <PriceReview call={call} seek={seek} />
+      <OfferSummary result={result} fields={schema.fields} seek={seek} />
       <EvidenceGroup rows={contact} {...actions} />
       {positions.map(({ id, title, rows }) => <section className="jr-readings" key={id}>
         <h4>{title}</h4>

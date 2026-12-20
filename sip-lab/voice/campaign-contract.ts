@@ -40,6 +40,7 @@ export type Options = {
   tools: Tool[]
   transcriptionHints?: TranscriptionHints
   voice: CampaignVoice
+  drainReceiver?: boolean
   speechkit?: boolean
   yandexOnly?: boolean
   giga?: boolean

@@ -84,6 +84,7 @@ function Delays({ values, maximum, label }: { values: number[], maximum: number,
 
 export function Metrics({ call }: { call: Call }) {
   const m = call.metrics
+  const device = m.transport === 't2' ? 'аудиомосте' : 'АТС'
   const timing = responseTiming(m), flush = samples(m.flushMs ?? m.flushTimesMs)
   const stats = timing?.stats
   const split = splitTiming(m)
@@ -101,12 +102,12 @@ export function Metrics({ call }: { call: Call }) {
       ? 'Отсчёт идёт от предполагаемого конца фразы собеседника. Пауза на определение конца речи включена. '
       : 'В этом звонке отсчёт начинается после того, как детектор подтвердил конец речи. Ожидание паузы исключено. '}
       {timing.series.audible ? 'Первый звук определяем по кадру громче −40 дБFS. ' : 'Начало аудио может включать тишину. '}
-      {split ? 'Замер заканчивается на АТС. Задержка до телефона в него не входит.' : 'Измеряем на сервере, без доставки до телефона.'}</p>}
+      {split ? 'Замер заканчивается на ' + device + '. Задержка до телефона в него не входит.' : 'Измеряем на сервере, без доставки до телефона.'}</p>}
     <div className="jr-numbers">
       {stats && <div><span>Медиана</span><strong>{pretty(stats.median / 1000, 3)} <small>с</small></strong></div>}
       {stats && <div><span>P90</span><strong>{pretty(stats.p90 / 1000, 3)} <small>с</small></strong></div>}
       {interrupted != null && <div><span>Перебивания</span><strong>{interrupted}</strong></div>}
-      {barge ? <div><span>Макс. до сброса на АТС</span><strong>{pretty(barge.max)} <small>мс</small></strong></div>
+      {barge ? <div><span>Макс. до сброса на {device}</span><strong>{pretty(barge.max)} <small>мс</small></strong></div>
         : !!flush.length && <div><span>Макс. сброс</span><strong>{pretty(Math.max(...flush))} <small>мс</small></strong></div>}
     </div>
     {timing?.series.key === 'ordinaryVoiceMs' && <p className="jr-explain">
@@ -124,8 +125,8 @@ export function Metrics({ call }: { call: Call }) {
         <p>Медиана — середина упорядоченных замеров ({pretty(stats.median)} мс). Для чётного числа берём среднее двух центральных значений.</p>
         <p>P90 — время, за которое начались как минимум 90% измеренных ответов ({pretty(stats.p90)} мс).</p>
       </>}
-      {barge && <p>Время до сброса отсчитываем от начала перебивания до подтверждения очистки очереди на АТС. На телефоне звук может остановиться позже.</p>}
-      {!!flush.length && <p>Сброс очереди после сигнала о начале речи занял {flush.map(ms => pretty(ms)).join(', ')} мс. Это время обработки на сервере и АТС.</p>}
+      {barge && <p>Время до сброса отсчитываем от начала перебивания до подтверждения очистки очереди на {device}. На телефоне звук может остановиться позже.</p>}
+      {!!flush.length && <p>Сброс очереди после сигнала о начале речи занял {flush.map(ms => pretty(ms)).join(', ')} мс. Это время обработки на сервере и {device}.</p>}
       {interrupted != null && <p>Перебивания учитываются при прерывании воспроизведения. Намерение собеседника по этим событиям определить нельзя.</p>}
     </details>}
   </section>
@@ -156,7 +157,7 @@ export function Compare({ calls, zone, current, select }: { calls: Call[], zone:
         <p className="jr-explain">Доставка звука до телефона в замер не входит. {groups.length > 1 && 'Сравнивайте полосы внутри одной группы. Состав ответов и границы замера могут различаться.'}</p>
         {groups.map(({ series, rows, max }) => <section key={series.key} aria-label={series.label}>
           <h3>{series.label}</h3>
-          <p className="jr-explain">{series.key === 'ordinaryVoiceMs' ? 'Замер на АТС. ' : 'Замер на сервере. '}{series.speech ? 'С учётом паузы на определение конца речи. ' : 'Без паузы на определение конца речи. '}{series.audible ? 'Порог звука −40 дБFS.' : 'Начало аудио может включать тишину.'}</p>
+          <p className="jr-explain">{series.key === 'ordinaryVoiceMs' ? 'Замер до подтверждения аудиокадра. ' : 'Замер на сервере. '}{series.speech ? 'С учётом паузы на определение конца речи. ' : 'Без паузы на определение конца речи. '}{series.audible ? 'Порог звука −40 дБFS.' : 'Начало аудио может включать тишину.'}</p>
           <div className="jr-vs-head" aria-hidden="true"><span>Звонок</span><span>Медиана</span><span>С замером</span></div>
           <div className="jr-vs-body">{rows.map(({ call, median, n }) => {
             const total = call.metrics.replies

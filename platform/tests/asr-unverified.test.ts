@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import type {State} from '../shared.ts'
+import {archiveVersions} from './archived-config.ts'
 import {tradeNumbers} from '../server/analysis-language.ts'
 import {cropIds} from '../server/conversation-patterns.ts'
 import {verifyYandexAnswer} from '../server/yandex-analysis.ts'
@@ -14,7 +15,7 @@ if(started)test('Яндекс · сомнительные названия ос�
   const state:State=await res.json()
   const call=state.calls.find(c=>c.started===started)
   assert.ok(call?.result&&call.analysis?.status==='completed')
-  const config=state.campaigns.find(c=>c.id===call.campaignId&&c.version===call.version)?.config
+  const config=await archiveVersions()(call)
   assert.ok(config)
   const before=JSON.stringify(call)
   const {result,analysis}=call

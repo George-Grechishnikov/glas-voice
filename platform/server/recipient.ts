@@ -1,6 +1,7 @@
 import type {Line} from '../shared.ts'
 import {norm} from './analysis-language.ts'
 import {cropIds} from './conversation-patterns.ts'
+import {businessQuestion} from '../../sip-lab/voice/intro-state.ts'
 
 export type Recipient='wrong'|'redirect'|'seller'|'unavailable'|'unclear'
 
@@ -32,6 +33,7 @@ function business(part:string){
 }
 const trade=/^(?:мы |у нас )(?:вообще |только )?(?:(?:занимаемся|торгуем) (?:только )?(?:ремонтом|строительством|перевозками|автомобилями|запчастями|мебелью|одеждой|недвижимостью|продажей (?:машин|автомобилей|мебели|одежды|запчастей))|продаем (?:только )?(?:машины|автомобили|запчасти|автозапчасти|мебель|одежду|цветы)|(?:ремонтируем|чиним) (?:машины|автомобили|телефоны))(?: |$)/u
 const exclusive=/^(?:мы )?(?:(?:занимаемся только|только занимаемся) (?:овощами|фруктами|цветами|животноводством)|(?:только (?:выращиваем|продаем)|(?:выращиваем|продаем) только) (?:овощи|фрукты|цветы))$/u
+const differentBusiness=/^(?:(?:нет|ну|вообще) )*(?:(?:у нас|это) (?:вообще |совсем )?другой (?:бизнес|профиль|вид деятельности)|мы (?:вообще |совсем )?(?:занимаемся (?:совсем )?другим(?: бизнесом)?|из другой сферы))$/u
 // A caller may echo the subject, deny it, then identify the business.
 // Demand an explicit activity after the denial. A workshop on a farm
 // or a standalone mention of a landmark is not sufficient.
@@ -86,7 +88,7 @@ export function classifyRecipient(text:string):Recipient{
  const otherTrade=/(?:^| )мы (?:вообще |только )?(?:занимаемся|торгуем|производим|продаем) (?!не |тоже |еще |и )\p{L}{3,}(?: |$)/u
  if(!grain.test(s)&&!text.includes('?')&&!/сельхоз|урожай|аграр|продукци|растениевод|продажами|земледел|перепродаж|посредничеств|экспорт|оптом|закупк|фермерств/u.test(s)
    &&notFarm.test(s)&&otherTrade.test(s))return 'wrong'
- if(!grain.test(s)&&statements.some(p=>business(p)||trade.test(p)||exclusive.test(p)))return 'wrong'
+ if(!grain.test(s)&&statements.some(p=>business(p)||trade.test(p)||exclusive.test(p)||differentBusiness.test(p)))return 'wrong'
  // A general introduction is not evidence of grain sales. Even a role
  // confirmation is subordinate to an explicit denial in the same reply.
  if(parts.some(p=>sellerRole.test(p)))return 'seller'
@@ -114,10 +116,11 @@ export function wrongRecipient(lines:readonly Line[]){
   if(line.speaker==='assistant'){question=s;continue}
   const kind=classifyRecipient(line.text)
   // Resolve "этим" only directly after an organisation-wide question.
-  const generalDenial=!line.text.includes('?')&&/^(?:нет )?мы (?:вообще )?этим (?:вообще )?не занимаемся$/u.test(s)
+  const generalDenial=!line.text.includes('?')&&/^(?:нет )?мы (?:вообще )?(?:этим )?(?:вообще )?не занимаемся$/u.test(s)
+  const directBusinessQuestion=question.endsWith(words(businessQuestion))
   if(kind==='wrong'||generalDenial&&grain.test(question)&&!hasCrop(question)&&
-    /(?:хозяйств|предприяти|компани|организаци)/u.test(question)&&
-    /(?:продажей зерна|прода(?:ют|ете|ет) зерно|занима\p{L}* (?:зерном|зерновыми))$/u.test(question)){
+    (directBusinessQuestion||/(?:хозяйств|предприяти|компани|организаци)/u.test(question)&&
+    /(?:продажей зерна|прода(?:ют|ете|ет) зерно|занима\p{L}* (?:зерном|зерновыми))$/u.test(question))){
    proof=line
   }else if(kind==='seller'||kind==='redirect'&&(line.text.includes('?')||redirectEvidence(s))||
     corrected.test(s)||/^(?:ой |нет )?(?:на самом деле|поправка|я не так|все таки|вы все правильно)/u.test(s)){

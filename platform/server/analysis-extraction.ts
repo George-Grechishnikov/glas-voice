@@ -1,8 +1,9 @@
+import { bindFields } from './schema-binding.ts'
 // Decode model proposals into quoted evidence. Keep unverified mentions separate from decisions.
 import { type Call, type Config, type Fact, type Field, type Mention, type Result } from '../shared.ts'
 import { blank, missing, type Evidence } from './analysis-field.ts'
 import { quoteSource, tradeNumbers } from './analysis-language.ts'
-import { verifyResult } from './analysis-result.ts'
+import { verifyResult, type LocalCollector } from './analysis-result.ts'
 import { asksBuyer, procurement } from './commercial.ts'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
@@ -32,7 +33,7 @@ export { schema }
 const storedItemId = (callId: string, key: string) =>
   createHash('sha256').update(JSON.stringify([callId, key])).digest('hex').slice(0, 24)
 
-function materialize(cfg: Config, call: Call, raw: Extraction): Result {
+function materialize(cfg: Config, call: Call, raw: Extraction, collect?: LocalCollector): Result {
   const line = (source: z.infer<typeof lineProof> | null, value: Fact['value']): Fact | undefined => {
     if (!source) return
     const l = call.transcript[source.line]
@@ -103,7 +104,7 @@ function materialize(cfg: Config, call: Call, raw: Extraction): Result {
   const verified = verifyResult(cfg, call, {
     fields: map('contact', raw.fields), items, evidence,
     stageId, refusal: raw.refusal?.id ?? 'active', callbackAt: null, action: 'manager_review', reason: ''
-  })
+  }, collect)
   if (uncertain && verified.refusal === 'active') return {
     ...verified, action: 'manager_review',
     reason: 'Есть противоречия или недостаточно данных для автоматического решения. ' + verified.reason
@@ -140,8 +141,18 @@ function mentions(config: Config, call: Call, extracted: Extraction, result: Res
   return rows.sort((a, b) => a.ms - b.ms)
 }
 
-export function verifyExtraction(config: Config, call: Call, candidate: unknown) {
+export function verifyExtraction(config: Config, call: Call, candidate: unknown, collect?: LocalCollector) {
   const raw = extraction.parse(candidate)
-  const result = materialize(config, call, raw)
+  const binding = bindFields(config)
+  if (binding) {
+    // zod has detached this candidate from the provider's original payload.
+    for (const list of [raw.review, raw.fields, ...raw.items.map(item => item.fields)]) {
+      for (const entry of list) entry.field = binding.inputKey(entry.field)
+    }
+    const result = materialize(binding.config, call, raw, collect)
+    const rows = mentions(binding.config, call, raw, result)
+    return { result: binding.output(result), mentions: binding.mentions(rows) }
+  }
+  const result = materialize(config, call, raw, collect)
   return { result, mentions: mentions(config, call, raw, result) }
 }

@@ -83,6 +83,11 @@ export function registerCorrections(app: FastifyInstance, analyzing: ReviewJobs)
         reason: checked.refusal !== 'active' || checked.conversationDeclined ? checked.reason : c.transcriptState.complete ?
           'Текст сверен. Повторно проверьте условия и источники.' : 'Остались непроверенные фрагменты.'
       })
+      delete c.result.acceptance
+      if (!refreshed && c.analysis) {
+        delete c.analysis.priceCandidates
+        delete c.analysis.gapPriceConflicts
+      }
       if (latest && person.planOverride !== id) clearPlan(person)
       await put('calls', c, q)
       await syncReviewedContact(config, person, c, q)
@@ -118,6 +123,11 @@ export function registerCorrections(app: FastifyInstance, analyzing: ReviewJobs)
         return other && Object.entries(it.fields).every(([k, f]) => other.fields[k]?.value === f.value)
       }), 'Проверка затронула другую позицию. Изменения не сохранены.', 409)
       c.result = corrected; c.edited = true
+      delete c.result.acceptance
+      if (c.analysis) {
+        delete c.analysis.priceCandidates
+        delete c.analysis.gapPriceConflicts
+      }
       if (person.planOverride !== id) {
         person.nextAction = corrected.action
         if (!['schedule_date', 'callback_evening', 'retry'].includes(corrected.action) || corrected.refusal !== 'active') person.scheduled = null

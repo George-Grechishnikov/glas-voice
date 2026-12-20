@@ -14,7 +14,7 @@ import { omniConfigured } from '../../sip-lab/voice/omni.ts'
 import pg from 'pg'
 import {planCallback} from '../server/follow-up.ts'
 import {stageId} from '../src/activity.ts'
-import type { Campaign, Config, Contact, State } from '../shared.ts'
+import type { Campaign, Config, Contact, State, Result } from '../shared.ts'
 
 const project=resolve(import.meta.dirname,'..')
 const host='127.0.0.1'
@@ -59,7 +59,7 @@ async function freePort(){
 function client(port:number,live:()=>void){
   return async function api<T>(path:string,body?:unknown,expected=200):Promise<T>{
     assert.notEqual(port,4343)
-    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|calls\/[\w-]+\/correct|contacts\/[\w-]+\/plan|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
+    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/plan|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
     live()
     const result=await new Promise<{status?:number,body:string}>((ok,fail)=>{
       const req=request({
@@ -298,9 +298,40 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
         previousStageId:stageId(p),previousStageAt:p.stageUpdatedAt??p.stageOverride?.updatedAt??null})
       await withServer(root,serverEnv,async(api,port)=>{
         if(process.env.GLAS_TEST_KANBAN_BROWSER==='1'){
+          const {exerciseSchemaPreview}=await import('./schema-browser.ts')
+          const snapshot=async()=>{
+            const {campaigns,contacts,calls}=await api<State>('/api/state')
+            return JSON.stringify([campaigns,contacts,calls])
+          }
+          const beforePreview=await snapshot()
+          await exerciseSchemaPreview(port,call,campaign)
+          assert.ok(await snapshot()===beforePreview,'Предпросмотр не должен сохранять правки или изменять очередь')
           const {exerciseBoard}=await import('./kanban-browser.ts')
           await exerciseBoard(port,candidate,call.ended!,campaign)
         }
+        const preview='/api/calls/'+call.id+'/preview'
+        const {fields,stages,rules}=campaign.config
+        const draft={campaignId:campaign.id,fields,stages,rules}
+        const checksum=()=>sql("SELECT md5(string_agg(doc::text,'|' ORDER BY doc::text)) FROM (SELECT doc FROM campaigns UNION ALL SELECT doc FROM calls UNION ALL SELECT doc FROM contacts UNION ALL SELECT doc FROM versions) archive")
+        const beforePreview=checksum()
+        await api(preview,{...draft,campaignId:call.id},409)
+        await api(preview,{...draft,transcript:call.transcript},400)
+        await api(preview,{...draft,fields:[]},400)
+        const originalRun=await api<{result:Result}>(preview,draft)
+        const alternate='field_'+crypto.randomUUID().slice(0,8)
+        const newRun=await api<{result:Result}>(preview,{...draft,
+          fields:fields.map(f=>f.id==='culture'?{...f,id:alternate,role:'culture'}:f),
+          rules:rules.map(r=>r.field==='culture'?{...r,field:alternate}:r)})
+        assert.ok(originalRun.result.items.length>0)
+        assert.equal(newRun.result.items.length,originalRun.result.items.length)
+        for(const row of newRun.result.items){
+          const prior=originalRun.result.items.find(other=>other.itemId===row.itemId)
+          assert.ok(!('culture' in row.fields)&&prior?.fields.culture?.quote)
+          assert.ok(JSON.stringify(row.fields[alternate])===JSON.stringify(prior.fields.culture))
+        }
+        assert.equal(checksum(),beforePreview)
+        assert.equal(sql('SELECT (SELECT count(*) FROM requests),(SELECT count(*) FROM voice_tool_operations)'),'0|0')
+        t.diagnostic('Предпросмотр сохранил связи полей с цитатами. Кампании, версии, вызовы, контакты и очередь не изменились.')
         const original=(await api<State>('/api/state')).contacts.find(p=>p.id===candidate.id)!
         const item=call.result!.items.find(row=>row.fields.culture?.value)
         assert.ok(item)

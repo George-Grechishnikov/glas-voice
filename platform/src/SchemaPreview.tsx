@@ -1,0 +1,112 @@
+import { useState } from 'react'
+import { ChevronRight } from 'lucide-react'
+import type { AnalysisReceipt, Call, Config, Field, Result } from '../shared.ts'
+import { roleProblem } from '../field-roles.ts'
+import { api, err, pretty, Spin } from './ui.tsx'
+import { actionText } from './activity.ts'
+import { itemAmount } from './position-data.ts'
+import { fmt, refusalText, source, timestamp } from './position-export.ts'
+import './schema-preview.css'
+
+type Props = { config: Config, campaignId: string, calls: Call[] }
+type Report = { result: Result, analysis: AnalysisReceipt }
+type Request = Pick<Config, 'fields' | 'stages' | 'rules'> & { campaignId: string }
+
+function Readings({ fields, row }: { fields: Field[], row: Result['fields'] }) {
+  const missing = fields.filter(f => f.required && row[f.id]?.value == null)
+  return <>
+    {fields.map(field => {
+      const fact = row[field.id]
+      if (fact?.value == null) return null
+      return <details key={field.id}>
+        <summary>{field.label} · <strong>{fmt(fact.value)}</strong></summary>
+        <p>{source(fact)}</p>
+      </details>
+    })}
+    {missing.length > 0 && <p>Осталось уточнить — {missing.map(f => f.label).join(', ')}</p>}
+  </>
+}
+
+function Sum({ row }: { row: Result['items'][number] }) {
+  const amount = itemAmount(undefined, row)
+  if (!amount || amount.basis === 'tonne' && Object.values(row.fields).some(f =>
+      f.value === amount.rubles && f.ms === amount.ms)) return null
+  return <details>
+    <summary>Сумма · <strong>{amount.rubles.toLocaleString('ru-RU')} ₽</strong> · {amount.basisLabel}</summary>
+    <p>{source({ ...amount, value: amount.rubles })}</p>
+  </details>
+}
+
+function Findings({ request, report, zone }: { request: Request, report: Report, zone?: string }) {
+  const { result, analysis } = report
+  const contact = request.fields.filter(f => f.scope === 'contact')
+  const item = request.fields.filter(f => f.scope === 'item')
+  const stage = request.stages.find(s => s.id === result.stageId)?.label
+  const unclear = analysis.mentions.filter(m => m.status === 'unclear')
+  return <div className="schema-preview-result" aria-live="polite">
+    <strong>{stage || 'Этап не определён'} · {actionText[result.action]}</strong>
+    <p>{result.refusal !== 'active' && refusalText[result.refusal] + '. '}{result.reason}</p>
+    {result.callbackAt && <p>Просьба о перезвоне · {pretty(result.callbackAt, zone)}</p>}
+    <Readings fields={contact} row={result.fields} />
+    {item.length > 0 && !result.items.length && <p>Подтверждённых позиций нет.</p>}
+    {result.items.map((row, i) => <section key={row.itemId}>
+      <strong>Позиция {i + 1}</strong>
+      <Sum row={row} />
+      <Readings fields={item} row={row.fields} />
+    </section>)}
+    {unclear.length > 0 && <details>
+      <summary>Неоднозначные фрагменты · {unclear.length}</summary>
+      {unclear.map((m, i) => <p key={i}>
+        {timestamp(m.ms)} · {request.fields.find(f => f.id === m.field)?.label} · «{m.quote}» {m.reason}
+      </p>)}
+    </details>}
+  </div>
+}
+
+function Run({ request, callId, zone }: { request: Request, callId: string, zone?: string }) {
+  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState<Report>()
+  const [error, setError] = useState('')
+  const problem = roleProblem(request.fields)
+  async function check() {
+    setBusy(true)
+    setReport(undefined)
+    setError('')
+    try {
+      setReport(await api<Report>('calls/' + encodeURIComponent(callId) + '/preview', request))
+    } catch (e) { setError(err(e)) }
+    finally { setBusy(false) }
+  }
+  return <>
+    <button className="btn small" type="button" disabled={busy || !!problem} onClick={check}>
+      {busy ? <Spin /> : 'Проверить'}
+    </button>
+    {(problem || error) && <p role="alert">{problem || error}</p>}
+    {report && <Findings request={request} report={report} zone={zone} />}
+  </>
+}
+
+export function SchemaPreview({ config, campaignId, calls }: Props) {
+  const [selection, select] = useState('')
+  const past = calls.filter(c => c.campaignId === campaignId && c.source === 'platform' &&
+    c.ended && c.status === 'answered' && c.transcript.some(t => t.speaker === 'user' && t.text.trim()))
+    .sort((a, b) => Date.parse(b.started) - Date.parse(a.started))
+  const call = past.find(c => c.id === selection) ?? past[0]
+  if (!call) return null
+  const { fields, stages, rules } = config
+  const request = { campaignId, fields, stages, rules }
+  // An old response must disappear when the user changes a rule or call.
+  const key = JSON.stringify([call.id, call.analysisAt, request])
+  return <details className="schema-preview">
+    <summary><ChevronRight size={16} />Проверить на разговоре</summary>
+    <p>Проверка по сохранённому тексту. Без звонка, отправки в облако и изменений в CRM или очереди.</p>
+    <div className="schema-preview-controls">
+      <select aria-label="Разговор для проверки" value={call.id} onChange={e => select(e.target.value)}>
+        {past.map(c => <option key={c.id} value={c.id}>
+          {pretty(c.started, c.schema?.timezone)} · {timestamp(c.durationMs)} · версия {c.version}
+        </option>)}
+      </select>
+      <Run key={key} request={request} callId={call.id} zone={call.schema?.timezone} />
+    </div>
+  </details>
+}

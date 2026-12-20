@@ -217,7 +217,7 @@ if(started)test('Состояние разговора восстанавлив�
     for(const turn of prefix.filter(l=>l.speaker==='user')){
       assert.ok(!plan.instructions.includes(turn.text))
     }
-    if(plan.move==='repair'||plan.move==='sum'){
+    if(plan.move==='repair'||plan.move==='sum'||plan.move==='askTax'){
       const note=JSON.parse(plan.brief)
       assert.equal(note['Упоминали без разбора'].length,2)
       const offer=prefix.find(l=>l.speaker==='user'&&cropIds(l.text).length===3)!
@@ -225,6 +225,9 @@ if(started)test('Состояние разговора восстанавлив�
       if(plan.move==='repair'){offTopic++;continue}
       corrections++
       if(corrections===1)continue
+      // The speaker corrected a price, so the prior readback must stay
+      // out of context and we should move directly to the tax question.
+      assert.equal(plan.move,'askTax')
       assert.ok(!plan.brief.includes(questions.lastHeard))
       assert.match(note['Последний вопрос'],/за тонну с места/u)
       const bodies:Parameters<ConstructorParameters<typeof YandexDialog>[2]>[0][]=[]

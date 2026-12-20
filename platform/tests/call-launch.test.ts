@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { campaignVoices, isCampaignVoice, type CallRoute, type State } from '../shared.ts'
-import { dialRequest, inWindow } from '../server/domain.ts'
+import { agro, campaign, dialRequest, inWindow } from '../server/domain.ts'
 import { dialPayload, evaluateDial, unconfirmed, type DialContext, type DialForm } from '../src/call-launch.ts'
 
 // The UI exposes separate checkboxes for cloud charges and GigaChat data.
@@ -14,6 +14,38 @@ const routes = [
   { route: 'giga', needs: ['consent', 'gigaConsent'] },
   { route: 'giga-speechkit', needs: ['consent', 'gigaConsent', 'yandexConsent'] },
 ] as const satisfies readonly { route: CallRoute, needs: readonly (keyof DialForm)[] }[]
+
+test('Т2 · только один вызов Гласа, без номера в запросе и без автодозвона', () => {
+  const context: DialContext = {
+    campaign: campaign(agro()),
+    phone: {
+      transport: 't2', registered: true, online: true, busy: false, detail: '', extension: '', callerIds: [],
+      omniConfigured: true, evaConfigured: true, gigaChatConfigured: true, speechkitConfigured: true, gigaamConfigured: true
+    },
+    approved: true, active: false, blocked: false, onHold: false, offline: false, busy: false
+  }
+  const now = Date.now()
+  const request = randomUUID()
+  const accepted = { ...unconfirmed('giga-speechkit', 'omni', request), consent: true, gigaConsent: true, yandexConsent: true }
+  const body = dialPayload(context, accepted, now)
+  assert.ok(body)
+  assert.deepEqual(body, {
+    transport: 't2', requestId: request, version: context.campaign.version, consent: true, automatic: false,
+    giga: true, gigaConsent: request, gigaVoice: 'omni', speechkit: true, speechkitConsent: request, yandexOnly: false
+  })
+  assert.equal(dialRequest(body).transport, 't2')
+  assert.equal(evaluateDial(context, accepted, now).canRepeat, false)
+  for (const change of [
+    { automatic: true }, { allowCallback: true }, { gigaVoice: 'eva' }, { callRoute: 'giga' },
+    { consent: false }, { gigaConsent: false }, { yandexConsent: false }
+  ] as const) {
+    assert.equal(dialPayload(context, { ...accepted, ...change }, now), undefined)
+  }
+  const phone = { ...context.phone, registered: false }
+  assert.equal(dialPayload({ ...context, phone }, accepted, now), undefined)
+  const sip = dialPayload({ ...context, phone: { ...phone, registered: true, transport: undefined } }, accepted, now)
+  assert.ok(sip && !('transport' in sip))
+})
 
 test('Выбор маршрута, голоса или режима повторов не выдаёт разрешения', () => {
   for (const { route } of routes) {

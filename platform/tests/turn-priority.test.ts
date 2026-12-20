@@ -7,6 +7,7 @@ import {supplierSpeech} from '../server/commercial.ts'
 import {IntroState,QuestionHistory} from '../../sip-lab/voice/intro-state.ts'
 import {singleQuestion} from '../../sip-lab/voice/omni-output.ts'
 import type {State} from '../shared.ts'
+import {archiveVersions} from './archived-config.ts'
 
 // Use the existing recorded turns as both the user input and the offending
 // assistant proposals. No identifying data or utterances live in this file.
@@ -16,7 +17,7 @@ if(started)test('Согласие говорить, вопрос о самовы
   assert.ok(res.ok)
   const state:State=await res.json(),call=state.calls.find(c=>c.started===started)
   assert.ok(call?.ended&&call.recording)
-  const config=state.campaigns.find(c=>c.id===call.campaignId&&c.version===call.version)?.config
+  const config=await archiveVersions()(call)
   assert.ok(config&&styleAvailable(config))
   const before=JSON.stringify(call),lines=call.transcript.filter(l=>l.source!=='local')
   const planFor=conversationFor(config)

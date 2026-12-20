@@ -13,6 +13,7 @@ type Barrier = {
 
 const WINDOW = 4 // максимум 80 мс неподтверждённого звука у АТС
 const MAX_PARTS = 32
+const RECEIVER_FRAMES = 8 // 160 ms, sent only while the channel stays idle
 
 export class Playout {
   private ws: WebSocket
@@ -25,6 +26,7 @@ export class Playout {
   private marks = new Map<string, { part: Part, offset: number, packet?: Buffer }>()
   private barrier?: Barrier
   private watchdog?: NodeJS.Timeout
+  private tail?: NodeJS.Timeout
   private seq = 0
   private queued = 0
   private paused = false
@@ -54,6 +56,7 @@ export class Playout {
   push(itemId: string, index: number, audio: Buffer): void {
     const key = itemId + ':' + index
     if (this.closed || !audio.length || this.retired.has(key)) return
+    clearTimeout(this.tail)
     let part = this.parts.get(key)
     if (part?.finished) return
     if (this.queued + audio.length > this.frame * 50 * 60 || (!part && this.parts.size >= MAX_PARTS)) {
@@ -121,6 +124,7 @@ export class Playout {
   }
 
   interrupt(): Promise<Cut[]> {
+    clearTimeout(this.tail)
     if (this.closed || !this.parts.size) return Promise.resolve([])
     const parts = this.discard()
     // Пока ждём предыдущую метку-барьер, новые реплики остаются в Node.
@@ -140,6 +144,7 @@ export class Playout {
   close(): void {
     if (this.closed) return
     this.closed = true
+    clearTimeout(this.tail)
     clearTimeout(this.watchdog)
     this.discard()
     this.marks.clear()
@@ -149,6 +154,22 @@ export class Playout {
       this.barrier.resolve(this.cuts(this.barrier.parts))
       this.barrier = undefined
     }
+  }
+
+  // An ACK confirms delivery to Asterisk, not playback by the SIP client.
+  // Some receivers retain the final packets until the next RTP burst. Pace
+  // silence one frame at a time, outside the transcript, latency and ACKs.
+  // Speech, backpressure and interruptions take precedence immediately.
+  drainReceiver(): void {
+    clearTimeout(this.tail)
+    const quiet = Buffer.alloc(this.frame, this.pcm ? 0 : 0xd5)
+    let remaining = RECEIVER_FRAMES
+    const step = () => {
+      if (this.closed || this.paused || this.barrier || this.playing || this.marks.size ||
+          this.ws.readyState !== WebSocket.OPEN || this.ws.bufferedAmount > 0) return
+      if (this.send(quiet) && --remaining) this.tail = setTimeout(step, 20)
+    }
+    this.tail = setTimeout(step, 20)
   }
 
   private pump() {

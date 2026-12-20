@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,type RefObject} from 'react'
 import {Check,Download,FileText,Headphones,Pause,PencilLine,Play,RotateCcw,Search,X} from 'lucide-react'
 import {isCampaignVoice,type Call,type Gap,type Line} from '../shared.ts'
 import {Dialog,api,err,Spin} from './ui.tsx'
+import {reconciliation} from '../language/evidence.ts'
 import {Training} from './Training.tsx'
 
 const who=(s:Line['speaker'])=>s==='assistant'?'ИИ-менеджер':'Собеседник'
@@ -14,7 +15,7 @@ const reason:Record<string,string>={
  speaker_uncertain:'Неясно, чей голос',speaker_background:'Возможен фоновый голос'
 }
 
-type Entry=Line&{gap?:Gap,index?:number,endMs?:number,focused?:boolean}
+type Entry=Line&{gap?:Gap,index?:number,endMs?:number,focused?:boolean,giga?:boolean}
 const noWords=(speaker:Line['speaker'])=>speaker==='assistant'?'Слов робота не прозвучало':'Фон без речи собеседника'
 const draft=(gap:Gap)=>gap.proposalSource==='context'?'Черновик по всей дорожке':gap.proposalSource==='segment'?'Черновик по фрагменту':'Черновик'
 function entries(c:Call):Entry[]{
@@ -30,11 +31,12 @@ function entries(c:Call):Entry[]{
  return [...lines,...pending].sort((a,b)=>a.ms-b.ms)
 }
 function origin(l:Entry){
+ if(l.giga)return 'GigaAM · повторное распознавание'
  if(l.focused)return 'Повтор по фрагменту · черновик'
  if(l.gap?.background)return noWords(l.speaker)+' · проверено'
  if(l.gap?.acoustic&&!l.text)return l.gap.acoustic==='possible_echo'?'Возможное эхо':'Тихий звук'
  if(l.gap)return (reason[l.gap.reason]||'Пропуск')+(l.text?' · '+draft(l.gap):'')
- return l.source==='reviewed'?'Сверено вручную':l.source==='local'?'На Mac · черновик':'Во время звонка'
+ return l.source==='reviewed'?'Сверено вручную':l.source==='local'?'По записи · черновик':'Во время звонка'
 }
 function save(c:Call,format:'txt'|'json'){
  const lines=entries(c)
@@ -52,6 +54,8 @@ function save(c:Call,format:'txt'|'json'){
     ...c.metrics.sttConflicts.map(l=>'['+precise(l.ms)+'] '+(l.source==='speechkit_late'?'SpeechKit (позже) / запись в диалоге · ':'Словами / цифрами · ')+l.raw+' / '+l.normalized)]:[]),
    ...(c.transcriptState?.secondPass?.length?['','Локальная перепроверка дорожки собеседника · черновик, не источник фактов',
     ...c.transcriptState.secondPass.map(l=>'['+precise(l.ms)+'–'+precise(l.endMs)+'] '+l.text)]:[]),
+   ...(c.transcriptState?.gigaPass?.length?['','GigaAM · повтор по записи, черновик',
+    ...c.transcriptState.gigaPass.map(l=>'['+precise(l.ms)+'–'+precise(l.endMs)+'] '+l.text)]:[]),
    ...(c.transcriptState?.focusedPass?.length?['','Повторное распознавание отдельных реплик · черновик',
     ...c.transcriptState.focusedPass.map(l=>'['+precise(l.ms)+'–'+precise(l.endMs)+'] '+(l.text||'Нет надёжного текста'))]:[])
  ].join('\n')
@@ -133,9 +137,10 @@ export function Conversation({call,position,at,playing,pause,initialView,seek,re
  const clip=useRef<HTMLAudioElement>(null)
  const state=call.transcriptState
  const all=entries(call)
- const reviewable=!!call.ended&&call.recording&&!!call.result&&call.source==='platform'&&!!state&&!!call.contactId
+ const reviewable=!!call.ended&&!call.analysisProgress&&call.recording&&!!call.result&&call.source==='platform'&&!!state&&!!call.contactId
  const reviewEnd=edit?(edit.endMs??call.transcript.find(l=>l.ms>edit.ms&&l.speaker===edit.speaker)?.ms??call.durationMs):0
- const local:Entry[]=[...state?.secondPass??[],...(state?.focusedPass??[]).map(l=>({...l,focused:true}))]
+ const local:Entry[]=[...state?.secondPass??[],...(state?.focusedPass??[]).map(l=>({...l,focused:true})),
+   ...(state?.gigaPass??[]).map(l=>({...l,giga:true}))]
    .sort((a,b)=>a.ms-b.ms).map(l=>({...l,speaker:'user',source:'local'}))
  // Only overlap actual intervals. A neighbouring phrase is never a substitute for missing audio.
  const variants=edit&&edit.speaker==='user'&&edit.endMs!=null?local.filter(l=>l.ms<edit.endMs!&&l.endMs!>edit.ms):[]
@@ -145,11 +150,12 @@ export function Conversation({call,position,at,playing,pause,initialView,seek,re
  const gaps=all.filter(l=>l.gap&&!l.gap.reviewed)
  const noise=gaps.filter(l=>l.gap?.acoustic&&!l.text)
  const candidates=gaps.filter(l=>!l.gap?.acoustic||l.text)
+ const audit=reconciliation(call,call.result)
  const backgroundOnly=all.filter(l=>l.gap?.reviewed&&l.gap.background)
  const choices=[
   {id:'lines',title:'Реплики',rows:lines},{id:'gaps',title:'Пропуски',rows:candidates},
   {id:'noise',title:'Тихие и эхо',rows:noise},
-  {id:'local',title:'На Mac',rows:[...local,...all.filter(l=>l.source==='local')]}
+  {id:'local',title:'По записи',rows:[...local,...all.filter(l=>l.source==='local')]}
  ] as const
  const available=choices.filter(t=>t.rows.length).map(t=>({...t,rows:t.rows.filter(matches)}))
  const chosen=available.find(t=>t.id===view&&t.rows.length)??available.find(t=>t.rows.length)??available[0]
@@ -169,7 +175,7 @@ export function Conversation({call,position,at,playing,pause,initialView,seek,re
   setEdit(l);setValue(l.text);setBackground(false);check(false);warn('')
  }
  async function verify(){
-  if(!edit||!checked||(!background&&!value.trim())||busy)return
+  if(!reviewable||!edit||!checked||(!background&&!value.trim())||busy)return
   working(true);warn('')
   try{
    await api('calls/'+call.id+'/gap',edit.gap?{index:edit.index,ms:edit.ms,text:background?'':value,background,listened:checked}:
@@ -185,19 +191,25 @@ export function Conversation({call,position,at,playing,pause,initialView,seek,re
    </div>}
   </div>
   {call.source==='sip-lab'?<p className="jr-explain">Для этой проверки сохранились только технические показатели. Восстановить слова без исходного аудио нельзя.</p>:
-   !call.ended?<p className="jr-explain">{call.recording?'Запись сохранена. Идёт обработка.':'Реплики появятся по мере распознавания.'}</p>:
+   call.analysisProgress?null:
+   !call.ended?<p className="jr-explain">Реплики появятся по мере распознавания.</p>:
    !all.length?<p className="jr-explain">{call.status==='answered'?'Распознанных реплик нет. Проверьте аудио.':'Разговор не состоялся.'}</p>:
    !state?.complete&&!gaps.length?<p className="jr-incomplete">Есть риск пропуска речи. Проверьте запись вручную.</p>:null}
   {state?.unplaced?.map((t,i)=><p key={i} className="jr-incomplete">Собеседник · без отметки времени — {t}</p>)}
   {available.length>1&&<div className="jr-sources" role="group" aria-label="Текст разговора">
    {available.map(t=><button type="button" key={t.id} aria-pressed={chosen?.id===t.id} disabled={!!term&&!t.rows.length}
-    title={t.id==='local'?'Вторая расшифровка на Mac':undefined}
+    title={t.id==='local'?'Перепроверка по записи':undefined}
     onClick={()=>changeView(t.id)}>{t.title} <span>{t.rows.length}</span></button>)}
   </div>}
-  {chosen?.id==='local'?<p className="jr-explain">Вторая расшифровка дорожки собеседника на Mac. Это черновик. Границы фраз могут отличаться.</p>:
+  {chosen?.id==='local'?<>
+   <p className="jr-explain">Черновики распознавания дорожки собеседника. Исходные реплики сохранены.</p>
+   {state?.gigaStatus==='failed'&&<p className="jr-incomplete">Не удалось перепроверить фрагменты в GigaAM.</p>}
+   {audit.resolved.map((d,i)=><p key={'done-'+i} className="jr-explain">{d.label} · уточнено продавцом в <button type="button" onClick={()=>seek(d.replacement.ms!)}>{precise(d.replacement.ms!)}</button></p>)}
+   {audit.pending.map((d,i)=><p key={'pending-'+i} className="jr-incomplete">{d.label} · <button type="button" onClick={()=>seek(d.ms)}>Сверить в {precise(d.ms)}</button></p>)}
+  </>:
    chosen?.id==='noise'?<p className="jr-explain">Здесь возможны эхо или тихая речь. Фрагменты сохранены для проверки.</p>:
    chosen?.id==='gaps'?<p className="jr-incomplete">Проверьте, есть ли речь. Черновики не входят в источники фактов.</p>:
-   !!gaps.length&&<p className="jr-incomplete">Текст неполный. <button type="button" onClick={()=>{filter('');changeView(candidates.length?'gaps':'noise')}}>Проверить пропуски</button></p>}
+   !call.analysisProgress&&!!gaps.length&&<p className="jr-incomplete">Текст неполный. <button type="button" onClick={()=>{filter('');changeView(candidates.length?'gaps':'noise')}}>Проверить пропуски</button></p>}
   {all.length+local.length>3&&<label className="jr-text-find"><Search size={16}/><input type="search" value={query} onChange={e=>filter(e.target.value)}
     aria-label="Поиск по тексту разговора" placeholder="Найти слова в разговоре"/>{query&&<button aria-label="Сбросить поиск" onClick={()=>filter('')}><X size={15}/></button>}</label>}
   {term&&!rows.length&&<p className="jr-explain">Таких слов в тексте нет.</p>}
@@ -229,16 +241,27 @@ export function Conversation({call,position,at,playing,pause,initialView,seek,re
   {edit&&<Dialog title="Сверка с записью" onClose={()=>setEdit(undefined)} locked={busy}>
     <p>{who(edit.speaker)} · {precise(edit.ms)} — {precise(reviewEnd)}<br/><span className="muted">{origin(edit)}</span></p>
     <Recording id={call.id} player={clip} clip={{speaker:edit.speaker,ms:edit.ms,endMs:reviewEnd}}/>
-    {!!variants.length&&<div className="jr-variants"><b>Черновик на Mac · тот же участок</b>
-     {variants.map(l=><p key={l.ms}>{precise(l.ms)} — {precise(l.endMs!)} · {l.text}</p>)}</div>}
+    {!!variants.length&&<div className="jr-variants"><b>Повторное распознавание · тот же участок</b>
+     {variants.map((l,i)=><p key={l.ms+"-"+i}>{precise(l.ms)} — {precise(l.endMs!)} · {l.text}</p>)}</div>}
     {edit.gap&&<label className="check"><input type="checkbox" checked={background} onChange={e=>{setBackground(e.target.checked);check(false)}}/>{noWords(edit.speaker)}</label>}
     {!background&&<label className="field"><span>Дословная реплика</span><textarea rows={3} maxLength={4000} value={value} onChange={e=>{check(false);setValue(e.target.value)}}/></label>}
     <p className="muted">Если слова не разобрать, закройте окно без сохранения. {latest?'После правки потребуется проверка карточки. Дозвон будет приостановлен.':'Правка архивного разговора сохранит текущую карточку. Запрет на звонки действует для всего номера.'} Запись и предыдущая версия сохранятся.</p>
     <label className="check"><input type="checkbox" checked={checked} onChange={e=>check(e.target.checked)}/>{background?'Я прослушал фрагмент. Слов этого участника здесь нет.':'Я прослушал фрагмент и сверил слова.'}</label>
     {error&&<p className="jr-problem" role="alert">{error}</p>}
-    <button className="btn primary" disabled={busy||!checked||(!background&&!value.trim())} onClick={verify}>{busy?<Spin/>:<Check size={16}/>}{background?'Подтвердить отсутствие слов':'Подтвердить текст'}</button>
+    <button className="btn primary" disabled={!reviewable||busy||!checked||(!background&&!value.trim())} onClick={verify}>{busy?<Spin/>:<Check size={16}/>}{background?'Подтвердить отсутствие слов':'Подтвердить текст'}</button>
   </Dialog>}
  </section>
+}
+
+// A manual review starts while the app is on its slow, idle polling interval.
+// Read the first stage promptly, even if the user switches tabs during the POST.
+async function reviewRequest(path:string,body:unknown,refresh:()=>Promise<void>){
+ const initial=setTimeout(()=>void refresh(),450)
+ try { await api(path,body) }
+ finally {
+  clearTimeout(initial)
+  await refresh()
+ }
 }
 
 export function LocalReview({call,refresh,latest}:{call:Call,refresh:()=>Promise<void>,latest:boolean}){
@@ -250,18 +273,19 @@ export function LocalReview({call,refresh,latest}:{call:Call,refresh:()=>Promise
    !call.contactId||!call.recording||call.result?.refusal!=='active'||call.result.action!=='manager_review'||
    call.analysis&&call.analysis.model!=='local-evidence-v1'||!call.analysis&&(call.result.items.length||call.result.stageId||
      call.result.callbackAt||Object.values(call.result.fields).some(f=>f.value!=null)))return null
+ const pending=busy||!!call.analysisProgress
  async function run(){
-  if(busy)return
+  if(pending)return
   working(true);warn('');saved(false)
   try{
-   await api('calls/'+call.id+'/local-review',{analysisAt:call.analysisAt??null})
-   await refresh();saved(true)
+   await reviewRequest('calls/'+call.id+'/local-review',{analysisAt:call.analysisAt??null},refresh)
+   saved(true)
   }catch(e){warn(err(e))}finally{working(false)}
  }
  return <div className="jr-local-review">
-  <button type="button" className="btn small" disabled={busy} onClick={run}>
-    {busy?<Spin/>:null}{call.analysis?'Повторить разбор на Mac':'Разобрать на Mac'}</button>
-  {error?<p role="alert" className="jr-problem">{error}</p>:<p role="status">{busy?'Проверяем реплики…':
+  <button type="button" className="btn small" disabled={pending} onClick={run}>
+    {pending?<Spin/>:null}{call.analysis?'Повторить разбор по записи':'Разобрать по записи'}</button>
+  {error?<p role="alert" className="jr-problem">{error}</p>:<p role="status">{pending?'Идёт анализ…':
    done?'Разбор сохранён. Проверьте условия и источники.':latest?'Обновит данные карточки. Условия останутся на проверке.':
     'Обновит только этот звонок. Текущая карточка сохранится.'}</p>}
  </div>
@@ -274,27 +298,28 @@ export function Reanalyze({call,refresh}:{call:Call,refresh:()=>Promise<void>}){
  if(call.giga||call.gigaSpeechkit||call.source!=='platform'||call.status!=='answered'||!call.contactId||!call.ended||call.edited||!call.recording||!call.transcriptState||call.result?.action!=='manager_review'||
     call.result.refusal!=='active'||!call.transcript.some(l=>l.speaker==='user'))return null
  const partial=!call.transcriptState.complete
- if(partial&&(call.analysis?.status==='completed'||call.result.items.length||call.result.stageId||call.result.callbackAt||
+ if(partial&&!call.analysis?.localBackup&&(call.analysis?.status==='completed'||call.result.items.length||call.result.stageId||call.result.callbackAt||
     Object.values(call.result.fields).some(f=>f.value!=null)))return null
  const provider=call.yandexOnly?'yandex':'openai'
- const firstYandex=call.yandexOnly&&!call.analysis
+ const firstYandex=call.yandexOnly&&(!call.analysis||call.analysis.localBackup&&call.analysis.status==='completed')
+ const pending=busy||!!call.analysisProgress
  async function run(){
-  if(busy)return
+  if(pending)return
   working(true);warn('')
   try{
-   await api('calls/'+call.id+'/analyze',{provider,consent:true,analysisAt:call.analysisAt??null,partial})
-   await refresh();show(false)
+   await reviewRequest('calls/'+call.id+'/analyze',{provider,consent:true,analysisAt:call.analysisAt??null,partial},refresh)
+   show(false)
   }catch(e){warn(err(e))}finally{working(false)}
  }
- return <div className="jr-verify"><button className="btn small" onClick={()=>{warn('');show(true)}}>
+ return <div className="jr-verify"><button className="btn small" disabled={pending} onClick={()=>{warn('');show(true)}}>
    {firstYandex?'Разобрать в Яндексе':call.yandexOnly?'Повторить разбор в Яндексе':'Повторить разбор'}</button>
   {open&&<Dialog title={firstYandex?'Разбор в Яндексе':'Повторный разбор'} locked={busy} onClose={()=>show(false)}>
-   {call.yandexOnly?<p>Яндекс получит текст реплик и схему полей для одного платного разбора. Аудио останется на Mac. OpenAI отключён. Расходы сверх гранта спишут с платёжного аккаунта.</p>:
+   {call.yandexOnly?<p>Яндекс получит текст реплик и схему полей для одного платного разбора. Аудио останется в CRM. OpenAI отключён. Расходы сверх гранта спишут с платёжного аккаунта.</p>:
     <p>Текст разговора, схема и доступные данные инструментов будут переданы в OpenAI. Запрос оплачивается по тарифу API.</p>}
    <p>{partial?'В тексте есть пропуски. Результат останется на проверке, дозвон на паузе. ':'Карточка обновится. '}Предыдущая версия сохранится. Звонки и внешние действия не запустятся.</p>
    {error&&<p className="jr-problem" role="alert">{error}</p>}
    <div className="end"><button className="btn" disabled={busy} onClick={()=>show(false)}>Отмена</button>
-    <button className="btn primary" disabled={busy} onClick={run}>{busy?<Spin/>:null}Подтверждаю расходы</button></div>
+    <button className="btn primary" disabled={pending} onClick={run}>{pending?<><Spin/>Идёт анализ…</>:'Подтверждаю расходы'}</button></div>
   </Dialog>}
  </div>
 }

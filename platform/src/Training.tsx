@@ -37,9 +37,9 @@ export function Training({callId,voice,seek,stamp,go,openTraining}:Props){
    setData(next)
    if(!next.available){pick();return}
    pick(next.turns.find(t=>t.index===index)??next.turns.find(t=>!t.label)??next.turns[0])
-   if(change)notify(change.action==='wording'?(change.example?'Пример сохранён на Mac отдельно от модели.':'Пример удалён из набора.'):
+   if(change)notify(change.action==='wording'?(change.example?'Пример сохранён в CRM отдельно от модели.':'Пример удалён из набора.'):
     change.action==='label'?(change.label?'Разметка сохранена.':'Разметка снята.'):
-    change.action==='undo'?'Возвращена предыдущая версия.':'Модель выбора следующего шага обновлена на Mac.')
+    change.action==='undo'?'Возвращена предыдущая версия.':'Модель выбора следующего шага обновлена локально.')
   }catch(e){warn(err(e))}finally{working(false)}
  }
  return <details className="jr-alternate" open={openTraining||undefined} onToggle={e=>{if(e.currentTarget.open&&!changed)void update()}}>
@@ -50,7 +50,7 @@ export function Training({callId,voice,seek,stamp,go,openTraining}:Props){
     <button type="button" className="btn small" disabled={busy} onClick={()=>update()}>Загрузить заново</button></div>}
    {data&&!data.available&&<p className="jr-explain">{data.reason||'Для этого разговора обучение недоступно.'}</p>}
    {data?.available&&<>
-    <p className="jr-explain">Сверьте слова с записью и выберите следующий шаг. Модель на Mac учится на ваших оценках. Реплики во время звонка формулирует выбранная модель диалога.</p>
+    <p className="jr-explain">Сверьте слова с записью и выберите следующий шаг. Локальная модель учится на ваших оценках. Реплики во время звонка формулирует выбранная модель диалога.</p>
     {!!data.others.length&&<label className="field"><span>Другие звонки для разметки</span>
      <select disabled={busy||changed} value="" onChange={e=>{
       const selected=data.others.find(v=>v.id===e.target.value)
@@ -88,7 +88,7 @@ export function Training({callId,voice,seek,stamp,go,openTraining}:Props){
       edit(turn.example??{context:'',answer:''});notify('');warn('')
      }}>{turn.example?'Открыть свой вариант':'Как лучше сказать?'} · Примеров — {data.examples}</button></>}
      {draft&&<div className="stack">
-      <p className="jr-explain">Сохраните пример для будущего обучения речи. Он останется на Mac отдельно от оценок. В действующие звонки текст не попадёт.</p>
+      <p className="jr-explain">Сохраните пример для будущего обучения речи. Он останется в CRM отдельно от оценок. В действующие звонки текст не попадёт.</p>
       <label className="field">Ситуация и слова собеседника без личных данных
        <textarea value={draft.context} rows={3} maxLength={480} disabled={busy} onChange={e=>{edit({...draft,context:e.target.value});confirm(false)}}/></label>
       <label className="field">Как бы вы ответили на месте ИИ-менеджера?
@@ -108,7 +108,7 @@ export function Training({callId,voice,seek,stamp,go,openTraining}:Props){
      {data.reason&&<p className="jr-explain">{data.reason}</p>}
      {data.score&&<p className="jr-explain">Совпадения с оценками на отложенных звонках — {data.score.after} из {data.score.items}, базовая модель — {data.score.before}. Похожих ситуаций для проверки — {data.score.matched}. Качество самой речи оценивается отдельно.</p>}
      <div className="jr-verify">
-      <button type="button" className="btn small" disabled={busy||changed||!data.canTrain} onClick={()=>update({action:'train'})}>Обучить на Mac</button>
+      <button type="button" className="btn small" disabled={busy||changed||!data.canTrain} onClick={()=>update({action:'train'})}>Обучить локально</button>
       {data.canUndo&&<button type="button" className="btn small" disabled={busy||changed} onClick={()=>update({action:'undo'})}><Undo2 size={14}/>Вернуть предыдущую версию</button>}
      </div>
     </div>

@@ -31,6 +31,7 @@ fi
 
 if command -v python3 >/dev/null; then
   (cd sip-lab/voice && python3 -B -m unittest test_omnivoice.py)
+  (cd sip-lab/linux && python3 -B -m unittest test_crm_t2.py)
 else
   echo 'Проверка OmniVoice пропущена. Нет Python 3.'
 fi
@@ -39,4 +40,27 @@ if [[ -x sip-lab/.runtime/stt-venv/bin/python ]]; then
   (cd sip-lab/voice && ../.runtime/stt-venv/bin/python -B -m unittest test_speechkit_stream.py)
 else
   echo 'Проверка Python для SpeechKit пропущена. Нет локального окружения stt-venv.'
+fi
+
+# These tests read existing recordings from the local installation. Never
+# download models, dial or query a speech provider as part of verification.
+if [[ "${GLAS_TEST_LOCAL_OFFERS:-0}" == 1 ]]; then
+  whisper="${GLAS_ASR_PYTHON:-platform/.runtime/asr/bin/python}"
+  if [[ ! -x "$whisper" && -z "${GLAS_ASR_PYTHON:-}" ]]; then
+    whisper="$HOME/Library/Application Support/VoiceStudio/runtime/project/.venv/bin/python"
+  fi
+  giga="sip-lab/.runtime/gigaam/venv/bin/python"
+  if [[ -x "$whisper" ]]; then
+    "$whisper" -IB platform/tests/test_asr_windows.py
+  else
+    echo 'Проверка интервалов Whisper пропущена. Нет окружения распознавания.'
+  fi
+  if [[ -x "$giga" ]]; then
+    "$giga" -IB platform/tests/test_giga_review.py
+  elif [[ "${GLAS_TEST_GIGA_REVIEW:-0}" == 1 ]]; then
+    echo 'Для GLAS_TEST_GIGA_REVIEW требуется локальное окружение GigaAM.' >&2
+    exit 1
+  else
+    echo 'Проверка интервалов GigaAM пропущена. Нет локального окружения.'
+  fi
 fi

@@ -1,9 +1,9 @@
-import { isCampaignVoice, profileName as profile, recognitionConflicts, type Call } from '../../shared.ts'
+import { isCampaignVoice, profileName as profile, recognitionReview, type Call } from '../../shared.ts'
 import { distribution, samples } from '../../voice-statistics.ts'
 import { count, duration, pretty } from './presentation.ts'
 
 const endReasons: Record<string, string> = {
-  gigaam_unavailable: 'GigaAM-v4 недоступен на Mac', gigaam_error: 'Ошибка распознавания GigaAM-v4',
+  gigaam_unavailable: 'GigaAM-v4 недоступен локально', gigaam_error: 'Ошибка распознавания GigaAM-v4',
   gigachat_unavailable: 'GigaChat Pro недоступен', gigachat_failed: 'Ошибка ответа GigaChat Pro',
   giga_route_conflict: 'Несовместимые настройки теста GigaChat',
   yandex_dialog_unavailable: 'YandexGPT недоступен', yandex_dialog_failed: 'Ошибка ответа YandexGPT',
@@ -12,8 +12,11 @@ const endReasons: Record<string, string> = {
 }
 
 function describeAnalysis(call: Call, giga: boolean) {
+  if (call.analysis?.localBackup) return call.analysis.status === 'failed'
+    ? 'Облачный разбор не завершился. Данные сверены локально и оставлены на проверку.'
+    : 'Выполнен локальный разбор без отправки текста на проверку в облако.'
   if (call.analysis?.model === 'local-evidence-v1') {
-    return call.analysis.status === 'completed' ? 'Локальная сверка на Mac.' : 'Ошибка локальной сверки на Mac.'
+    return call.analysis.status === 'completed' ? 'Локальная сверка.' : 'Ошибка локальной сверки.'
   }
   if (giga) return 'Облачный разбор отключён.'
   if (call.analysis?.status === 'completed') {
@@ -35,7 +38,7 @@ export function describeRoute(call: Call) {
   const voiceLabel = profile(call.profile)
   const speechkit = gigaSpeechkit || !giga && (call.yandexOnly || localVoice && (Array.isArray(metrics.speechkitFinalMs) ||
     typeof metrics.speechkitReadyMs === 'number' || String(metrics.inputTranscription).includes('SpeechKit')))
-  const recognizer = gigaSpeechkit ? 'SpeechKit' : giga ? 'GigaAM-v4' : metrics.localSttFromStart ? 'Whisper на Mac' : localRescue ? 'SpeechKit и локальный Whisper' : 'SpeechKit'
+  const recognizer = gigaSpeechkit ? 'SpeechKit' : giga ? 'GigaAM-v4' : metrics.localSttFromStart ? 'Whisper локально' : localRescue ? 'SpeechKit и локальный Whisper' : 'SpeechKit'
   const dialogue = giga ? 'GigaChat Pro' : call.yandexOnly ? 'YandexGPT' : 'OpenAI Realtime'
   const route = (giga || speechkit ? recognizer + ' → ' : '') + dialogue + ' → ' + voiceLabel
   const analysisSummary = describeAnalysis(call, giga)
@@ -53,6 +56,15 @@ type DetailContext = {
 // Build the technical report only when its tab is visible.
 export function technicalDetails(call: Call, route: DetailContext['route']) {
   const technical: [string, string][] = []
+  if (call.metrics.transport === 't2') {
+    const { t2Dialing, t2Alerting, t2DialMs } = call.metrics
+    technical.push(['Телефония', 'SIM Т2 · iPhone по Bluetooth HFP'])
+    if (t2Dialing === true) technical.push(['Набор на iPhone', 'Подтверждён'])
+    if (t2Alerting === true) technical.push(['Сигнал вызова', 'Сеть подтвердила вызов'])
+    else if (call.status === 'no_answer') technical.push(['Сигнал вызова', 'Вызов не подтверждён'])
+    if (typeof t2DialMs === 'number' && Number.isFinite(t2DialMs) && t2DialMs >= 0)
+      technical.push([call.status === 'answered' ? 'От набора до ответа' : 'Длительность набора', pretty(t2DialMs / 1000, 3) + ' с'])
+  }
   function delays(label: string, values: unknown) {
     const stat = distribution(samples(values))
     if (stat) technical.push([label, count(stat.n, 'замер', 'замера', 'замеров') + ' · медиана ' + pretty(stat.median) + ' мс · P90 ' + pretty(stat.p90) + ' мс'])
@@ -123,7 +135,7 @@ function recognitionDelays({ technical, route, metrics, delays }: DetailContext)
     delays('Пауза для определения конца речи', metrics.speechkitEndpointMs)
     delays('От обнаружения паузы до результата SpeechKit', metrics.speechkitFinalMs)
     delays('От определения конца речи до выбора локального ответа', metrics.speechkitHandoffMs)
-    delays('Разница отметок конца фразы на Mac и в SpeechKit', metrics.speechkitCursorLagMs)
+    delays('Разница отметок конца фразы локально и в SpeechKit', metrics.speechkitCursorLagMs)
   }
 }
 
@@ -163,14 +175,15 @@ function providerDelays({ technical, route, call, metrics, delays }: DetailConte
 
 function deliveryDelays({ route, metrics, delays }: DetailContext) {
   const { backup } = route
+  const device = metrics.transport === 't2' ? 'аудиомосте' : 'АТС'
   for (const [field, label] of [
-    ['speakerCheckMs', 'Сравнение голоса на Mac после накопления звука'],
-    ['localSttMs', 'Ожидание распознавания на Mac'],
+    ['speakerCheckMs', 'Сравнение голоса после накопления звука'],
+    ['localSttMs', 'Ожидание распознавания локально'],
     ['localSttEndToFinalMs', 'От обнаружения паузы до результата ' + backup],
-    ['ordinaryPacketToAckMs', 'От получения последнего пакета речи до подтверждения первого звука АТС'],
+    ['ordinaryPacketToAckMs', 'От получения последнего пакета речи до подтверждения первого звука на ' + device],
     ['clarificationMs', 'Переспрос после нераспознанной реплики'],
-    ['toolVoiceMs', 'Ответы с внешними запросами · от конца речи до звука на АТС'],
-    ['bargeClearMs', metrics.bargeClock === 'pbx_packet_received' ? 'От получения звука до подтверждения сброса на АТС' : 'От начала перебивания до подтверждения сброса на АТС']
+    ['toolVoiceMs', 'Ответы с внешними запросами · от конца речи до звука на ' + device],
+    ['bargeClearMs', metrics.bargeClock === 'pbx_packet_received' ? 'От получения звука до подтверждения сброса на ' + device : 'От начала перебивания до подтверждения сброса на ' + device]
   ] as const) delays(label, metrics[field])
 }
 
@@ -184,7 +197,7 @@ function networkDetails({ technical, metrics }: DetailContext) {
     } else technical.push([label + ' · качество связи', 'Нет отчётов RTCP'])
   }
   if (typeof metrics.pbxAckGaps === 'number' && typeof metrics.pbxMaxAckMs === 'number') {
-    technical.push(['Подтверждения АТС дольше 60 мс', pretty(metrics.pbxAckGaps) + ' · максимум ' + pretty(metrics.pbxMaxAckMs) + ' мс'])
+    technical.push([metrics.transport === 't2' ? 'Подтверждения аудиомоста дольше 60 мс' : 'Подтверждения АТС дольше 60 мс', pretty(metrics.pbxAckGaps) + ' · максимум ' + pretty(metrics.pbxMaxAckMs) + ' мс'])
   }
   if (Array.isArray(metrics.recordingInputHoles)) {
     const holes = metrics.recordingInputHoles.flatMap(r => Number.isFinite(r?.ms) && Number.isFinite(r.endMs) && r.endMs > r.ms ? [r.endMs - r.ms] : [])
@@ -205,12 +218,12 @@ function recognitionDetails({ technical, route, call, metrics }: DetailContext) 
     if (Array.isArray(metrics.speechkitLateAcks)) technical.push(['Запоздалые ответы без повторной озвучки', String(metrics.speechkitLateAcks.length)])
   }
   if (Array.isArray(metrics.sttConflicts) && metrics.sttConflicts.length)
-    technical.push(['Расхождения в числах при распознавании', String(metrics.sttConflicts.length) + ' · осталось сверить ' + recognitionConflicts(call).length])
+    technical.push(['Расхождения в числах при распознавании', String(metrics.sttConflicts.length) + ' · осталось сверить ' + recognitionReview(call, call.result).pending.length])
   if (localRescue && Array.isArray(metrics.localSttTurns)) {
-    technical.push(['Фрагменты с распознаванием на Mac', String(metrics.localSttTurns.length)])
-    technical.push([gigaSpeechkit ? 'Резерв GigaAM-v4' : 'Резерв на Mac', metrics.localSttTurns.length ? 'Номера реплик · ' + metrics.localSttTurns.join(', ') : 'Активирован, без завершённых реплик'])
+    technical.push(['Фрагменты с распознаванием локально', String(metrics.localSttTurns.length)])
+    technical.push([gigaSpeechkit ? 'Резерв GigaAM-v4' : 'Локальный резерв', metrics.localSttTurns.length ? 'Номера реплик · ' + metrics.localSttTurns.join(', ') : 'Активирован, без завершённых реплик'])
     if (Array.isArray(metrics.localSttRepairedTurns)) technical.push(['Реплики, восстановленные после пропуска SpeechKit', metrics.localSttRepairedTurns.join(', ')])
-    if (typeof metrics.localSttRepairTimeouts === 'number') technical.push(['Реплики, которые Mac не успел распознать', String(metrics.localSttRepairTimeouts)])
+    if (typeof metrics.localSttRepairTimeouts === 'number') technical.push(['Реплики, которые модуль не успел распознать', String(metrics.localSttRepairTimeouts)])
     if (typeof metrics.localSttReused === 'number') technical.push(['Реплик с ранним расчётом', String(metrics.localSttReused)])
     if (typeof metrics.localSttEmpty === 'number') technical.push([backup + ' · без распознанных слов', String(metrics.localSttEmpty)])
   }
@@ -251,12 +264,12 @@ function analysisDetails({ technical, route, call }: DetailContext) {
   const focused = call.transcriptState?.focusedPass
   if (call.transcriptState?.focusedStatus) technical.push(['Повтор по фрагментам', call.transcriptState.focusedStatus === 'failed' ?
     'Не завершён. Использован предыдущий разбор.' : 'Распознано ' + (focused?.filter(l => l.text).length ?? 0) + ' из ' + (focused?.length ?? 0)])
-  if (second) technical.push(['Проверка на Mac', second === 'processed' ? count(call.transcriptState?.secondPass?.length ?? 0, 'фрагмент', 'фрагмента', 'фрагментов') : second === 'failed' ? 'Ошибка' : 'Недоступна'])
+  if (second) technical.push(['Сверка с записью', second === 'processed' ? count(call.transcriptState?.secondPass?.length ?? 0, 'фрагмент', 'фрагмента', 'фрагментов') : second === 'failed' ? 'Ошибка' : 'Недоступна'])
 }
 
 function sessionDetails({ technical, call, metrics }: DetailContext) {
   if (typeof metrics.inputFilter === 'string') technical.push(['Фильтр микрофона', metrics.inputFilter === 'webrtc' ? 'WebRTC и уровень речи' : 'По уровню сигнала'])
-  if (metrics.noiseReduction === 'local') technical.push(['Шумоподавление', 'На Mac перед распознаванием'])
+  if (metrics.noiseReduction === 'local') technical.push(['Шумоподавление', 'Локально перед распознаванием'])
   else if (typeof metrics.noiseReduction === 'string') technical.push(['Шумоподавление Realtime', metrics.noiseReduction === 'near_field' ? 'Для близкого микрофона' : 'Не подтверждено'])
   if (typeof metrics.inputSuppressedMs === 'number') technical.push(['Приглушено вместе с паузами', (metrics.inputSuppressedMs / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' с'])
   if (typeof metrics.turns === 'number') technical.push(['Ходов диалога', String(metrics.turns)])

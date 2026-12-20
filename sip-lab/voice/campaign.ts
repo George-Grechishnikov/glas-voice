@@ -529,6 +529,9 @@ export function conduct(
     pauses.cancel()
     const cuts = await playout.interrupt()
     if (finalized) return
+    // FLUSH_MEDIA clears the PBX queue only. Keep the receiver's jitter
+    // buffer from releasing the end of the cut phrase on the next answer.
+    if (opts.drainReceiver && !shutdown && !stopped && cuts.length) playout.drainReceiver()
     // An empty cuts array by itself does not prove that the caller heard
     // anything (the media socket may have closed before the last mark).
     for (const c of cuts) {
@@ -590,6 +593,7 @@ export function conduct(
   playout.onPlayed = (id, index) => {
     const key = partKey(id, index)
     unplayed.delete(key)
+    if (opts.drainReceiver && !stopped && !unplayed.size && !speaking) playout.drainReceiver()
     phrasePlayback.clear(key)
     captions.played(key)
     if (pauseIds.has(id)) { waitForTurn(); return }

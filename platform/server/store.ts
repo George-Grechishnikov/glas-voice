@@ -137,7 +137,8 @@ async function prepareDatabase(client:pg.PoolClient){
   }
   const interrupted=await q.query<{doc:Call}>("SELECT doc FROM calls WHERE doc->>'ended' IS NULL")
   for(const {doc:a} of interrupted.rows){
-   a.ended=now()
+   a.ended=a.analysisProgress?.startedAt??now()
+   delete a.analysisProgress
    if(a.status!=='answered')a.status='failed'
    a.recording=existsSync(resolve(recordings,a.id+'.wav'))
    a.metrics.sessionInterrupted=true

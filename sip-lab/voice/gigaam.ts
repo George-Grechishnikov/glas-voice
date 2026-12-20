@@ -22,7 +22,8 @@ export function gigaamConfigured(){
 export function launchGigaAMWorker(standby=false){
   return spawn(python,['-IB',worker,...(standby?['--standby']:[])],{
     stdio:['pipe','pipe','ignore'],cwd:root,
-    env:{PATH:'/usr/bin:/bin:/opt/homebrew/bin',HOME:root,LANG:'en_US.UTF-8'}
+    env:{PATH:'/usr/bin:/bin:/opt/homebrew/bin',HOME:root,LANG:'en_US.UTF-8',
+      GLAS_GIGA_CUDA:process.env.GLAS_GIGA_CUDA==='1'?'1':'0'}
   })
 }
 

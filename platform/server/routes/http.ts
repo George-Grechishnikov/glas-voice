@@ -4,10 +4,11 @@ import type { FastifyInstance } from 'fastify'
 
 export const ident = z.object({ id: z.string().regex(/^[a-zA-Z0-9-]+$/) })
 
-export function configureHttp(app: FastifyInstance, host: string, port: number) {
+export function configureHttp(app: FastifyInstance, host: string, port: number, vpnHost?: string) {
+  const hosts = new Set([host, 'localhost', ...(vpnHost ? [vpnHost] : [])].map(h => h + ':' + port))
   app.addHook('onRequest', async (req, reply) => {
     const name = req.headers.host
-    ensure(name === host + ':' + port || name === 'localhost:' + port, 'Недопустимый адрес', 403)
+    ensure(name && hosts.has(name), 'Недопустимый адрес', 403)
     if (req.headers.origin) ensure(req.headers.origin === 'http://' + name, 'Запрос с другого сайта запрещён', 403)
     if (!['GET', 'HEAD'].includes(req.method)) ensure(req.headers['content-type']?.startsWith('application/json'), 'Ожидается JSON', 415)
     reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY')

@@ -1,11 +1,16 @@
 import type {LocalVoice} from './local-profile.ts'
 
+// An imperative price request can mention tax as a condition without
+// asking the seller for the tax rate.
+export const priceRequest=/^(?:тогда )?(?:уточните|подскажите|назовите|повторите|скажите)[, ]+(?:пожалуйста[, ]+)?(?:вашу |окончательную |полную |общую |итоговую ){0,2}(?:цену|сумму|стоимость)(?!\p{L})/iu
+
 // A failed ASR result carries no new evidence. Pass a subject, never a
 // candidate value, earlier supplier text or the wording of the question.
 const subjects:[RegExp,string][]=[
   [/удобно|время.{0,12}говор/u,'может ли человек сейчас говорить'],
   [/перезвон|связаться|позвон/u,'когда связаться'],
   [/како(?:й|го|е|му) (?:зерн|культур)|из (?:двух|партий|них)|к какой/u,'к какой партии'],
+  [priceRequest,'какую сумму назвали'],
   [/ндс|налог/u,'как учтён налог'],
   [/цен|почем|рубл|стоит|сколько.{0,25}(?:за тонну|предлагал|давали|заплат)/u,'какую сумму назвали'],
   [/протеин|белок/u,'показатель белка'],
@@ -28,6 +33,10 @@ export function numberRepair(question:string,text:string){
   const topic=hearingSubject(question)
   if(/\b\d{1,2}:\d{2}\b|перезвон|позвоните/iu.test(text)||topic==='когда связаться')
     return 'Во сколько перезвонить?'
+  // A disputed percentage in a tax reply is not a new asking price.
+  // Ask about inclusion first. Never speak or infer the disputed rate.
+  if(topic==='как учтён налог'&&!/рубл|₽|тонн/iu.test(text))
+    return /ндс/iu.test(question)?'А НДС в цену входит?':'Как учтён налог?'
   if(/рубл|цен[ауые]|стоимост/iu.test(text)||topic==='какую сумму назвали')
     return /за тонну/iu.test(question)?'Повторите цену за тонну целиком, пожалуйста?':'Повторите сумму целиком, пожалуйста?'
   if(/процент|клейковин|протеин|влажност|белок/iu.test(text))return 'Повторите показатель, пожалуйста?'

@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import type {Call,Campaign,Contact,Result} from '../shared.ts'
+import {fieldRole} from '../field-roles.ts'
 import {recipientRefusal} from './analysis.ts'
 import {quoteSource} from './analysis-language.ts'
 import {ensure} from './domain.ts'
@@ -28,10 +29,18 @@ function stamp(c:Contact,clock:number){
 
 function hasOffer(c:Contact,call:Call){
   if(call.status!=='answered')return false
+  // The board may already use a different template. Only the original
+  // call can name its product field. Pre-schema calls used "culture".
+  const anchors=call.schema?.fields.filter(f=>{
+    const role=fieldRole(f)
+    return role==='culture'||role==='item_anchor'
+  })
+  if(anchors&&anchors.length!==1)return false
+  const key=anchors?.[0].id??'culture'
   const seller=call.transcript.filter(l=>l.speaker==='user'&&l.source!=='local')
   return c.result?.items.some(item=>{
-    const fact=item.fields.culture
-    const source=call.result?.items.find(i=>i.itemId===item.itemId)?.fields.culture
+    const fact=item.fields[key]
+    const source=call.result?.items.find(i=>i.itemId===item.itemId)?.fields[key]
     return !!fact?.value&&fact.ms!=null&&source?.value===fact.value&&source.ms===fact.ms&&
       source.quote===fact.quote&&!!quoteSource(seller,fact)
   })

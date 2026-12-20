@@ -6,7 +6,7 @@ import {callRefusal,endConversation,isDoNotCall} from './refusal-language.ts'
 export type CallbackRequest=
   |{kind:'none'}
   |{kind:'cancel'|'unclear',reason:string}
-  |{kind:'timed',at:string,reason:string,proof:Fact,withinWindow:boolean}
+  |{kind:'timed',at:string,reason:string,proof:Fact,withinWindow:boolean,explicitDay:boolean}
 
 const request=/(?<!\p{L})(?:(?:пере|по)?звони(?:те)?|перезванивай(?:те)?|набер(?:и|ите)|набирай(?:те)?|свяжи(?:сь|тесь)|созвонимся|перезвонить (?:мне|нам)|(?:можете|можно|давайте) (?:(?:мне|нам|вы) )?(?:(?:пере|по)?звонить|набрать|созвониться))(?!\p{L})/u
 const decline=/(?<!\p{L})(?:не (?:нужно |надо |стоит |вздумайте )?(?:(?:мне|нам|сюда|больше|никогда) )*(?:(?:по|пере)?звон|перезван|наб[ие]р|связ|беспокои)|(?:пере|по)?звон\p{L}* (?:больше )?не (?:надо|нужно|стоит)|(?:пере|по)звон(?:ю|им)(?!\p{L})|(?:я |мы )?сам(?:а|и)? набер(?:у|ем)|отмен\p{L}* (?:пере)?звон|не (?:хочу|желаю) (?:больше )?(?:ваших )?звонков)/u
@@ -226,7 +226,11 @@ function readRequest(config:Config,call:Call):CallbackRequest{
     const related=sources.slice(0,-1).map(cite)
     const proof:Fact={value:at,...cite(l),...(related.length?{related}:{})}
     const date=when.explicitDay?'По просьбе собеседника.':'Дата не названа. Выбрано ближайшее указанное время.'
-    decision={kind:'timed',at,proof,withinWindow,reason:withinWindow?date:date+' Вне часов звонков кампании.'}
+    // A precise delay is sufficient for scheduling, but not a calendar
+    // day stated by the caller. Keep the distinction in the evidence API.
+    const explicitDay=when.explicitDay&&sources.some(source=>calendar.test(norm(source.text)))&&
+      !sources.some(source=>/через \d+ (?:час|минут)/u.test(numericText(timeText(norm(source.text)))))
+    decision={kind:'timed',at,proof,withinWindow,explicitDay,reason:withinWindow?date:date+' Вне часов звонков кампании.'}
   }
   return decision
 }

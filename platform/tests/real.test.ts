@@ -74,9 +74,15 @@ test('Длительность и медианы первого сеанса с�
 type LogEntry = { event:string,time:string,ms:number,at:number,played_ms:number,queue_ms:number }
 
 test('История сверяется с временными отметками завершённых сеансов локального журнала', t => {
-  if (!existsSync(logFile)) return t.skip('Локального журнала нет')
+  const dir = join(LAB, '.runtime')
+  if (!existsSync(dir)) return t.skip('Локального журнала нет')
+  // Rotation moves completed realtime sessions out of voice.log.
+  // Use the same frozen bytes on both sides of the comparison.
+  const files = readdirSync(dir).filter(name => /^voice-realtime-\d{8}-\d{6}\.log$/u.test(name)).sort()
+  if (existsSync(logFile)) files.push(basename(logFile))
+  const text = files.map(name => readFileSync(join(dir, name), 'utf8')).join('\n')
   const logs:LogEntry[]=[]
-  for(const line of readFileSync(logFile,'utf8').split('\n')) {
+  for(const line of text.split('\n')) {
     if(!line.startsWith('{')) continue
     try {
       const row = JSON.parse(line)
@@ -84,19 +90,21 @@ test('История сверяется с временными отметкам
     } catch { /* the running logger may be appending its last line */ }
   }
   const ends = logs.filter(e=>e.event==='realtime_end')
-  if(!ends.length) return t.skip('В текущем журнале нет завершённых сеансов')
-  const imported = history(published.id)
+  if(!ends.length) return t.skip('В доступных журналах нет завершённых сеансов')
+  const imported = history(published.id, text)
   assert.equal(new Set(imported.map(c=>c.started)).size, imported.length)
   assert.equal(new Set(imported.map(c=>c.id)).size, imported.length)
   let checked=0,total=0,start=-1
   const byTime=new Map(imported.map(call=>[call.started,call]))
+  const seen = new Set<string>()
   for (const [index,end] of logs.entries()) {
     if(end.event==='realtime_start') start=index
     if(end.event!=='realtime_end'||start<0) continue
     const call=byTime.get(logs[start].time)
     const events=logs.slice(start+1,index)
     start=-1
-    if(!call || call.metrics.source!==basename(logFile)) continue
+    if(!call || call.metrics.source!==basename(logFile) || seen.has(call.started)) continue
+    seen.add(call.started)
     // Reconstruct from event timestamps instead of trusting since_stop_ms.
     // A greeting has no preceding human speech and must not enter this metric.
     const latency:number[]=[]

@@ -119,7 +119,7 @@ export function dialState(c:Campaign,contacts:Contact[],calls:Call[],active:stri
    .sort((a,b)=>Date.parse(a.scheduled!)-Date.parse(b.scheduled!))
  const running=contacts.some(p=>live&&p.id===live.contactId&&!p.paused&&p.authorizedVersion===c.version)||scheduled.length>0
  const tried=contacts.filter(p=>p.attempts>0).length
- const label=!c.version?'Черновик':c.paused?'На паузе':live?'Идёт звонок':scheduled.length?'Ждёт перезвона':!tried?'Не запускалась':'Нет активных звонков'
+ const label=!c.version?'Черновик':c.paused?'На паузе':live?.analysisProgress?'Идёт анализ':live?'Идёт звонок':scheduled.length?'Ждёт перезвона':!tried?'Не запускалась':'Нет активных звонков'
  return {label,running,live,scheduled,tried}
 }
 

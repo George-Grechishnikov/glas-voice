@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {CalendarClock,ChevronLeft,ChevronRight,CircleAlert,Clock3,RefreshCw,Search,Server,ShieldCheck,Smartphone,UploadCloud} from 'lucide-react'
-import type {Campaign,Config,Contact,PhoneStatus,ContactFile,ImportPreview} from '../shared.ts'
+import type {Call,Campaign,Config,Contact,PhoneStatus,ContactFile,ImportPreview} from '../shared.ts'
 import {campaignVoices,isCampaignVoice,voiceName,maleVoice,voiceProblem,voiceNotice} from '../shared.ts'
 import {api,Dialog,err,lineStatus,phases,pretty,sipClient,Spin,zoiperSetup} from './ui.tsx'
 import {actionText,nextStep,permitted} from './activity.ts'
@@ -9,7 +9,7 @@ import {ContactPlan} from './ContactPlan.tsx'
 import {stageLabel} from './position-export.ts'
 import './phone.css'
 
-type Props={focusId?:string,bans:ReadonlySet<string>,target?:'contacts'|'import',campaign:Campaign,config:Config,change:(p:Partial<Config>)=>void,contacts:Contact[],phone:PhoneStatus,refresh:()=>void}
+type Props={focusId?:string,bans:ReadonlySet<string>,target?:'contacts'|'import',campaign:Campaign,config:Config,change:(p:Partial<Config>)=>void,contacts:Contact[],analyzing:Call[],phone:PhoneStatus,refresh:()=>void}
 type Part='line'|'hours'|'import'|'contacts'
 type Job='check'|'preview'|'apply'
 const tabs={all:'Все',scheduled:'По плану',paused:'На паузе',refused:'Отказы'}
@@ -26,7 +26,7 @@ export default function Phone(props:Props){
  return <PhonePage key={props.campaign.id} {...props}/>
 }
 
-function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh,bans}:Props){
+function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh,bans,analyzing}:Props){
  const refused=(c:Contact)=>bans.has(c.phone)
  const [expanded,setExpanded]=useState<Partial<Record<Part,boolean>>>({line:!isCampaignVoice(config.phone.voice)})
  useEffect(()=>{
@@ -56,18 +56,22 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
  const settings=config.phone
  const patch=(fields:Partial<Config['phone']>)=>change({phone:{...settings,...fields}})
  const live=checked??phone
+ const t2=live.transport==='t2'
  const selectedVoice=isCampaignVoice(settings.voice)?settings.voice:''
- const warning=voiceProblem(settings.voice,live)
- const notice=voiceNotice(settings.voice)
+ const warning=voiceProblem(t2?'omni':settings.voice,live)
+ const notice=voiceNotice(settings.voice,t2||!!live.vpnHost)
  // A successful SIP query can precede a failure of the voice service.
- const pbx=live.online||live.registered||/голосовой сервер/i.test(live.detail)
+ const pbx=t2?live.online:live.online||live.registered||/голосовой сервер/i.test(live.detail)
  const state=lineStatus(live)
- const guidance=!pbx?'Запустите локальную АТС на Mac.'
+ const guidance=t2?live.detail||'Проверьте Bluetooth на iPhone с SIM Т2.'
+  :live.vpnHost&&!live.online?'Проверьте АТС и голосовой сервис на сервере.'
+  :!pbx?'Запустите локальную АТС на Mac.'
   :!live.online?'Перезапустите голосовой сервер на Mac.'
+  :live.busy&&analyzing.some(c=>!c.ended)?'Дождитесь окончания анализа.'
   :live.busy?'Дождитесь окончания разговора.'
-  :!live.registered?zoiperSetup+' Затем обновите статус.'
+  :!live.registered?zoiperSetup(live)+(live.vpnLocalOnly?'':' Затем обновите статус.')
   :!campaign.version?'Для тестового звонка опубликуйте кампанию.'
-  :live.client==='Linphone'?'Для перехода на Zoiper отключите профиль стенда в Linphone без удаления. Откройте Zoiper на iPhone в той же сети Wi-Fi, что и Mac.':''
+  :live.client==='Linphone'?zoiperSetup(live):''
  const zone=campaign.version?campaign.config.phone.timezone:settings.timezone
  const clock=localTime(settings.timezone,now).slice(-5)
  const overnight=settings.start>settings.end
@@ -159,24 +163,24 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
     </div>
     {error?.job==='check'?alert:guidance&&<p className="ph-fine">{guidance}</p>}
     {warning&&<p id="voice-warning" className="ph-alert" role="status">{warning}</p>}
-    {sectionToggle('line','Линия',settings.callerId+' · '+voiceName(settings.voice))}
+    {sectionToggle('line','Линия',t2?'Т2 · '+voiceName('omni'):settings.callerId+' · '+voiceName(settings.voice))}
     <div className="ph-reveal" id="ph-line">
     <div className="ph-network" aria-live="polite" aria-busy={job==='check'}>
      <div className="ph-link">
       <span className="ph-icon"><Server size={18}/></span>
-      <span>Локальная АТС</span><span className="ph-signal" data-online={pbx}>{pbx?'На связи':'Недоступна'}</span>
+      <span>{t2?'Звуковой мост':live.vpnHost?'Серверная АТС':'Локальная АТС'}</span><span className="ph-signal" data-online={pbx}>{pbx?'На связи':'Недоступна'}</span>
      </div>
      <div className="ph-link">
       <span className="ph-icon"><Smartphone size={19}/></span>
-      <span>{sipClient(live)}<small>sip:{live.extension}</small></span><span className="ph-signal" data-online={live.registered&&!live.busy}>{!pbx?'Нет данных':live.busy?'Занято':live.registered?'На связи':'Не в сети'}</span>
+      <span>{t2?<>iPhone · SIM Т2<small>Bluetooth HFP</small></>:<>{sipClient(live)}<small>sip:{live.extension}</small></>}</span><span className="ph-signal" data-online={live.registered&&!live.busy}>{!pbx?'Нет данных':live.busy?'Занято':live.registered?'На связи':t2?'Недоступно':'Не в сети'}</span>
      </div>
     </div>
-    <label className="field"><span>Исходящая линия</span>
+    {t2?<p className="ph-fine">Для теста используется SpeechKit → GigaChat Pro → Глас. Расписание и повторы отключены.</p>:<label className="field"><span>Исходящая линия</span>
      <select value={settings.callerId} onChange={e=>patch({callerId:e.target.value})}>
       {numbers.map(n=><option key={n} value={n} disabled={!live.callerIds.includes(n)}>{n}</option>)}
      </select>
-    </label>
-    <label className="field"><span>Голос менеджера</span>
+    </label>}
+    <label className="field"><span>{t2?'Голос в настройках кампании':'Голос менеджера'}</span>
      <select value={selectedVoice} aria-describedby={warning?'voice-warning':'voice-notice'}
       onChange={e=>{
        const voice=e.target.value
@@ -186,7 +190,7 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
       {campaignVoices.map(v=><option key={v} value={v}>{voiceName(v)} · {maleVoice(v)?'мужской':'женский'}{voiceProblem(v,live)&&' · недоступен'}</option>)}
      </select>
     </label>
-    {notice&&<p id="voice-notice" className="ph-fine">{notice}</p>}
+    {notice&&!t2&&<p id="voice-notice" className="ph-fine">{notice}</p>}
     </div>
    </section>
    <section className="panel ph-settings">
@@ -215,7 +219,7 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
   <section className="panel ph-queue">
    <div className="block-head"><div><h3>Очередь контактов <span className="ph-count">{rows.length}</span></h3>
     {rows.length>0&&<p>Часовой пояс кампании · {cities[zone]??zone}</p>}</div>
-    <span className="ph-protect"><ShieldCheck size={16}/>Внешние звонки отключены</span>
+    <span className="ph-protect"><ShieldCheck size={16}/>{t2?'Только тестовый номер Т2':'Внешние звонки отключены'}</span>
    </div>
    {sectionToggle('import','Импорт контактов','XLSX, CSV')}
    <div className="ph-reveal" id="ph-import">
@@ -251,8 +255,9 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
      <div className="ph-entry ph-head"><span>Контакт</span><span>Статус и шаг</span><span>Попыток</span><span>Время контакта</span><span/></div>
      {found.slice(current*pageSize,(current+1)*pageSize).map(c=>{
       const blocked=refused(c)
+      const analysis=analyzing.find(call=>call.id===c.lastCallId)
       const step=nextStep(c)
-      const active=!!c.scheduled&&permitted(campaign,c)&&c.phone==='sip:'+phone.extension
+      const active=!t2&&!!c.scheduled&&permitted(campaign,c)&&c.phone==='sip:'+phone.extension
       const job=c.callbackJob
       const limit=campaign.config.phone.attempts
       const planState=queueState(campaign,c,blocked,phone)
@@ -260,18 +265,18 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
        <div className="ph-id"><b>{c.company||c.phone}</b>{c.company&&<small>{c.phone}</small>}
         {c.alternatePhones?.map(p=><small key={p}>Доп. {p}</small>)}
        </div>
-       <div className="ph-time"><span className={'ph-state'+(blocked?' ph-blocked':active&&!campaign.paused?' ph-open':'')}>{phases[c.status]}</span>
-        {step&&<small>{actionText[step]}</small>}
+       <div className="ph-time"><span className={'ph-state'+(blocked?' ph-blocked':active&&!campaign.paused?' ph-open':'')}>{analysis?'Идёт анализ':phases[c.status]}</span>
+        {analysis?<a className="qp-board-link" href={'#history/'+analysis.id}>К звонку ↗</a>:step&&<small>{actionText[step]}</small>}
         {(c.result||c.stageOverride||['busy','no_answer','failed','rejected'].includes(c.status))&&
          <a className="qp-board-link" href={'#results/board/'+c.id} title="Открыть на канбане">{stageLabel(campaign,c.result,c)} ↗</a>}
        </div>
        <span className="ph-tries"><small>Попыток </small>{c.attempts}{!!campaign.version&&' / '+limit}</span>
        <div className="ph-time">{c.scheduled?<time dateTime={c.scheduled}>{pretty(c.scheduled,zone)}</time>:'Не назначено'}
-        <small>{planState.label}{planState.reason?' · '+planState.reason:''}</small>
+        {(!analysis||blocked)&&<small>{planState.label}{planState.reason?' · '+planState.reason:''}</small>}
         {c.retryJob&&<small>Повтор · {voiceName(c.retryJob.voice)}</small>}
         {job&&<small>По просьбе собеседника · {voiceName(job.voice)}</small>}
        </div>
-       <button className="btn small ph-plan" onClick={()=>{clear();setPlan(c)}} disabled={busy||blocked||['ringing','dialing'].includes(c.status)} title={blocked?'Контакт отказался от звонков':'Настроить время'}><CalendarClock size={15}/>{c.scheduled?'Изменить':'Назначить'}</button>
+       <button className="btn small ph-plan" onClick={()=>{clear();setPlan(c)}} disabled={busy||blocked||!!analysis||['ringing','dialing'].includes(c.status)} title={blocked?'Контакт отказался от звонков':analysis?'Дождитесь окончания анализа':'Настроить время'}><CalendarClock size={15}/>{c.scheduled?'Изменить':'Назначить'}</button>
       </div>
      })}
     </div>
@@ -298,7 +303,7 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
     </div>}
     {!!upload.result.invalid.length&&<div className="ph-alert">Проверьте строки {upload.result.invalid.slice(0,20).join(', ')}{upload.result.invalid.length>20?'…':''}. Неверные номера будут пропущены.</div>}
     {upload.result.sample.length?<details className="ph-examples"><summary>Показать первые контакты</summary>{upload.result.sample.map(c=><div className="ph-sample" key={c.id}><span>{c.company||'—'}</span><b>{[c.phone,...(c.alternatePhones??[])].join(' · ')}</b></div>)}</details>:<div>Нет новых номеров для импорта.</div>}
-    <p className="ph-fine">Контакты будут на паузе. Внешние звонки отключены.</p>
+    <p className="ph-fine">Контакты будут на паузе. Обзвон базы отключён.</p>
     {alert}<div className="ph-actions">
      <button className="btn" disabled={busy} onClick={()=>{setUpload(undefined);clear()}}>Отмена</button>
      <button className="btn primary" disabled={busy||!upload.result.count} onClick={apply}>{busy&&<Spin/>}Добавить в очередь</button>

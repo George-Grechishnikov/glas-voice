@@ -1,5 +1,12 @@
+import { isDeepStrictEqual } from 'node:util'
+import { gapPrice } from './gap-price.ts'
+import { sharedWeight } from './shared-weight.ts'
+import { listWeight } from './weight-list.ts'
+import { measuredAnswer, restatedPrice, restatedTax, statedGrade } from './audio-fact.ts'
+import { repeatedWeight } from './seller-weight.ts'
+import { sellerCorrection } from './seller-correction.ts'
 // Verify one proposed CRM field against the actual dialogue, in order of evidential strength.
-import { recognitionConflicts, type Config, type Fact, type Field } from '../shared.ts'
+import { provisionalFact, recognitionConflicts, type Config, type Fact, type Field } from '../shared.ts'
 import {
   affirmative,
   compatible,
@@ -44,6 +51,9 @@ import {
 } from './commercial.ts'
 import { cropMentions } from './conversation-patterns.ts'
 import { readOfferAmount } from './offer-amount.ts'
+import { priceWithCurrency } from './offer-restatement.ts'
+import { statedTax, taxRecap } from './seller-tax.ts'
+import { splitRate } from './split-rate.ts'
 
 function toolSource(config: Config, call: EvidenceText, field: Field, fact: Fact, anchor?: string): Fact | null {
   if (protectedKind(field) || procurement(config) && commercialField(field.id) || fact.quote || fact.ms != null || fact.confirmedMs != null) return null
@@ -57,8 +67,21 @@ function toolSource(config: Config, call: EvidenceText, field: Field, fact: Fact
 }
 
 export function verifiedFact(config: Config, call: EvidenceText, field: Field, fact: Fact, own?: string, anchors: string[] = []): Fact | null {
+  if (provisionalFact(fact)) {
+    if (!own || field.scope !== 'item' || field.id !== 'price' || !procurement(config) ||
+        fact.value !== null || !fact.draftRubles || !compatible(field, fact.draftRubles)) return null
+    const candidate = fact.audio?.method === 'gap' ? gapPrice(call, own, anchors) :
+      splitRate(call, call.transcript.findIndex(l => l.speaker === 'user' && l.ms === fact.ms), own, anchors)
+    return candidate && isDeepStrictEqual(fact, candidate) ? candidate : null
+  }
   if (!compatible(field, fact.value)) return null
   if (fact.toolCallId) return toolSource(config, call, field, fact, own)
+  if (own && field.id === 'volume' && field.scope === 'item' && procurement(config) && fact.confirmedMs == null) {
+    const listed = listWeight(call, fact, own, anchors)
+    if (listed) return listed
+    const each = anchors.includes(own) && sharedWeight(call, anchors)
+    if (each && each.value === fact.value && each.ms === fact.ms && each.quote === fact.quote) return each
+  }
   const match = sourceContext(config, call, field, fact, own, anchors)
   if (!match) return null
   const { src, proof, prev, context, scoped, referenced, asked, loading, pickup, kind } = match
@@ -73,6 +96,12 @@ export function verifiedFact(config: Config, call: EvidenceText, field: Field, f
   const sourcePart = referenced(src.quote).length ? localPart(src.quote, own, anchors) : src.quote
   if (!sourcePart) return null
   const numericExchange = scoped && typeof fact.value === 'number'
+  if (scoped && /^(?:vat|delivered_vat|floor_vat)$/u.test(field.id) &&
+      compareReadings(call).some(d => d.ms === src.line.ms && d.field === 'vat')) return null
+  if (scoped && own && field.id === 'vat' && fact.confirmedMs == null && sourcePart === src.line.text.trim()) {
+    const recap = taxRecap(call, src.index, own, anchors)
+    if (recap && fact.value === recap.value && !hasLaterCorrection(match)) return recap
+  }
   if (scoped && field.id === 'vat' && fact.value === taxReply(call, src.index) && sourcePart === src.line.text &&
     (fact.confirmedMs == null || fact.confirmedMs === src.line.ms)) {
     const sale = call.transcript[src.index - 2]
@@ -98,6 +127,10 @@ export function verifiedFact(config: Config, call: EvidenceText, field: Field, f
   if (recognitionConflicts(call).some(c => c.ms === src.line.ms)) return null
   if (['volume', 'price'].includes(field.id) && (typeof fact.value !== 'number' || fact.value <= 0)) return null
   if (hasLaterCorrection(match)) return null
+  if (own && field.scope === 'item' && (field.id === 'volume' || field.id === 'price') && fact.confirmedMs == null) {
+    const correction = sellerCorrection(call, src.index, field.id, proof, own, anchors)
+    if (correction) return correction
+  }
   if (scoped && own && fact.confirmedMs == null && (
     field.id === 'vat' && commonTax(src.line.text) || field.id === 'volume' && cropMentions(call.transcript[src.index + 1]?.text ?? '').length > 1)) {
     return listRecap(call, src.index, proof, own, anchors, field.id)
@@ -106,8 +139,18 @@ export function verifiedFact(config: Config, call: EvidenceText, field: Field, f
   // Prefer an explicit confirmation. A paraphrase may corroborate a
   // supplier statement, but must never add a confirmation timestamp.
   return confirmedTax(match)
+    ?? (scoped && own && field.id === 'vat' && fact.confirmedMs == null
+      ? restatedTax(call, src.index, proof, own, anchors) : undefined)
     ?? confirmedReadback(exchangeContext)
     ?? repeatedFact(exchangeContext)
+    ?? (scoped && own && field.id === 'vat' && fact.confirmedMs == null
+      ? statedTax(call, src.index, field, proof, own, anchors) : undefined)
+    ?? (scoped && own && field.id === 'volume' && fact.confirmedMs == null
+      ? repeatedWeight(call, src.index, proof, own, anchors) : undefined)
+    ?? (scoped && own && field.id === 'wheat_class' && fact.confirmedMs == null
+      ? statedGrade(call, src.index, proof, own, anchors) : undefined)
+    ?? (scoped && own && fact.confirmedMs == null && ['volume', 'protein', 'moisture', 'gluten'].includes(field.id)
+      ? measuredAnswer(call, src.index, field.id, proof, own, anchors) : undefined)
     ?? statedPrice(exchangeContext)
 }
 
@@ -387,7 +430,9 @@ function statedPrice(match: ExchangeContext): Fact | null {
     if (detailed && field.id === 'price' && (fact.confirmedMs == null || fact.confirmedMs === call.transcript[src.index + 2]?.ms)) {
       const revised = revisedRate(call, src.index, own, anchors, proof)
       if (revised) return revised
-      if (fact.confirmedMs == null) return inheritedRate(call, src.index, own, anchors, proof) ?? null
+      if (fact.confirmedMs == null) return inheritedRate(call, src.index, own, anchors, proof)
+        ?? (own ? priceWithCurrency(call, src.index, proof, own, anchors) ??
+          restatedPrice(call, src.index, proof, own, anchors) : undefined) ?? null
     }
   }
   return null

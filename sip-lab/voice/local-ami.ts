@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, lstatSync } from 'node:fs'
-import { createConnection } from 'node:net'
+import { createConnection, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { directChannelId, RtcpStats } from './rtcp.ts'
 
@@ -29,7 +29,7 @@ export function localToken(file: 'ami' | 'voice-control') {
 // Dedicated AMI connection. Only constants and random identifiers enter AMI.
 // User-supplied campaign values and API traffic never become origination arguments.
 export class LocalPhone {
-  private socket = createConnection({host:'127.0.0.1', port:15038})
+  private socket: Socket
   private pending = new Map<string, { resolve:(text:string)=>void, reject:()=>void, contact?:(m:Message)=>void }>()
   private buffer = ''
   private action = randomUUID()
@@ -47,7 +47,8 @@ export class LocalPhone {
   onFailure?: (state:'busy'|'failed'|'no_answer',reason:string)=>void
   onRinging?: ()=>void
 
-  constructor() {
+  constructor(path?: string) {
+    this.socket = path ? createConnection({path}) : createConnection({host:'127.0.0.1', port:15038})
     this.socket.setEncoding('utf8')
     this.socket.on('error', () => this.socket.destroy())
     this.socket.on('close', () => {

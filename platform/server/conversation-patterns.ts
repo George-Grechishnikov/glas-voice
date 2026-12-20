@@ -31,6 +31,13 @@ export function unclearOffer(text:string){
   }
   return false
 }
+// A supplier can explicitly say that a reading is unavailable. This is
+// evidence of a failed clarification, never a zero or a measured value.
+const missingMeasurement = /(?:^|[^\p{L}])(?:не (?:знаю|помню|могу сказать|подскажу|измерял[аи]?|мерил[аи]?|проверял[аи]?|замерял[аи]?|в курсе|ебу)|неизвестн[оа]?|нет (?:данных|анализов)|без понятия|понятия не имею|хз)(?!\p{L})/u
+export function unavailableMeasurement(text: string) {
+  return missingMeasurement.test(norm(text)) && !text.includes('?') && !/\d/u.test(numericText(text))
+}
+
 export function questionTopic(question:string){
   const q=norm(question)
   if(/мессендж|телеграм|продублир|на этот же номер/u.test(q))return 'message'
@@ -70,6 +77,7 @@ export function signals(words:string,question:string){
   has('quality',/анализ|замер|мерили|качеств|класс|четверк|пятерк|протеин|белок|клейковин|влажност|масличност|сорност|примес/u)
   has('guess',/по памяти|примерно|кажется|где-то|около|вроде|наверно|порядка/u)
   has('unknown',/не знаю|не скажу|не помню|не мерил|не счит|нет под рукой|под рукой нет|цифр\p{L}* (?:нет|не)|не открыт|потом найду|не дам/u)
+  if(topic==='quality'&&unavailableMeasurement(t))flags.add('unknown')
   const statements=words.split(/(?<=[.!?])\s+/u)
   const locations=statements.filter(s=>!asksPickupRole(norm(s)))
   const pickupRole=locations.length!==statements.length

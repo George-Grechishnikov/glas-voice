@@ -10,9 +10,13 @@
 .pos-wrap button[aria-expanded]>svg{transition:transform .17s ease}
 .pos-contact-col{width:18%}
 .pos-col-culture{width:13%}
-.pos-col-price{width:18%}
-.pos-col-volume{width:14%}
-.pos-col-vat{width:14%}
+.pos-col-price{width:17%}
+.pos-col-volume{width:11%}
+.pos-col-vat{width:18%}
+.pos-wide .pos-contact-col{width:16%}
+.pos-wide .pos-col-culture{width:12%}
+.pos-wide .pos-col-price{width:16%}
+.pos-wide .pos-col-volume{width:9%}
 .pos-expand-col{width:50px}
 .pos-overview>*,.pos-indicator>*{border-top:1px solid var(--p-line)}
 .pos-overview .pos-contact{padding-left:22px}
@@ -89,8 +93,8 @@
   .pos-name{display:block;font-weight:430;color:var(--p-muted);font-size:12px;margin-bottom:4px}
   .pos-wrap .pos-peek .pos-value{font-size:15px}
   .pos-overview .pos-expand{position:absolute;top:11px;right:13px}
-  .pos-overview .is-quality{grid-column:span 2}
-  .pos-overview .is-quality.is-empty{display:none}
+  .pos-overview .is-quality:not(:has(+.is-shipping:not(.is-empty))){grid-column:span 2}
+  .pos-overview .is-empty{display:none}
   .pos-drill{padding-inline:14px}
 }
 @container(max-width:660px){
@@ -112,7 +116,8 @@
   .pos-history>div{grid-template-columns:auto 1fr;gap:1px 14px;align-items:center}
   .pos-history p{grid-column:1/-1;font-size:14px}
   .pos-overview{grid-template-columns:repeat(2,minmax(0,1fr));padding:17px 18px 20px;gap:16px 12px}
-  .pos-overview .is-quality{grid-column:1/-1}
+  .pos-overview .is-quality:not(:has(+.is-shipping:not(.is-empty))),
+  .pos-overview .is-quality.is-empty+.is-shipping{grid-column:1/-1}
   .pos-drill{padding:0}
   .pos-more{padding:13px 18px}
   .pos-more button:last-child{margin-left:0}
@@ -147,4 +152,58 @@
  .pos-unattached{margin:0 10px 12px;padding:12px}
  .pos-unattached button{grid-template-columns:1fr auto;gap:4px 8px}
  .pos-unattached span{grid-row:2;grid-column:1/-1}
+}
+.pos-price-review{display:block;color:#85421c;background:#fff2e5;border:0;border-radius:8px;padding:8px 11px;text-align:left;max-width:100%;font-size:13px;font-weight:550;line-height:1.45;overflow-wrap:anywhere}
+.pos-price-review:hover{background:#ffead6}
+.pos-accepted{font-size:13px;font-weight:600;line-height:1.45;color:#24634c;padding:6px 0;overflow-wrap:anywhere}
+.pos-work .pos-accepted {padding:0 22px 12px}
+.pos-all,.pos-tasks {border-top:1px solid var(--p-line)}
+.pos-all>summary,.pos-tasks>h4 {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  padding:15px 22px;
+  font-size:15px;
+  font-weight:580;
+  letter-spacing:-.025em;
+  line-height:1.35;
+  margin:0;
+  color:#262520;
+}
+.pos-tasks>h4>span {
+  display:inline-grid;
+  place-items:center;
+  padding:0 6px;
+  min-width:21px;
+  height:21px;
+  border-radius:12px;
+  background:#fff0df;
+  color:#8b420f;
+  font-size:12px;
+  font-weight:560;
+}
+.pos-tasks h5 {margin:0;padding:10px 22px;background:#f6f5f2;font-size:14px;font-weight:580}
+.pos-tasks .pos-audit thead {display:none}
+.pos-tasks .pos-audit .pos-indicator>* {padding-block:7px}
+.pos-tasks .pos-indicator .pos-value.pos-empty {color:#837e76}
+.pos-tasks .pos-indicator th small {display:none}
+.pos-all>summary {cursor:pointer;justify-content:space-between;font-size:14px;font-weight:520;list-style:none}
+.pos-all>summary::-webkit-details-marker {display:none}
+.pos-all>summary:hover {background:#faf9f7}
+.pos-all[open]>summary svg {transform:rotate(180deg)}
+.pos-all .pos-number {font-size:14px;color:#262520;font-weight:580}
+.pos-review .pos-work+.pos-unattached {margin-top:14px}
+@container (max-width:660px) {
+  .pos-tasks>h4,.pos-all>summary {padding:14px 18px}
+  .pos-tasks h5 {padding-inline:18px}
+  .pos-all .pos-number,.pos-work .pos-accepted {padding-inline:18px}
+  .pos-tasks .pos-audit .pos-indicator {padding-block:10px}
+  .pos-tasks .pos-audit .pos-indicator>* {padding-block:0}
+  .pos-tasks .pos-audit .pos-indicator.pos-empty {grid-template-rows:auto;gap:0 9px}
+  .pos-tasks .pos-indicator.pos-empty th {font-size:14px;color:#292821}
+  .pos-tasks .pos-indicator.pos-empty .pos-status,
+  .pos-tasks .pos-indicator.pos-empty .pos-reading {display:none}
+  .pos-tasks .pos-indicator.pos-empty .pos-source {grid-row:1}
+  .pos-tasks .pos-indicator.pos-check .pos-status {padding-right:8px}
+  .pos-tasks .pos-source .fn-pencil {min-width:36px;border-radius:8px;background:#f7f6f3}
 }

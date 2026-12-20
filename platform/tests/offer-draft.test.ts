@@ -1,3 +1,4 @@
+import {checkGapPrice} from './check-gap-price.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync,existsSync} from 'node:fs'
@@ -7,6 +8,7 @@ import {cropIds} from '../server/conversation-patterns.ts'
 import {localOfferDraft} from '../server/offer-draft.ts'
 import {cropStem,verifiedFact,verifyResult} from '../server/analysis.ts'
 import {answerPrompt,commonTax,loadingRequest} from '../server/commercial.ts'
+import {vat} from '../server/analysis-field.ts'
 
 // Explicit read-only replay. Never copy a phone number, a call ID, a
 // transcript or a recognized offer into the fixture or diagnostic output.
@@ -47,18 +49,105 @@ if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')test('Локальные запис�
     for(const item of result.items){
       assert.ok(quoteSource(lines,item.fields.culture))
       for(const [id,fact] of Object.entries(item.fields)){
-        if(fact.value==null)continue
+        if(fact.value==null&&fact.draftRubles==null)continue
+        if(fact.audio?.method==='gap'){
+          checkGapPrice(call,result,id,fact)
+          quotes++
+          continue
+        }
         assert.ok(quoteSource(lines,fact))
         if(['price','delivered_price'].includes(id)&&fact.confirmedMs==null){
           assert.ok(fact.readbackMs==null)
           const line=quoteSource(lines,fact)!.line
           assert.ok(line.source==='reviewed'||line.ms!==call.metrics.transcriptTailMs)
+          if(fact.audio?.clarification==='split'){
+            const index=call.transcript.indexOf(line)
+            const [low,question,repeat]=call.transcript.slice(index+1,index+4)
+            assert.deepEqual(fact.related,[low,question,repeat].map(({ms,text})=>({ms,quote:text})))
+            assert.deepEqual([low.speaker,question.speaker,repeat.speaker],['user','assistant','user'])
+            const a=tradeNumbers(line.text),b=tradeNumbers(low.text)
+            assert.ok(a.length===1&&b.length===1&&a[0].value%1000===0&&b[0].value<1000&&b[0].currency==='RUB')
+            assert.equal(fact.value,null)
+            assert.equal(a[0].value+b[0].value,fact.draftRubles)
+            assert.ok(!tradeNumbers(question.text).length&&/рубл.+за тонну/iu.test(question.text))
+            const state=call.transcriptState!
+            const echo=state.gigaPass?.find(g=>g.ms===repeat.ms&&g.endMs===fact.audio!.endMs)
+            assert.ok(echo)
+            const agrees=(text:string)=>tradeNumbers(text).length===1&&tradeNumbers(text)[0].value===fact.draftRubles
+            assert.ok(agrees(echo.raw)&&agrees(echo.text))
+            assert.ok([...state.secondPass??[],...state.focusedPass??[]].some(g=>
+              g.ms<echo.endMs&&g.endMs>echo.ms&&agrees(g.text)))
+            assert.equal(result.action,'manager_review')
+            continue
+          }
           const numbers=tradeNumbers(fact.quote!).filter(n=>!n.superseded&&['other','price'].includes(n.role))
           assert.ok(numbers.some(n=>n.value===fact.value&&!n.shorthand&&n.unit!=='incompatible'&&n.basis!=='kg'))
           assert.ok(!compareReadings(call).some(d=>d.field==='price'&&d.ms===line.ms))
-          assert.ok(!fact.related||fact.related.every(q=>call.transcript.some(l=>
+          if(fact.audio?.clarification==='currency'){
+            const index=call.transcript.indexOf(line)
+            const cited=[index-1,index+1,index+2].map(n=>call.transcript[n])
+            assert.deepEqual(cited.map(l=>l.speaker),['assistant','assistant','user'])
+            assert.ok(cited.every(l=>!l.source))
+            assert.deepEqual(fact.related,cited.map(({ms,text})=>({ms,quote:text})))
+            assert.match(cited[0].text,/тонну/iu)
+            assert.match(cited[1].text,/валют|рублях/iu)
+            assert.match(cited[2].text,/рубл|₽/iu)
+            assert.ok(!tradeNumbers(cited[2].text).length)
+          }else assert.ok(!fact.related||fact.related.every(q=>call.transcript.some(l=>
             l.speaker==='assistant'&&l.ms===q.ms&&l.ms<line.ms&&l.text.includes(q.quote))))
           stated++
+        }else if(fact.audio){
+          const proof=fact.audio
+          const rows=proof.method==='giga'?call.transcriptState?.gigaPass:
+            proof.method==='focused'?call.transcriptState?.focusedPass:call.transcriptState?.secondPass
+          const reading=rows?.find(r=>r.ms===proof.ms&&r.endMs===proof.endMs&&r.text)
+          assert.ok(reading&&fact.confirmedMs==null)
+          if(id==='wheat_class'){
+            assert.equal(fact.value,fact.quote)
+            assert.match(fact.quote!,/^пшеница \S+ класса[.! ]*$/iu)
+            const clean=(s:string)=>s.toLowerCase().replace(/[.! ]+$/u,'')
+            assert.equal(clean(reading.text),clean(fact.quote!))
+            assert.ok(fact.related?.length===1&&/класс/iu.test(fact.related[0].quote))
+            continue
+          }
+          if(id==='vat'){
+            const mode=vat(String(fact.value))
+            assert.ok(mode!=null)
+            if(proof.clarification==='tax_rate'){
+              assert.equal(fact.related?.[0]?.ms,item.fields.price.ms)
+              const prior=fact.related?.find(q=>q.ms===proof.supersedesMs)
+              assert.ok(prior&&prior.ms<fact.ms!&&quoteSource(lines,prior))
+              assert.match(prior.quote,/вход|включ/iu)
+              const rates=tradeNumbers(String(fact.value)).filter(n=>n.unit==='%')
+              assert.equal(rates.length,1)
+              for(const text of [fact.quote!,reading.text]){
+                assert.ok(tradeNumbers(text).some(n=>n.value===rates[0].value&&n.unit==='%'))
+                assert.ok(tradeNumbers(text).some(n=>n.value===item.fields.price.value&&n.currency==='RUB'))
+              }
+            }else{
+              assert.equal(vat(reading.text),mode)
+              assert.equal(vat(fact.quote!),mode)
+            }
+            continue
+          }
+          const units=id==='volume'?'t':'%'
+          assert.ok(tradeNumbers(reading.text).some(n=>n.value===fact.value&&n.unit===units&&!n.superseded))
+          assert.ok(tradeNumbers(fact.quote!).some(n=>n.value===fact.value&&!n.superseded))
+          if(fact.readbackMs!=null)assert.ok(call.transcript.some(l=>l.ms===fact.readbackMs&&l.speaker==='assistant'))
+        }else if(id==='volume'&&fact.readbackMs==null&&fact.confirmedMs==null){
+          // A separate seller repetition must contain its own unit and
+          // weight. Two chunks of one utterance are not two statements.
+          assert.equal(fact.related?.length,1)
+          const earlier=fact.related![0]
+          assert.ok(earlier.ms<fact.ms!)
+          assert.ok(call.transcript.some(l=>l.speaker==='assistant'&&l.ms>earlier.ms&&l.ms<fact.ms!))
+          for(const cited of [earlier,fact]){
+            const source=quoteSource(lines,cited)?.line
+            assert.ok(source?.speaker==='user'&&source.source!=='local'&&source.text.trim()===cited.quote)
+            assert.ok(!compareReadings(call).some(d=>d.ms===source.ms))
+            const weights=tradeNumbers(source.text).filter(n=>n.role==='volume')
+            assert.ok(weights.length===1&&weights[0].unit==='t'&&!weights[0].superseded&&weights[0].value===fact.value)
+          }
         }else if(fact.readbackMs!=null&&fact.confirmedMs==null){
           // A statement followed by an accurate recap and a DIFFERENT
           // question is attributed to the seller, never to a later yes.

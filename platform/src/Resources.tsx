@@ -2,11 +2,12 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { Braces, ChevronDown, CircleAlert, FileText, Link2, Loader2, Plus, Search, Trash2, Upload, Webhook } from 'lucide-react'
 import type { Config, Knowledge, RestTool } from '../shared.ts'
 import './resources.css'
+import {newRequestId} from './request-id.ts'
 
 type Props={config:Config, change:(patch:Partial<Config>)=>void}
 type Hit={source:string,text:string}
 type Schema=Record<string,unknown>
-const id=(prefix:string)=>prefix+'_'+crypto.randomUUID()
+const id=(prefix:string)=>prefix+'_'+newRequestId()
 const bytes=(text:string)=>new TextEncoder().encode(text).length
 const limit=6*1024*1024
 const labels={csv:'CSV',json:'JSON',md:'Markdown'}

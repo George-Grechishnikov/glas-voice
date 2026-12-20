@@ -1,10 +1,11 @@
+import {fieldRole} from '../field-roles.ts'
 import { defaultVoice, maleVoice, type CampaignVoice, type Config, type Field, type Fact } from '../shared.ts'
 import { norm, numericText, spokenTonnes, tradeNumbers, type TradeNumber } from './analysis-language.ts'
 
 // This policy only applies to the expanded procurement schema. It validates
 // a proposed value, never sets one from a price list or a model utterance.
 export function procurement(c:Config){
-  const keys=new Set(c.fields.filter(f=>f.scope==='item').map(f=>f.id))
+  const keys=new Set(c.fields.filter(f=>f.scope==='item').map(fieldRole))
   return ['culture','price','delivered_price','buyer_quote_request'].every(k=>keys.has(k))
 }
 
@@ -147,7 +148,7 @@ function citedNumber(src:string,quote:string,num:TradeNumber){
 // A supplier's explicit rate is a CRM observation. No affirmative reply
 // is necessary. A question may supply the unit and delivery terms only.
 // In particular never take the amount itself from a buyer's readback.
-export function statedRate(id:string,value:number,source:string,quote:string,question:string){
+export function statedRate(id:string,value:number,source:string,quote:string,question:string,currency?:'RUB'){
   if(!['price','delivered_price'].includes(id)||value<=0||uncertainScale(source)||risky(source)||asksBuyer(source))return false
   const s=norm(source),q=norm(question)
   // A tax exclusion is not a negation of the offered amount.
@@ -162,7 +163,7 @@ export function statedRate(id:string,value:number,source:string,quote:string,que
   if(n.unit==='RUB/t')return true
   if(!details)return false
   const perTonne=n.basis==='t'||/(?:за|на) (?:одну )?тонну|\/\s*т(?!\p{L})/u.test(q)
-  const rubles=n.currency==='RUB'||/рубл|руб\.?\s|₽/u.test(q)
+  const rubles=n.currency==='RUB'||currency==='RUB'&&!n.currency||/рубл|руб\.?\s|₽/u.test(q)
   return perTonne&&rubles&&(value>=1000||n.currency==='RUB')
 }
 

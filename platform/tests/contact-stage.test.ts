@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import {recipientRefusal} from '../server/analysis.ts'
 import {callbackRequest} from '../server/callback.ts'
 import {applyContactPlan,effectiveStage,planInput,reviewedStage} from '../server/contact-stage.ts'
@@ -58,6 +59,38 @@ if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')test('Этап контакта и �
     // Same visible column and time as before, but an older revision.
     assert.throws(()=>applyContactPlan(person,body,campaign,call,false,clock),{statusCode:409})
     assert.deepEqual(person,original)
+  })
+  await t.test('Этап «Есть товар» опирается на назначение поля в версии разговора',()=>{
+    const schema=call.schema
+    const field=schema?.fields.find(f=>f.id==='culture')
+    assert.ok(schema&&field&&call.result)
+    const id='field_'+randomUUID().replaceAll('-','')
+    // Keep citations and the current board. Exercise both supported roles
+    // of the field that identifies a position in the archived schema.
+    const items=call.result.items.map(item=>{
+      const {culture,...fields}=item.fields
+      return {...item,fields:{...fields,[id]:culture}}
+    })
+    for(const role of ['culture','item_anchor']){
+      const fields=schema.fields.map(f=>f===field?{...f,id,role}:
+        role==='item_anchor'&&f.scope==='item'?{...f,role:'custom'}:f)
+      const source={...call,schema:{...schema,fields},result:{...call.result,items}}
+      const person=at(source)
+      applyContactPlan(person,edit(person,{stageId:'offer',scheduled:null}),campaign,source,false,clock)
+      reviewedStage(person,source,clock)
+      assert.equal(person.stageOverride?.id,'offer')
+      assert.ok(person.paused&&!person.authorizedVersion)
+      const noSeller={...source,transcript:source.transcript.filter(line=>line.speaker!=='user')}
+      reviewedStage(person,noSeller,clock)
+      assert.equal(effectiveStage(person),null)
+      assert.throws(()=>applyContactPlan(person,edit(person,{stageId:'offer'}),campaign,noSeller,false,clock),{statusCode:422})
+    }
+    // A key named "culture" can be explicitly reassigned as a custom field.
+    const custom={...call,schema:{...schema,fields:schema.fields.map(f=>f===field?{...f,role:'custom'}:f)}}
+    const person=at(custom)
+    assert.throws(()=>applyContactPlan(person,edit(person,{stageId:'offer'}),campaign,custom,false,clock),{statusCode:422})
+    applyContactPlan(person,edit(person,{stageId:'offer'}),campaign,{...call,schema:undefined},false,clock)
+    assert.equal(person.stageOverride?.id,'offer')
   })
   await t.test('Без этапа с согласованным временем попадает на проверку, сохраняя дату',async()=>{
     const complete=data.calls.find(c=>c.contactId===call.contactId&&c.ended&&c.transcriptState?.complete&&

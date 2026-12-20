@@ -5,11 +5,14 @@ import { Switcher, targets, type Jump } from './Switcher.tsx'
 import { Overview } from './Overview.tsx'
 import { CallLaunchDialog } from './CallLaunchDialog.tsx'
 import { snapshotReader, latestCampaign, appliesTo, updateDraft } from './workspace-state.ts'
+import { AnalysisProgress } from './AnalysisProgress.tsx'
+import { crmNotice } from './analysis-status.ts'
 import { dialState, blockedNumbers, answeredCalls } from './activity.ts'
 import { LayoutGrid, Phone, ChartNoAxesColumn, FileClock, CircleHelp, Play } from 'lucide-react'
 import type { State, Campaign, Config } from '../shared.ts'
 import { isCampaignVoice, voiceName, voiceProblem, voiceNotice } from '../shared.ts'
 import { api, Dialog, err, Spin, lineStatus, pretty, zoiperSetup } from './ui.tsx'
+import { SchemaPreview } from './SchemaPreview.tsx'
 import { Builder, type Section } from './Builder.tsx'
 import Funnel from './Funnel.tsx'
 import PhoneView from './Phone.tsx'
@@ -60,10 +63,11 @@ function App() {
     window.addEventListener('focus', poll)
     return () => { channel?.close(); window.removeEventListener('focus', poll) }
   }, [refresh, poll])
+  const pollMs = data?.calls.some(c => c.analysisProgress) ? 1200 : data?.active ? 1800 : 14000
   useEffect(() => {
-    const timer = setInterval(poll, data?.active ? 1800 : 14000)
+    const timer = setInterval(poll, pollMs)
     return () => clearInterval(timer)
-  }, [data?.active, poll])
+  }, [pollMs, poll])
   if (!data) return <div className="loader"><img src="/mark.svg" alt="Глас" />{error || 'Открываем кампании…'}{error && <button className="btn" onClick={refresh}>Повторить</button>}</div>
   return <Workspace state={data} refresh={refresh} offline={error} />
 }
@@ -74,7 +78,9 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   const editing = !!panel
   const [initialLink] = useState(() => journalLink(s))
   const [focusId, setFocusId] = useState(() => contactLink(s)?.id)
-  const [focusCall, setFocusCall] = useState(!!initialLink)
+  // A mobile user can return to the list and open the same URL again.
+  // A new request must focus the detail even when the hash hasn't changed.
+  const [focusCall, setFocusCall] = useState(initialLink ? 1 : 0)
   const [paused, setPaused] = useState(() => localStorage.getItem('glas.paused') === 'true')
   function pauseMotion() { localStorage.setItem('glas.paused', String(!paused)); setPaused(!paused); close() }
   const [page, setPage] = useState<Page>(pageOf)
@@ -109,10 +115,22 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   const calls = s.calls.filter(a => a.campaignId === c.id)
   const contacts = s.contacts.filter(a => a.campaignId === c.id)
   const active = s.calls.find(a => a.id === s.active)
+  const analyzing = s.calls.filter(a => a.analysisProgress)
+  const processing = React.useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const previous = processing.current
+    processing.current = s.calls.find(a => a.analysisProgress && !a.ended)?.id
+    if (!previous || previous === processing.current) return
+    const finished = s.calls.find(a => a.id === previous && a.campaignId === c.id)
+    const notice = finished && crmNotice(finished, s.contacts)
+    if (notice) setNote(notice)
+  }, [s, c.id])
   const { scheduled } = dialState(c, contacts, calls, s.active)
   const bans = blockedNumbers(s.contacts, s.calls)
-  const blocked = bans.has('sip:labuser')
-  const onHold = contacts.some(p => p.phone === 'sip:labuser' && p.result?.conversationDeclined)
+  // The mobile destination and its stop-list check belong to the server.
+  const t2 = s.phone.transport === 't2'
+  const blocked = !t2 && bans.has('sip:labuser')
+  const onHold = !t2 && contacts.some(p => p.phone === 'sip:labuser' && p.result?.conversationDeclined)
   const voice = c.config.phone.voice
   const draftVoice = d.phone.voice
   const hasVoice = isCampaignVoice(voice)
@@ -122,11 +140,11 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   const voiceHint = <>
     <p role="status" className={missingVoice ? 'notice error' : 'muted'}>{!hasVoice && hasDraftVoice
       ? 'Опубликуйте черновик с голосом «' + voiceName(draftVoice) + '», чтобы запустить звонок.'
-      : warning || voiceNotice(voice)}</p>
+      : warning || voiceNotice(voice, !!s.phone.vpnHost)}</p>
     {!hasVoice && <button className="btn small" disabled={busy} onClick={() => hasDraftVoice ? show('publish') : jump('phone')}>
       {hasDraftVoice ? 'К публикации' : 'Выбрать голос'}</button>}
   </>
-  const draftHint = [voiceNotice(draftVoice), voiceProblem(draftVoice, s.phone)].filter(Boolean).join(' ')
+  const draftHint = [voiceNotice(draftVoice, !!s.phone.vpnHost), voiceProblem(draftVoice, s.phone)].filter(Boolean).join(' ')
   const selected = calls.find(a => a.id === selection.id)
   function change(p: Partial<Config>) {
     if (!edits) setRevision(c.updated)
@@ -134,7 +152,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   }
   function navigate(next: Page, sub?: Destination) {
     setFocusId(undefined); setDetail(sub ?? '')
-    if (next !== 'history') setFocusCall(false)
+    if (next !== 'history') setFocusCall(0)
     location.hash = next + (sub ? '/' + sub : ''); setPage(next); setPanel(sectionOf()); window.scrollTo(0, 0)
   }
   function show(m: Modal) {
@@ -168,7 +186,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   function choose(id: string) {
     if (busy) return
     if (id !== c.id && edits && !confirm('Перейти без сохранения текущих изменений?')) return
-    if (id !== c.id) { setFocusCall(false); setEdits(null); setCid(id); localStorage.setItem('glas.campaign', id); selectCall({ id: '' }); setSection('script') }
+    if (id !== c.id) { setFocusCall(0); setEdits(null); setCid(id); localStorage.setItem('glas.campaign', id); selectCall({ id: '' }); setSection('script') }
     if (page === 'campaigns' && (!editing || id !== c.id)) navigate('campaigns', 'overview')
     close()
     return true
@@ -183,7 +201,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     })
   }
   function openCall(id: string, ms?: number) {
-    selectCall({ id, ms }); setFocusCall(true)
+    selectCall({ id, ms }); setFocusCall(n => n + 1)
     location.hash = callHash(id, ms); setPage('history'); setDetail(id); setPanel(undefined); window.scrollTo(0, 0)
   }
   function selectInJournal(id: string, ms?: number) {
@@ -216,8 +234,8 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
         setCid(destination); setEdits(null); selectCall({ id: '' }); setSection('script')
       }
       setFocusId(contact?.id)
-      if (link) { selectCall(link); setFocusCall(true) }
-      if (route !== 'history') setFocusCall(false)
+      if (link) { selectCall(link); setFocusCall(n => n + 1) }
+      if (route !== 'history') setFocusCall(0)
       setDetail(detailOf()); setPage(route); setPanel(sub); if (sub) setSection(sub); window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', back)
@@ -234,6 +252,9 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     window.addEventListener('keydown', onKey); window.addEventListener('beforeunload', leave)
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('beforeunload', leave) }
   }, [modal, edits, busy, c.updated, revision])
+  useEffect(() => {
+    document.title = t2 || s.phone.vpnHost ? 'Глас · Сервер' : 'Глас · Голосовые кампании'
+  }, [t2, s.phone.vpnHost])
   const phoneText = lineStatus(s.phone)
   const action = <button className="btn call-btn" disabled={!!active} onClick={() => test()}><PhoneOutgoing size={18} />Тестовый звонок</button>
   const nameOnCover = (c.version ? c.config.name : c.draft.name) || 'Кампания'
@@ -258,13 +279,13 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   const info = (modal && issue) ? <div role="alert" className="notice error"><AlertCircle size={18} />{issue}</div> : null
   return <>
     <header className="app-rail">
-      <a href="#campaigns" className="brand" onClick={goHome}><img src="/mark.svg" alt="" />Глас</a>
+      <a href="#campaigns" className="brand" onClick={goHome}><img src="/mark.svg" alt="" />Глас{(t2 || s.phone.vpnHost) && <span className="server-mark" title="Изменения сохраняются только на сервере">Сервер</span>}</a>
       {(!mobile || page !== 'campaigns' || editing) && picker}
       <nav className="app-tabs" aria-label="Основная навигация">{pages.map(([key, title]) => {
         const Icon = icons[key]
         return <a key={key} href={'#' + key} aria-current={page === key ? 'page' : undefined} onClick={e => {
           if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-          e.preventDefault(); close(); setFocusCall(false); navigate(key)
+          e.preventDefault(); close(); setFocusCall(0); navigate(key)
         }}><Icon size={20} /><span>{key === 'history' ? 'Журнал' : title}</span></a>
       })}</nav>
       <div className="rail-foot">
@@ -274,19 +295,28 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     </header>
     <main className="workspace">
       {offline && <div className="notice error">Сервер недоступен. Данные могут устареть.<button className="btn small" onClick={refresh}>Повторить</button></div>}
-      {active && <div className="notice active-call">
+      {active && !active.analysisProgress && <div className="notice active-call">
         <Radio size={17} />
         <button onClick={() => { if (choose(active.campaignId)) openCall(active.id) }}>
-          {active.status === 'answered' ? 'Разговор и обработка' :
+          {active.status === 'answered' ? 'Идёт разговор' :
             active.status === 'dialing' && isCampaignVoice(active.profile)
               ? 'Подготовка голоса «' + voiceName(active.profile) + '»'
-              : 'Вызов на внутреннюю линию'} · Открыть журнал
+              : active.metrics.transport === 't2' ? 'Вызов через Т2' : 'Вызов на внутреннюю линию'} · Открыть журнал
         </button>
         <button className="btn small danger" onClick={() => busyAction(async () => {
           await api('calls/' + active.id + '/stop', {})
           await refresh()
         })}><PhoneOff />Завершить</button>
       </div>}
+      {analyzing.map(call => {
+        if (!call.analysisProgress) return null
+        return <div key={call.id} className="notice analysis-notice" data-only-job={analyzing.length === 1}>
+          <AnalysisProgress job={call.analysisProgress} repeat={!!call.ended} />
+          <button type="button" onClick={() => { if (choose(call.campaignId)) openCall(call.id) }}>
+            К звонку <ArrowUpRight size={15} />
+          </button>
+        </div>
+      })}
       {!modal && issue && <div className="notice error save-error" role="alert">{issue}<button className="iconbtn" onClick={() => warn('')}><X size={15} /></button></div>}
       {page === 'campaigns' && !editing &&
         <Overview list={list} all={() => navigate('campaigns', 'all')} campaign={c} state={s} busy={busy} dirty={dirty} compact={compact} pausedMotion={paused}
@@ -297,7 +327,9 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
       {page === 'campaigns' && editing && <section className="editor-page">
           <div className="editing-head"><button onClick={() => navigate('campaigns', 'overview')}><ChevronLeft size={17} />К кампании</button>
             {mobile ? <button onClick={() => show('config')}>Разделы <ChevronDown size={16} /></button> : controls}</div>
-          <Builder key={c.id} config={d} change={change} section={section} setSection={jump} actions={null} />
+          <Builder key={c.id} config={d} change={change} section={section} setSection={jump}
+            actions={section === 'fields' || section === 'rules'
+              ? <SchemaPreview campaignId={c.id} config={d} calls={calls} /> : null} />
       </section>}
       {page !== 'campaigns' && <section className="pagebody" key={page}>
         <div className="page-title"><h1>{page === 'phone' ? 'Телефония' : page === 'results' ? 'Воронка' : 'Журнал звонков'}</h1>{page === 'phone' && (!mobile ? action : <button className="round-call" aria-label="Тестовый звонок" onClick={() => test()} disabled={!!active}><PhoneOutgoing size={18} /></button>)}</div>
@@ -311,6 +343,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           config={d}
           change={change}
           contacts={contacts}
+          analyzing={analyzing}
           phone={s.phone}
           refresh={refresh}
         />}
@@ -331,7 +364,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
         {page === 'history' && <Journal
           refresh={refresh}
           contacts={contacts}
-          key={detail + String(focusCall)}
+          key={detail + String(!!focusCall)}
           focusCall={focusCall}
           campaign={c}
           calls={answeredOnly ? answeredCalls(calls) : calls}
@@ -384,7 +417,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
       <div className="end"><button className="btn" onClick={close} disabled={busy}>Отмена</button>
         {hasDraftVoice ? <button className="btn primary" disabled={busy || stalePublish} onClick={() => save(true)}>{busy ? <Spin /> : <UploadCloud />}Опубликовать</button> :
           <button className="btn primary" onClick={() => jump('phone')}>Выбрать голос</button>}</div></Dialog>}
-    {modal === 'resume' && <Dialog title="Возобновить перезвоны?" onClose={close} locked={busy}>
+    {modal === 'resume' && !t2 && <Dialog title="Возобновить перезвоны?" onClose={close} locked={busy}>
       <p>Кампания «{c.config.name}» снова сможет звонить на внутреннюю SIP-линию по ранее разрешённому расписанию. Расходы API возобновятся при звонке. Внешние номера отключены.</p>
       {voiceHint}
       {!approved && <p role="alert">Версия изменилась. Откройте окно возобновления заново.</p>}
@@ -393,7 +426,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
         <button className="btn primary" disabled={missingVoice || busy || blocked || !scheduled.length || !!offline || !approved || !c.paused} onClick={() => setPause(false)}><Play size={16} />Возобновить</button></div>
     </Dialog>}
     {modal === 'test' && <CallLaunchDialog
-      key={c.id}
+      key={c.id + ':' + (s.phone.transport ?? 'sip')}
       context={{ campaign: c, phone: s.phone, active: !!active, busy, approved, blocked, onHold, offline: !!offline }}
       launchMode={launchMode}
       draftVoice={draftVoice}
@@ -407,7 +440,13 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
       onStarted={id => launchMode ? navigate('campaigns', 'overview') : openCall(id)}
     />}
     {modal === 'help' && <Dialog title="Как провести тест" onClose={close}>
-      {['Настройте цель, вопросы и данные, которые нужно собрать. Сохраните и опубликуйте версию.', 'Запустите Asterisk. ' + zoiperSetup + ' В разделе «Телефония» проверьте статус «Zoiper на связи».', 'Нажмите «Тестовый звонок» и подтвердите условия. По умолчанию будет один внутренний звонок. Звонки по загруженной базе отключены.', 'В журнале проверьте запись и источники. В воронке проверьте позиции и дату следующего контакта.'].map((t, i) => <div className="row help-row" key={t}><b className="stepnum">{i + 1}</b><p>{t}</p></div>)}
+      {[
+        'Настройте цель, вопросы и данные, которые нужно собрать. Сохраните и опубликуйте версию.',
+        t2 ? 'Подключите iPhone с SIM Т2 к серверу по Bluetooth. В разделе «Телефония» обновите статус линии.' : (s.phone.vpnHost ? '' : 'Запустите Asterisk. ') + zoiperSetup(s.phone),
+        t2 ? 'Нажмите «Тестовый звонок» и подтвердите условия. Возьмите трубку на втором телефоне. Повторного набора не будет.'
+          : 'Когда в разделе «Телефония» появится «Zoiper на связи», нажмите «Тестовый звонок» и подтвердите условия. Вызов поступит на внутреннюю линию. Для набора обычных номеров нужно подключить SIP-транк.',
+        'В журнале проверьте запись и источники. В воронке проверьте позиции и дату следующего контакта.'
+      ].map((t, i) => <div className="row help-row" key={t}><b className="stepnum">{i + 1}</b><p>{t}</p></div>)}
       <button className="btn primary" onClick={() => { close(); navigate('phone') }}>Перейти к телефонии <ArrowRight /></button></Dialog>}
   </>
 }

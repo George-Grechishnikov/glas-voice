@@ -1,9 +1,9 @@
-import {interpreter,localPass} from './asr-worker.ts'
+import {withWhisper,type WhisperPass} from './asr-worker.ts'
 
 type Interval={ms:number,endMs:number}
 
 /** Re-decode caller audio only. No transcript, context or labels leave this process. */
-export async function relisten(path:string,spans:Interval[],signal:AbortSignal):Promise<(Interval&{text:string})[]>{
+export async function relisten(path:string,spans:Interval[],signal:AbortSignal,pass?:WhisperPass):Promise<(Interval&{text:string})[]>{
  signal.throwIfAborted()
  if(!Array.isArray(spans)||spans.length>8)throw new RangeError('Некорректное число фрагментов')
  if(!spans.length)return []
@@ -12,9 +12,8 @@ export async function relisten(path:string,spans:Interval[],signal:AbortSignal):
    throw new RangeError('Некорректный интервал записи')
   return {ms,endMs}
  })
- const python=interpreter()
- if(!python)throw new Error('Нет локального окружения распознавания')
- const output=await localPass(python,'relisten.py',path,signal,JSON.stringify(intervals))
+ const read=(run:WhisperPass)=>run('relisten.py',intervals)
+ const output=await (pass?read(pass):withWhisper(path,signal,read))
  const texts:unknown=JSON.parse(output)
  if(!Array.isArray(texts)||texts.length!==intervals.length||texts.some(t=>typeof t!=='string'))
   throw new Error('Неполный ответ локального распознавания')

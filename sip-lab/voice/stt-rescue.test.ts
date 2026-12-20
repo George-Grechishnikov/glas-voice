@@ -299,7 +299,13 @@ test('SpeechKit и GigaAM · два запоздалых подтвержден�
 // only reads the audio stream. Tests inject archived ACKs where indicated.
 async function blockedPreview(t:TestContext,source:NonNullable<typeof real>){
   const [first,second]=source.finals.map(f=>f.text.trim())
-  const sink=spawn(process.execPath,['-e','process.stdin.resume(); console.log(JSON.stringify({ready:true}))'],{stdio:['pipe','pipe','ignore']})
+  // Keep the output side open briefly after finish(), as the RPC can
+  // acknowledge its last EOU after stdin closes. No network or credentials.
+  const sink=spawn(process.execPath,['-e',`
+    process.stdin.once('end',()=>setTimeout(()=>{},6000))
+    process.stdin.resume()
+    console.log(JSON.stringify({ready:true}))
+  `],{stdio:['pipe','pipe','ignore']})
   const work=Promise.withResolvers<string>()
   const finals:[string,string][]=[]
   const decoded:Buffer[]=[],audio:Buffer[]=[]
@@ -338,9 +344,50 @@ async function blockedPreview(t:TestContext,source:NonNullable<typeof real>){
   return {first,second,stt,next,decoded,finals,get errors(){return errors},
     ack:(eou:number,text:string)=>emit({eou,text}),
     release:()=>work.resolve(first),
+    releaseEmpty:()=>work.resolve(''),
     loseLocal:()=>{alive=false;work.resolve('')},
     loseCloud:()=>emit({error:'stt_transport'})}
 }
+
+test('SpeechKit · пустой быстрый резерв не отключает облако и не подменяет следующую реплику',async t=>{
+  if(!real)return t.skip('Нет локальной записи')
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const mode of ['live','beforeDeadline','drain','drainTimeout']){
+    const f=await blockedPreview(t,real)
+    f.releaseEmpty()
+    t.mock.timers.tick(120) // 240 ms since the end of the actual turn
+    await tick()
+    const closing=mode==='drain'||mode==='drainTimeout'
+    if(closing)f.stt.finish()
+    t.mock.timers.tick(759)
+    assert.deepEqual(f.finals,[])
+    if(mode==='beforeDeadline')f.ack(1,f.first)
+    t.mock.timers.tick(1)
+    await tick()
+    assert.equal(f.stt.metrics().speechkitIssue,undefined)
+    if(closing){
+      t.mock.timers.tick(3499)
+      assert.deepEqual(f.finals,[])
+      if(mode==='drain')f.ack(1,f.first)
+      t.mock.timers.tick(1)
+      await tick()
+      assert.equal(f.stt.metrics().speechkitIssue,mode==='drain' ? undefined : 'stt_final_timeout')
+      assert.deepEqual(f.finals,[['stt_1',mode==='drain'?f.first:'']])
+    }else{
+      const expected=['stt_1',mode==='live'?'':f.first]
+      assert.deepEqual(f.finals,[expected])
+      if(mode==='live')f.ack(1,f.first)
+      await f.next()
+      f.ack(2,f.second)
+      await tick()
+      assert.deepEqual(f.finals,[expected,['stt_2',f.second]])
+      assert.equal(f.stt.metrics().speechkitIssue,undefined)
+      assert.deepEqual(f.stt.metrics().speechkitLateAcks,mode==='live'?[1]:undefined)
+    }
+    assert.equal(f.errors,0)
+    f.stt.close()
+  }
+})
 
 test('SpeechKit · после выхода GigaAM облако получает полные 4500 мс с конца реплики',async t=>{
   if(!real)return t.skip('Нет локальной записи')

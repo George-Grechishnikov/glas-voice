@@ -17,6 +17,7 @@
     "noUnusedParameters": true
   },
   "include": [
+    "vite.config.ts",
     "shared.ts",
     "src",
     "server",

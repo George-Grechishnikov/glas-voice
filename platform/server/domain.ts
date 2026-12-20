@@ -1,3 +1,5 @@
+import { ruleProblem } from '../field-rules.ts'
+import { fieldRole, roleProblem } from '../field-roles.ts'
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {parse} from 'csv-parse/sync'
@@ -17,6 +19,7 @@ export function ensureVoice(config:Config,status:VoiceStatus):asserts config is 
 }
 export function dialRequest(body:unknown){
  const b=z.strictObject({
+  transport:z.literal('t2').optional(),
   requestId:z.uuid(),version:z.number().int().positive(),consent:z.unknown().optional(),automatic:z.boolean(),
   giga:z.boolean().default(false),retryConsent:z.uuid().optional(),callbackConsent:z.uuid().optional(),gigaConsent:z.uuid().optional(),gigaVoice:z.enum(campaignVoices).optional(),
   speechkit:z.boolean().default(false),speechkitConsent:z.uuid().optional(),
@@ -41,18 +44,20 @@ export function dialRequest(body:unknown){
   'Отдельно подтвердите использование YandexGPT и SpeechKit для этого звонка.')
  ensure(b.yandexAnalysisConsent===undefined||b.yandexOnly&&b.yandexAnalysisConsent===b.requestId,
   'Подтверждение разбора Яндексом должно относиться к этому звонку.')
+ ensure(!b.transport || !b.automatic && !b.callbackConsent && b.giga && b.gigaVoice==='omni' && b.speechkit,
+  'Т2 поддерживает только один звонок Гласа через SpeechKit и GigaChat Pro без перезвонов.')
  return b
 }
 export function ensureSpeechkit(config:Config,status:VoiceStatus,kind:'once'|'auto'|'due',yandexOnly=false,callback=false,retry=false){
  ensure((kind==='once'||!yandexOnly&&(kind==='due'&&callback||retry))&&isCampaignVoice(config.phone.voice),'Проверьте выбранный голос и разрешение на звонок через SpeechKit.',409)
- ensure(status.speechkitConfigured,'Проверьте настройку SpeechKit на Mac.',409)
- if(yandexOnly)ensure(status.yandexDialogConfigured,'Проверьте настройку YandexGPT на Mac.',409)
+ ensure(status.speechkitConfigured,'Проверьте настройку SpeechKit.',409)
+ if(yandexOnly)ensure(status.yandexDialogConfigured,'Проверьте настройку YandexGPT.',409)
 }
 export function ensureGiga(status:VoiceStatus,kind:'once'|'auto'|'due',speechkit=false,callback=false,retry=false){
  ensure(kind==='once'||kind==='due'&&callback||retry,'Для автоматического звонка GigaChat нужно отдельное разрешение.',409)
- if(speechkit)ensure(status.speechkitConfigured,'Проверьте настройку SpeechKit на Mac.',409)
+ if(speechkit)ensure(status.speechkitConfigured,'Проверьте настройку SpeechKit.',409)
  else ensure(status.gigaamConfigured,'Проверьте установку локальной модели GigaAM-v4.',409)
- ensure(status.gigaChatConfigured,'Для подключения откройте «Настроить GigaChat.command» на Mac.',409)
+ ensure(status.gigaChatConfigured,'Проверьте настройки GigaChat.',409)
 }
 export function allowCloudAnalysis(call:Pick<Call,'yandexOnly'|'giga'>,provider:'openai'|'yandex'='openai'){
  ensure(!call.giga,'Для пробы с GigaChat доступна только локальная проверка.',409)
@@ -76,7 +81,7 @@ function configSchema(publish:boolean) {
  return z.object({
   name:text(100),manager:text(150),goal:text(2000),instructions:text(12000),
   fields:z.array(z.object({
-   id:key,label:text(200),type:z.enum(['text','number','date','datetime','boolean','enum']),
+   id:key,label:text(200),role:key.optional(),question:z.string().trim().max(160).optional(),type:z.enum(['text','number','date','datetime','boolean','enum']),
    options:z.array(text(200)).max(50).optional(),scope:z.enum(['item','contact']),required:z.boolean()
   })).max(80),
   stages:z.array(z.object({id:key,label:text(200),description:z.string().max(800)})).max(30),
@@ -113,6 +118,14 @@ export function validate(data:unknown,publish=true):Config {
  if(publish) {
   ensure(c.phone.start!==c.phone.end,'Начало и конец рабочего окна должны различаться')
   ensure(c.fields.length&&c.stages.length,'Добавьте поля и этапы воронки')
+  const conflict=roleProblem(c.fields)
+  ensure(!conflict,conflict)
+  // Pin inferred roles when a newly created field is published. Later
+  // caption edits must not change its role or the original field id.
+  for(const f of c.fields){
+   const role=fieldRole(f)
+   if(!f.role&&role&&f.id!==role)f.role=role
+  }
   for(const f of c.fields)if(f.type==='enum') {
    ensure(f.options?.length,'Перечислите варианты для поля «'+f.label+'»')
    ensure(new Set(f.options).size===f.options.length,'Повторяются варианты для поля «'+f.label+'»')
@@ -120,6 +133,8 @@ export function validate(data:unknown,publish=true):Config {
   for(const r of c.rules){
    ensure(c.fields.some(f=>f.id===r.field)&&(!r.stageId||c.stages.some(s=>s.id===r.stageId)),'Проверьте связи правил с полями и этапами')
    if(!['empty','filled'].includes(r.op))ensure(r.value.trim(),'Укажите значение условия правила')
+   const problem=ruleProblem(c.fields.find(f=>f.id===r.field)!,r)
+   ensure(!problem,problem)
   }
   const names=new Set(['search_kb','end_call'])
   for(const tool of c.tools) {

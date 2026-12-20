@@ -7,12 +7,16 @@ import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,type Stats
 import type {IncomingMessage} from 'node:http'
 import https from 'node:https'
 import {DialogAgent,connections,trackConnection,type ConnectionTiming} from './dialog-agent.ts'
-import {join} from 'node:path'
+import {isAbsolute,join} from 'node:path'
 import {Readable} from 'node:stream'
 import {rootCertificates} from 'node:tls'
 import type {Completion,Fields,Message,Transport} from './yandex-dialog.ts'
 
-const runtime=join(import.meta.dirname,'../.runtime')
+// A release may use a shared, owner-only credentials directory. Keep
+// rejecting symlinks for both the actual directory and the secret file.
+const configuredDir=process.env.GLAS_GIGACHAT_DIR
+if(configuredDir&&!isAbsolute(configuredDir))throw Error('gigachat_directory')
+const runtime=configuredDir||join(import.meta.dirname,'../.runtime')
 const file=join(runtime,'gigachat.json')
 const scope='GIGACHAT_API_PERS'
 const oauth='https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
@@ -64,6 +68,16 @@ function agentForCall(){
   const root=new X509Certificate(readFileSync(join(import.meta.dirname,'gigachat-root.pem')))
   check(root.fingerprint256==='D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31')
   return new DialogAgent(new URL(chat).hostname,[...rootCertificates,root.toString()])
+}
+
+// Exercise the actual parser and the pinned certificate before deployment.
+// No token exchange or remote request is performed.
+export function validLocalGigaChatSetup():boolean{
+  try{
+    credentials()
+    agentForCall().destroy()
+    return true
+  }catch{return false}
 }
 
 // No redirects or replay of an interrupted request. Never expose a raw

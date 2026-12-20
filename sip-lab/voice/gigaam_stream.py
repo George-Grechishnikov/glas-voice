@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -32,15 +33,20 @@ class Stream:
         import torchaudio
         import gigaam
 
-        # The oneDNN LSTM primitive fails on this Apple Silicon CPU.
-        torch.backends.mkldnn.enabled = False
+        # Keep the pre-existing CPU path on the Mac. A GPU deployment
+        # must opt in explicitly so it cannot hide a missing CUDA driver.
+        self.device = "cuda" if os.environ.get("GLAS_GIGA_CUDA") == "1" else "cpu"
+        if self.device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("gigaam_cuda_unavailable")
+        if sys.platform == "darwin":
+            torch.backends.mkldnn.enabled = False
         torch.set_num_threads(1)
         self.torch = torch
         self.standby = standby
         self.resample = torchaudio.transforms.Resample(8000, 16000)
         # A standby receives a complete span. Use the encoder's full
         # supported lookahead without waiting for any additional audio.
-        self.stream = gigaam.load_model("v4_rnnt", download_root=str(MODELS), device="cpu",
+        self.stream = gigaam.load_model("v4_rnnt", download_root=str(MODELS), device=self.device,
                                         streaming=True, future_context_ms=None if standby else 160,
                                         language="ru")
         self.reset()
@@ -89,7 +95,7 @@ class Stream:
                     wave = self.resample(samples.float() / 32768).unsqueeze(0)
                     lengths = self.torch.tensor([wave.shape[-1]])
                     model = self.stream.model
-                    encoded, lens = model(wave, lengths, language="ru")
+                    encoded, lens = model(wave.to(self.device), lengths.to(self.device), language="ru")
                     decoded = model.decode(encoded, lens)
                     return {key: decoded[key][0].strip() for key in self.parts}
         self.pending.extend(pcm)

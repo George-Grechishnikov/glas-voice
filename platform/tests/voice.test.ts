@@ -28,6 +28,8 @@ test('Доступны только Глас и Ева, в новых кампа
   assert.ok(voiceNotice(voice).includes('Меня зовут '+spokenVoiceName(voice)))
   assert.match(voiceNotice(voice),/остаётся на Mac/u)
   assert.match(voiceNotice(voice),/OmniVoice прогревает/u)
+  assert.match(voiceNotice(voice,true),/остаётся на сервере/u)
+  assert.doesNotMatch(voiceNotice(voice,true),/Mac|локальной/u)
  }
  assert.match(voiceNotice('eva'),/Для локальной пробы/u)
 })

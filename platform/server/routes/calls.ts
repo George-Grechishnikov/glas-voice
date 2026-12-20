@@ -17,6 +17,7 @@ export function registerCalls(app: FastifyInstance) {
     return startCall({
       campaignId: id,
       request: b.requestId,
+      transport: b.transport,
       kind: b.automatic ? 'auto' : 'once',
       version: b.version,
       speechkit: b.speechkit,

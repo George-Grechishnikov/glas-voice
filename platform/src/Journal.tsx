@@ -1,9 +1,11 @@
 import { useEffect, useRef, useId, useState, useSyncExternalStore } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Headphones, PhoneCall, PhoneMissed, Search, X } from 'lucide-react'
 import type { Call, Campaign, Contact } from '../shared.ts'
+import { analysisStatus } from './analysis-status.ts'
+import { Spin } from './ui.tsx'
 import { Compare } from './journal/CallMetrics.tsx'
 import { Session } from './journal/CallSession.tsx'
-import { duration, filterCalls, heading, statuses, time, titleDate } from './journal/presentation.ts'
+import { duration, filterCalls, heading, itemNames, callStatus, time, titleDate } from './journal/presentation.ts'
 import './journal.css'
 
 type Props = {
@@ -13,7 +15,7 @@ type Props = {
   calls: Call[]
   selected: string
   at?: number
-  focusCall?: boolean
+  focusCall?: number
   select: (id: string, ms?: number) => void
 }
 
@@ -29,9 +31,9 @@ export default function Journal(props: Props) {
   return <CallBrowser key={props.campaign.id} {...props} />
 }
 
-function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts, focusCall = false }: Props) {
+function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts, focusCall = 0 }: Props) {
   const mobile = useSyncExternalStore(subscribeWidth, isMobile, () => false)
-  const [detail, setDetail] = useState(focusCall)
+  const [detail, setDetail] = useState(!!focusCall)
   const [training, setTraining] = useState('')
   function go(id: string, ms: number) {
     setSearch(''); setSearchOpen(false); setOnlyAudio(false); setDetail(true)
@@ -133,11 +135,17 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
           const current = c.id === selectedCall?.id
           const date = titleDate(c.started, zone)
           const showDay = i === 0 || date !== titleDate(filtered[i - 1].started, zone)
+          const analysis = analysisStatus(c)
+          const status = callStatus(c)
+          const missedMobile = c.metrics.transport === 't2' && c.status === 'no_answer'
+          const products = itemNames(c)
+          const outcome = analysis?.state === 'blocked' ? analysis.label : c.result?.conversationDeclined
+            ? 'Отказ от разговора' : c.result?.callbackAt ? 'Перезвон · ' + time(c.result.callbackAt, zone) : products
           const Icon = c.status === 'answered' ? PhoneCall : PhoneMissed
           return <div className="jr-option" key={c.id}>
             {showDay && <div className="jr-day">{!mobile && <CalendarDays size={13} />}{date}</div>}
             <button type="button" className="jr-call" ref={current ? focused : null} aria-current={mobile ? undefined : current} onClick={() => openCall(c.id)}
-              aria-label={heading(c) + (c.gigaSpeechkit ? ', SpeechKit и GigaChat Pro' : c.giga ? ', GigaAM и GigaChat Pro' : '') + ', ' + date + ', ' + time(c.started, zone) + ', ' + statuses[c.status] + ', длительность ' + duration(c.durationMs)}
+              aria-label={heading(c) + (outcome ? ', ' + outcome : '') + (c.gigaSpeechkit ? ', SpeechKit и GigaChat Pro' : c.giga ? ', GigaAM и GigaChat Pro' : '') + ', ' + date + ', ' + time(c.started, zone) + ', ' + status + (analysis ? ', ' + analysis.label : '') + ', длительность ' + duration(c.durationMs)}
               onKeyDown={e => {
                 const target = e.key === 'Home' ? 0 : e.key === 'End' ? filtered.length - 1 :
                   ['ArrowRight', 'ArrowDown'].includes(e.key) ? i + 1 : ['ArrowLeft', 'ArrowUp'].includes(e.key) ? i - 1 : null
@@ -145,11 +153,17 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
               }}>
               {!mobile && <span className="jr-icon"><Icon size={16} /></span>}
               <span className="jr-person"><b>{heading(c)}</b>
-                {(c.gigaSpeechkit || c.giga) && <span>{c.gigaSpeechkit ? 'SpeechKit' : 'GigaAM'} → GigaChat</span>}
-                <span>{mobile ? time(c.started, zone) :
-                  c.company ? (c.phone || statuses[c.status]) : c.source === 'sip-lab' ? 'SIP-стенд' : statuses[c.status]}</span></span>
+                {analysis?.state === 'pending' || analysis?.state === 'failed'
+                  ? <span className="jr-job-label" data-state={analysis.state}>{analysis.state === 'pending' ? <><Spin />Идёт анализ</> : analysis.label}</span>
+                  : missedMobile ? <span className="jr-call-outcome">{status}</span>
+                  : outcome ? <span className="jr-call-outcome">{outcome}</span>
+                  : (c.gigaSpeechkit || c.giga) && <span>{c.gigaSpeechkit ? 'SpeechKit' : 'GigaAM'} → GigaChat</span>}
+                <span>{c.metrics.transport === 't2' && 'Т2 · '}{mobile ? time(c.started, zone) :
+                  missedMobile ? (c.phone || time(c.started, zone)) : c.company ? (c.phone || status) : c.source === 'sip-lab' ? 'SIP-стенд' : status}</span></span>
               <span className="jr-stamp">{!mobile && <b>{time(c.started, zone)}</b>}
-                <span>{mobile && c.status !== 'answered' ? statuses[c.status] : duration(c.durationMs)}</span></span>
+                {mobile && outcome && analysis?.state === 'review' && !c.result?.callbackAt &&
+                  <small className="jr-list-review">На проверку</small>}
+                <span>{mobile && !missedMobile && c.status !== 'answered' ? status : duration(c.durationMs)}</span></span>
               {mobile && <ChevronRight className="jr-more" size={17} />}
             </button>
           </div>

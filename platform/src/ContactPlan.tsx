@@ -36,7 +36,7 @@ export function ContactPlan({initial:p,live,campaign,phone,blocked,onClose,onSav
     stageId(live)!==old||live.paused!==p.paused||live.authorizedVersion!==p.authorizedVersion||
     version!==campaign.version||['dialing','ringing'].includes(live.status)
   const job=p.callbackJob
-  const canArm=!changed&&!p.result?.conversationDeclined&&!!job&&job.callId===p.lastCallId&&
+  const canArm=phone.transport!=='t2'&&!changed&&!p.result?.conversationDeclined&&!!job&&job.callId===p.lastCallId&&
     ['giga','giga-speechkit'].includes(job.route)&&p.phone==='sip:labuser'&&p.phone==='sip:'+phone.extension&&
     p.attempts<attempts&&!campaign.paused&&!blocked&&!stale
   const invalid=busy||stale||blocked||wrongOffer||(stop&&!confirm)||(noTime&&!review)||

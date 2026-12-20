@@ -1,3 +1,4 @@
+import { fieldRole } from '../field-roles.ts'
 import { ensure, now } from './domain.ts'
 import { dial } from './telephony.ts'
 import { isDoNotCall } from './analysis.ts'
@@ -17,7 +18,7 @@ import { applyOutcome, markFailure } from './call-outcome.ts'
 import { analyzeRecording, completeCall } from './call-completion.ts'
 
 export function transcriptionHints(c: Config) {
-  const grain = c.fields.some(f => f.id === 'culture') && c.fields.some(f => f.id === 'vat')
+  const grain = c.fields.some(f => fieldRole(f) === 'culture') && c.fields.some(f => fieldRole(f) === 'vat')
   const vocabulary = grain ? [
     'зерно', 'ячмень', 'пшеница', 'кукуруза', 'подсолнечник', 'рожь', 'соя', 'рапс',
     'тонна', 'рублей за тонну', 'НДС', 'протеин', 'клейковина', 'влажность', 'натура', 'сорная примесь', 'самовывоз', 'отгрузка'
@@ -43,14 +44,17 @@ export async function runCall(reservation: ReservedCall, signal: AbortSignal, ow
     // both engines. Never import an earlier supplier's terms into this test.
     const isPurchase = procurement(config)
     const hasStyle = styleAvailable(campaign.config)
-    const guided = isPurchase && (textOnly || speechkit && hasStyle)
+    const guided = isPurchase && hasStyle && (textOnly || speechkit)
+    // Keep transaction and lookup instructions when the speech recognizer
+    // is external. A compatible style must not replace the live tool policy.
+    const liveTools = config.knowledge.length > 0 || config.tools.some(t => t.enabled && t.trigger !== 'after')
     const lesson = guided && textOnly && hasStyle ? await activeLesson(call) : undefined
     const situations = call.giga && guided ? situationGuide(campaign.config, lesson?.choose, true) : undefined
     const verifyRecipient = guided && hasStyle
     const voice = config.phone.voice
     ensure(isCampaignVoice(voice) && voice === call.profile, 'Обновите голос в версии кампании.', 409)
     const company = call.giga ? undefined : call.company
-    const prompt = guided
+    const prompt = guided && !liveTools
       ? yandexInstructions(config, company)
       : instructions(config, textOnly ? undefined : previous, company)
     const response = await dial({
@@ -72,9 +76,10 @@ export async function runCall(reservation: ReservedCall, signal: AbortSignal, ow
       } : {}),
       tools: toolDefs(config), recordingPath: audioPath(call), transcriptionHints: transcriptionHints(config), signal,
       ...journal.handlers
-    }, async () => ownsLine() && await stillAuthorized(reservation, signal) && ownsLine())
+    }, async () => ownsLine() && await stillAuthorized(reservation, signal) && ownsLine(), reservation.t2)
     const endedAt = journal.close()
     applyOutcome(call, response, voice, speechkit, signal)
+    if (reservation.t2) call.metrics.transport = 't2'
     if (situations) Object.assign(call.metrics, situations.metrics())
     if (lesson) Object.assign(call.metrics, { localModelVersion: lesson.version, localModelMatches: lesson.matches })
 
@@ -82,7 +87,7 @@ export async function runCall(reservation: ReservedCall, signal: AbortSignal, ow
     if (call.status === 'answered') {
       journal.persist()
       await journal.flush()
-      await analyzeRecording(call, config, endedAt, signal, journal.persist)
+      await analyzeRecording(call, config, endedAt, signal, journal.persist, journal.report)
     }
   } catch (error) {
     journal.close()
@@ -90,6 +95,9 @@ export async function runCall(reservation: ReservedCall, signal: AbortSignal, ow
     markFailure(call, config, error)
   }
   call.ended = journal.endedAt ?? now()
+  if (call.analysisProgress) journal.report('saving', call.result?.items.length)
   await journal.flush()
-  await completeCall(call, config, person, signal)
+  const finished = { ...call }
+  delete finished.analysisProgress
+  await completeCall(finished, config, person, signal)
 }

@@ -238,6 +238,51 @@ test('Граница фразы внутри одного пакета учит�
 })
 
 const recorded=archive()
+test('АТС · тишина для буфера телефона не меняет отметки речи и уступает следующей фразе',async t=>{
+  if(!recorded)return t.skip('Нужны локальные дорожки и сохранённая проба')
+  t.mock.timers.enable({apis:['setTimeout']})
+  const wire=new Wire(),confirmed:Buffer[]=[],played:string[]=[]
+  const out=new Playout(wire.ws(),()=>{},reason=>assert.fail(reason))
+  t.after(()=>out.close())
+  out.onConfirmed=(_id,data)=>confirmed.push(data)
+  out.onPlayed=id=>{played.push(id);out.drainReceiver()}
+  const start=recorded.finals[0].words[0].ms*8
+  const send=(i:number)=>{
+    const frame=recorded.audio.subarray(start+i*160,start+(i+1)*160)
+    assert.equal(frame.length,160)
+    out.push(String(i),0,frame)
+    out.finish(String(i),0)
+    assert.deepEqual(wire.media.at(-1),frame)
+    out.control('MEDIA_MARK_PROCESSED m'+(i+1))
+  }
+  send(0)
+  for(let i=1;i<=8;i++){
+    t.mock.timers.tick(20)
+    assert.equal(wire.media.length,i+1)
+    assert.ok(wire.media[i].every(b=>b===0xd5))
+  }
+  t.mock.timers.tick(500)
+  assert.equal(wire.media.length,9)
+  assert.equal(out.playing,false)
+  assert.equal(confirmed.length,1)
+  assert.deepEqual(played,['0'])
+  send(1)
+  t.mock.timers.tick(20)
+  send(2)
+  t.mock.timers.tick(20)
+  assert.equal(wire.media.length,13)
+  assert.deepEqual(await out.interrupt(),[])
+  t.mock.timers.tick(500)
+  assert.equal(wire.media.length,13)
+  send(3)
+  out.close()
+  t.mock.timers.tick(500)
+  assert.equal(wire.media.length,14)
+  assert.equal(confirmed.length,4)
+  assert.equal(wire.text.length,4)
+  assert.deepEqual(played,['0','1','2','3'])
+})
+
 test('SpeechKit · реальная запись проходит локальный фильтр и разбиение без потери отсчётов',t=>{
   if(!recorded)return t.skip('Нужны локальные дорожки и сохранённая проба')
   const result=replay(recorded)

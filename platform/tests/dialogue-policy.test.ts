@@ -14,6 +14,7 @@ import {supplierSpeech} from '../server/commercial.ts'
 import type {State} from '../shared.ts'
 import {procurementOpening} from '../server/dialogue.ts'
 import {introduction} from '../../sip-lab/voice/local-profile.ts'
+import {archiveVersions} from './archived-config.ts'
 
 const path=process.env.GLAS_DIALOGUES
 if(path)test('База содержит обезличенные вопросы закупщика. При слабом совпадении примера нет',t=>{
@@ -100,10 +101,11 @@ if(process.env.GLAS_TEST_HISTORY)test('Прошлые разговоры с Ян
   const st=await state(),before=JSON.stringify(st)
   const stats={calls:0,user:0,planned:0,form:0,subject:0,hint:0,proposed:0,blocked:0}
   const reasons:Record<string,number>={}
+  const published=archiveVersions()
   for(const c of st.calls){
     if(!c.yandexOnly||!c.ended||!c.transcript.length)continue
-    const config=st.campaigns.find(p=>p.id===c.campaignId&&p.version===c.version)?.config
-    if(!config||!styleAvailable(config))continue
+    const config=await published(c)
+    if(!styleAvailable(config))continue
     const planFor=conversationFor(config)
     const identity=new IntroState(),questions=new QuestionHistory()
     stats.calls++

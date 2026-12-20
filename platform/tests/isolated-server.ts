@@ -21,14 +21,16 @@ export function copyTestServer(target: string) {
   const root = resolve(target, '..')
   copySources(join(project, 'server'), join(target, 'server'))
   copySources(join(project, 'language'), join(target, 'language'))
-  for (const file of ['package.json', 'shared.ts', 'voice-statistics.ts',
+  for (const file of ['package.json', 'shared.ts', 'field-roles.ts', 'field-rules.ts', 'voice-statistics.ts',
     'server/procurement.json', 'server/procurement-style.json', 'server/giga-style.json']) {
     copyFileSync(join(project, file), join(target, file))
   }
   const voice = join(root, 'sip-lab/voice')
   mkdirSync(voice, { recursive: true })
-  for (const name of ['intro-state.ts', 'recording-holes.ts']) {
+  for (const name of ['intro-state.ts', 'repair.ts', 'recording-holes.ts', 'relay.ts']) {
     copyFileSync(join(project, '../sip-lab/voice', name), join(voice, name))
   }
-  symlinkSync(join(project, 'node_modules'), join(target, 'node_modules'), 'dir')
+  // Both source trees use the same ws dependency. No lab runtime or
+  // telephony adapter is mounted into the isolated HTTP application.
+  symlinkSync(join(project, 'node_modules'), join(root, 'node_modules'), 'dir')
 }

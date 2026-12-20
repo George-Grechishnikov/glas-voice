@@ -1,6 +1,8 @@
 import type { Campaign,Contact,Fact,Result } from '../shared.ts'
+import { provisionalFact } from '../shared.ts'
 import {actionText,nextStep,permitted,stageId,manualStage,type Card} from './activity.ts'
 import {cell,evidenceClips,factStatus,indicators,isPrice,itemAmount,projectedMentions,rowsFor,unassigned as unassignedMentions} from './position-data.ts'
+import {columnKey,fieldIndex,roleIndex,tableFields} from './position-fields.ts'
 
 export const refusalText = {active:'Без отказа',refused_non_target:'Нецелевой',refused_do_not_call:'Не звонить'}
 export const fmt = (v:Fact['value']|undefined) => v == null ? '—' : typeof v==='boolean' ? v?'Да':'Нет' : String(v)
@@ -32,7 +34,10 @@ export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json
   if(format==='json') {
     body=JSON.stringify({
       campaignId:campaign.id,fields,stages:campaign.config.stages,timezone:campaign.config.phone.timezone,
-      records:cards.map(({company,phone,contact,call,attempt,result})=>({company,phone,
+      records:cards.map(({company,phone,contact,call,attempt,result})=>{
+        const schema=call?.schema?.fields??fields
+        const role=roleIndex(schema)
+        return {company,phone,
         contactId:contact?.id ?? call?.contactId,callId:call?.id??attempt?.id,version:call?.version??attempt?.version,
         started:call?.started??attempt?.started,status:contact?.status ?? call?.status,
         lastCallId:contact?.lastCallId??call?.id,lastAttemptAt:attempt?.started??call?.started,
@@ -41,34 +46,44 @@ export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json
         autoScheduled:enabled(campaign,contact),result,stageId:stageId(contact,result),stageOverride:manualStage(contact),
         callbackJob:contact?.callbackJob,retryJob:contact?.retryJob,
         prices:result?.items.flatMap(item=>Object.entries(item.fields).flatMap(([id,fact])=>
-          isPrice(id)&&fact.value!=null?[{itemId:item.itemId,id,status:factStatus(id,fact),...fact}]:[]))??[],
+          isPrice(role(id))&&fact.value!=null&&!provisionalFact(fact)?[{itemId:item.itemId,id,status:factStatus(role(id),fact),...fact}]:[]))??[],
         amounts:result?.items.flatMap(item=>{
-          const amount=itemAmount(call,item)
+          const amount=itemAmount(call,item,schema)
           return amount?[{itemId:item.itemId,...amount}]:[]
         })??[],
         sources:rowsFor(result).flatMap((item,i)=>Object.entries({...item?.fields,...(!i?result?.fields:{})})
           .flatMap(([id,fact])=>fact.value==null?[]:[{itemId:item?.fields[id]?item.itemId:null,
-            id,status:factStatus(id,fact),clips:evidenceClips(call,fact)}])),
-        mentions:projectedMentions(call),
-        unassigned:unassignedMentions(call,call?.schema?.fields??fields),
-        unconfirmed:rowsFor(result).flatMap((item,i)=>pending(result,call,item,i))}))
+            id,status:factStatus(role(id),fact),toolCallId:fact.toolCallId,clips:evidenceClips(call,fact)}])),
+        mentions:projectedMentions(call,schema),
+        unassigned:unassignedMentions(call,schema),
+        unconfirmed:rowsFor(result).flatMap((item,i)=>pending(result,call,item,i))}
+      })
     },null,2)
   } else {
+    // Keep retired fields alongside the current schema. A change of meaning
+    // under the same ID must not relabel an earlier value or its evidence.
+    const columns=tableFields(fields,cards)
+    const used=new Set<string>()
     const header=['Звонок','Контакт','Версия','Начало','Предприятие','Телефон','Статус','Этап',
       'Действие','Статус отказа','Причина по разговору','Источник отказа','Запрос перезвона','Перезвон UTC','План UTC',
       'Последняя попытка','Время попытки UTC','Попыток','Контакт на паузе','Кампания на паузе','Автоповтор разрешён','ID позиции',
       'Названная сумма, ₽','За что названа сумма','Сумма · цитаты с ролями',
-      ...fields.flatMap(f=>{
-        const label=f.scope==='contact'?'По контакту · '+f.label:f.label
+      ...columns.flatMap(f=>{
+        const base=f.scope==='contact'?'По контакту · '+f.label:f.label
+        let label=base
+        for(let n=2;used.has(label);n++)label=base+' · '+n
+        used.add(label)
         return [label,label+' · источник',label+' · пересказ робота, мс',label+' · подтверждение продавца, мс',label+' · цитаты с ролями',
           label+' · статус',label+' · источник, мс']
       }),
       'Черновики','Цитаты к черновикам','Без привязки к партии · по звонку']
     const data=cards.flatMap(card=>{
       const {company,phone,call,attempt,contact,result:r}=card
+      const schema=call?.schema?.fields??fields
+      const indexByKey=fieldIndex(schema)
       return rowsFor(r).map((item,index)=>{
         const drafts=pending(r,call,item,index)
-        const amount=itemAmount(call,item)
+        const amount=itemAmount(call,item,schema)
         return [
           call?.id??attempt?.id,contact?.id ?? call?.contactId,call?.version??attempt?.version,call?.started??attempt?.started,
           company,phone,contact?.status ?? call?.status,stageLabel(campaign,r,contact),stepLabel(card),
@@ -77,15 +92,17 @@ export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json
           contact&&fmt(contact.paused),fmt(!!campaign.paused),fmt(enabled(campaign,contact)),item?.itemId,
           amount?.rubles,amount?.basisLabel,
           amount?.clips.map(q=>q.label+' · '+timestamp(q.ms)+' · «'+q.text+'»').join(' | '),
-          ...fields.flatMap(f=>{
+          ...columns.flatMap(column=>{
+            const f=indexByKey.get(columnKey(column))
+            if(!f)return Array(7).fill('')
             const v=cell(index&&f.scope==='contact'?null:r,item,f)
-            if(v.value==null)return Array(7).fill('')
+            if(v.value==null||provisionalFact(v))return Array(7).fill('')
             return [v.value,source(v),v.readbackMs,v.confirmedMs,
-              evidenceClips(call,v).map(q=>q.label+' · '+timestamp(q.ms)+' · «'+q.text+'»').join(' | '),factStatus(f.id,v),v.ms]
+              evidenceClips(call,v).map(q=>q.label+' · '+timestamp(q.ms)+' · «'+q.text+'»').join(' | '),factStatus(f,v),v.ms]
           }),
           drafts.map(v=>[v.itemId===null?'По контакту':'',v.label,v.text,v.note,v.ms!=null?timestamp(v.ms):''].filter(Boolean).join(' · ')).join(' | '),
           drafts.flatMap(v=>v.clips.map(q=>[v.itemId===null?'По контакту':'',v.label,q.label,timestamp(q.ms),'«'+q.text+'»'].filter(Boolean).join(' · '))).join(' | '),
-          index===0?unassignedMentions(call,call?.schema?.fields??fields).map(m=>m.label+' · '+timestamp(m.ms)+' · '+m.quote).join(' | '):''
+          index===0?unassignedMentions(call,schema).map(m=>m.label+' · '+timestamp(m.ms)+' · '+m.quote).join(' | '):''
         ]
       })
     })

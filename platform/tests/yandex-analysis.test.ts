@@ -7,6 +7,7 @@ import {verifyYandexAnswer,yandexAnalysisRequest,analyzeYandex} from '../server/
 import {checkedResult} from '../server/transcript.ts'
 import {quoteSource,tradeNumbers} from '../server/analysis-language.ts'
 import {indicators,type Indicator} from '../src/position-data.ts'
+import {archiveVersions} from './archived-config.ts'
 
 test('Согласие на один разбор привязано к провайдеру и конкретному вызову',()=>{
   const requestId=id()
@@ -43,7 +44,7 @@ if(started)test('Яндекс · сверка нескольких партий 
   const latest=state.calls.find(c=>c.id===p.lastCallId)
   assert.ok(latest?.contactId===call.contactId&&latest?.ended&&latest.result&&latest.started>=call.started)
   assert.deepEqual(p.result,latest.result)
-  const config=state.campaigns.find(c=>c.id===call.campaignId&&c.version===call.version)?.config
+  const config=await archiveVersions()(call)
   assert.ok(config)
   const before=JSON.stringify(call)
   const {input}=yandexAnalysisRequest(config,call)

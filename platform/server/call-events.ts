@@ -1,5 +1,6 @@
 import { put, pool } from './store.ts'
 import { now } from './domain.ts'
+import { progress, type ReportProgress } from './review-jobs.ts'
 import { asGap, mergeLines } from './transcript.ts'
 import { executeTool } from './tools.ts'
 import type { Config, Call } from '../shared.ts'
@@ -14,6 +15,14 @@ export function callEvents(call: Call, config: Config, signal: AbortSignal) {
   let accepting = true
   let conflict: { after: number, fresh: boolean, reader: string } | undefined
   let mediaStart = 0
+  const report: ReportProgress = (stage, count) => {
+    call.analysisProgress = progress(call.analysisProgress, stage, count)
+  }
+  function finishMedia(at?: string) {
+    endedAt ??= at ?? now()
+    if (call.status === 'answered' && !call.analysisProgress) report('recording')
+    return endedAt
+  }
   function persist() {
     const data = structuredClone(call)
     save = save.then(() => put('calls', data)).catch(() => console.error('Ошибка сохранения события'))
@@ -21,7 +30,7 @@ export function callEvents(call: Call, config: Config, signal: AbortSignal) {
 
   const handlers: Pick<Options, 'onEvent' | 'onTool'> = {
     onEvent(event, d) {
-      if (event === 'end') { endedAt = typeof d.endedAt === 'string' ? d.endedAt : now(); return }
+      if (event === 'end') { finishMedia(typeof d.endedAt === 'string' ? d.endedAt : undefined); return }
       if (event === 'transcript_gap') {
         const gap = asGap(d)
         if (accepting && gap) { (call.transcriptState ??= { gaps: [], complete: false }).gaps.push(gap); persist() }
@@ -74,12 +83,12 @@ export function callEvents(call: Call, config: Config, signal: AbortSignal) {
   return {
     handlers,
     persist,
+    report,
     flush: () => save,
     get endedAt() { return endedAt },
     close() {
       accepting = false
-      endedAt ??= now()
-      return endedAt
+      return finishMedia()
     },
     // A tool may complete after hangup. Wait for its actual status before
     // persisting the final call, even when the audio stream failed.

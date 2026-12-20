@@ -1,3 +1,5 @@
+import { bindFields } from './schema-binding.ts'
+import { callbackDateField, collectCallbackDate } from './custom-callback.ts'
 // Verify whole conversations. Resolve cross-field conflicts before applying campaign rules.
 import { type Call, type Config, type Field, type Item, type Result } from '../shared.ts'
 import { decide, fallback, recipientRefusal, validStage, withConversationDecline } from './analysis-decision.ts'
@@ -12,7 +14,11 @@ const declinesCallback = (text: string) => /(?:^|[^\p{L}])(?:не (?:надо|н
 
 const callbackWords = (text: string) => /(?:перезвон|позвон|набер|набира|созвон|свяж|связыва|звони)/u.test(norm(text))
 
-export function verifyResult(config: Config, call: Call, result: Result): Result {
+// The optional collector is used only for evidence verified on-device.
+export type LocalCollector = (result: Result) => void
+export function verifyResult(config: Config, call: Call, result: Result, collect?: LocalCollector): Result {
+  const binding = bindFields(config)
+  if (binding) return binding.output(verifyResult(binding.config, call, binding.input(result), collect))
   if (call.status !== 'answered') return fallback(config, call, 'Технический исход — ' + call.status)
   const refusal = recipientRefusal(config, call)
   if (refusal?.refusal === 'refused_non_target') return refusal
@@ -36,8 +42,21 @@ export function verifyResult(config: Config, call: Call, result: Result): Result
     evidence.refusal = refusal.evidence?.refusal
   } else if (result.refusal !== 'active') issues.add('Проверить основание отказа до повторного контакта.')
   resolveCallback(config, call, result, verified, evidence, issues)
+  // During re-verification the local collector is absent. Reconstruct the
+  // fact from the same caller citations, including a split calendar/clock.
+  if (!collect) {
+    collectCallbackDate(config, call, verified)
+    for (const f of config.fields.filter(callbackDateField)) {
+      const previous = result.fields[f.id]?.value
+      if (!empty(previous) && verified.fields[f.id]?.value !== previous) {
+        verified.fields[f.id] = missing()
+        issues.add('Нет однозначного подтверждения поля «' + f.label + '».')
+      }
+    }
+  }
   const failed = quoted(call, result.evidence?.clarification)
   if (failed) evidence.clarification = { value: true, ms: failed.line.ms, quote: failed.quote }
+  if (collect && verified.refusal === 'active') collect(verified)
   const decision = withConversationDecline(call, decide(config, verified))
   if (decision.refusal !== 'active' || decision.conversationDeclined) return decision
   if (issues.size) return { ...decision, action: 'manager_review', reason: [...issues, ...(decision.action === 'manager_review' ? [decision.reason] : [])].join(' ') }
@@ -49,7 +68,7 @@ function fieldVerifier(config: Config, call: Call, issues: Set<string>) {
     const out = blank(config, scope)
     for (const f of config.fields.filter(f => f.scope === scope)) {
       const proposed = raw[f.id]
-      if (!proposed || empty(proposed.value)) continue
+      if (!proposed || (empty(proposed.value) && proposed.draftRubles == null) || callbackDateField(f)) continue
       const checked = verifiedFact(config, source, f, proposed, own, anchors)
       if (checked) out[f.id] = checked
       else issues.add(['price', 'delivered_price'].includes(f.id) ? 'Не удалось однозначно определить сумму для поля «' + f.label + '».' : 'Нет однозначного подтверждения поля «' + f.label + '».')
@@ -59,7 +78,7 @@ function fieldVerifier(config: Config, call: Call, issues: Set<string>) {
 }
 
 function verifyItems(config: Config, call: Call, result: Result, issues: Set<string>, fields: ReturnType<typeof fieldVerifier>): Item[] {
-  const idField = config.fields.find(f => f.scope === 'item' && f.id === 'culture')
+  const idField = config.fields.find(f => f.scope === 'item' && (f.id === 'culture' || f.id === 'item_anchor'))
     ?? config.fields.find(f => f.scope === 'item' && (f.type === 'text' || f.type === 'enum'))
   const names = result.items.map(item => {
     if (!idField) return undefined
@@ -143,6 +162,13 @@ function reconcileTerms(config: Config, row: Fields, source: Call, anchor: strin
       return tradeNumbers(line.text).some(n => n.role === 'price' && n.value !== rate.value)
     })
     if (priorRate) row[tax] = missing()
+  }
+  // A repeated amount with the rate alone needs the earlier verified
+  // price. The answer about inclusion belongs only to that same offer.
+  if (row.vat?.audio?.clarification === 'tax_rate' &&
+      (row.price?.ms == null || row.price.ms !== row.vat.related?.[0]?.ms)) {
+    row.vat = missing()
+    issues.add('Нужно сверить НДС с исходной ценой партии.')
   }
   if (row.vat?.ms != null && row.vat.confirmedMs === row.vat.ms) {
     // «Эта цена» must refer to the verified seller rate for this lot.

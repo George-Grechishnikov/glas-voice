@@ -84,7 +84,7 @@ export const clarificationQuestions=Object.freeze([
   'А что это за показатель?',
   'Какой именно показатель вы сейчас назвали?',
   'Повторите цену за тонну целиком, пожалуйста?',
-  'Сколько хотите за тонну с места?'
+  'Сколько рублей хотите за тонну с места?'
 ])
 const primaryVoicePhrases=Object.freeze([...fixedPhrases,...clarificationQuestions])
 export const fixedPhrasesFor=(voice:LocalVoice):readonly string[]=>voice==='eva'?evaPhrases:primaryVoicePhrases

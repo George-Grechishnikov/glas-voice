@@ -1,3 +1,10 @@
+import {addressed,assessOffer} from './offer-acceptance.ts'
+import {priceCandidates} from './price-candidates.ts'
+import {gapPriceConflicts} from './gap-price.ts'
+import {independentPass} from './giga-review.ts'
+import {bindFields} from './schema-binding.ts'
+import {recognitionConflicts} from '../shared.ts'
+import {fieldRole} from '../field-roles.ts'
 import {eveningRequest,withCallback} from './follow-up.ts'
 import {keepReviewedFacts,syncReviewedContact} from './reanalysis.ts'
 import {isDeepStrictEqual} from 'node:util'
@@ -8,11 +15,20 @@ import {localOfferDraft} from './offer-draft.ts'
 import {decide,localYandexReview,recipientRefusal} from './analysis.ts'
 import {callerTimeline,checkedResult,recover} from './transcript.ts'
 import {relisten} from './relisten.ts'
+import {withWhisper,type WhisperPass} from './asr-worker.ts'
+import type {ReportProgress} from './review-jobs.ts'
 import {compareReadings,tradeNumbers} from './analysis-language.ts'
+import {currencyCompletion} from './currency-reply.ts'
+import {unavailableMeasurement} from './conversation-patterns.ts'
 import {one,put,snapshot,write} from './store.ts'
 
 const model='local-evidence-v1'
 export function localReview(config:Config,call:Call):{result:Result,analysis:AnalysisReceipt}{
+ const binding=bindFields(config)
+ if(binding){
+   const {result,analysis}=localReview(binding.config,call)
+   return {result:binding.output(result),analysis:{...analysis,mentions:binding.mentions(analysis.mentions)}}
+ }
  const stop=recipientRefusal(config,call)
  // A valid seller can withdraw consent after quoting an offer. Extract
  // its supported terms while the verifier preserves the do-not-call.
@@ -29,12 +45,19 @@ export function localReview(config:Config,call:Call):{result:Result,analysis:Ana
      result=decide(config,result,eveningRequest(config,proof))
    }
    const notes:string[]=[]
-   if(!result.items.length&&result.stageId==='offer')notes.push('Нет однозначной привязки товара. Проверьте реплики собеседника.')
-   const unresolved=mentions.find(m=>m.reason&&m.status==='unclear'&&(m.field==='price'||m.field==='delivered_price'))
+   const roles=new Set(config.fields.map(fieldRole))
+   if(!roles.has('culture')&&!roles.has('item_anchor')&&config.fields.some(f=>f.scope==='item'))
+     notes.push('Для локального разбора выберите поле начала позиции в конструкторе.')
+   const custom=new Map(config.fields.filter(f=>!fieldRole(f)||fieldRole(f)==='item_anchor').map(f=>[f.id,f.label]))
+   const unresolvedFields=new Set(mentions.filter(m=>m.status==='unclear'&&custom.has(m.field)).map(m=>custom.get(m.field)))
+   if(unresolvedFields.size)notes.push('Уточните поля «'+[...unresolvedFields].join('», «')+'».')
+   if(roles.has('culture')&&!result.items.length&&result.stageId==='offer')notes.push('Нет однозначной привязки товара. Проверьте реплики собеседника.')
+   const unresolved=mentions.find(m=>m.reason&&m.status==='unclear'&&(m.field==='price'||m.field==='delivered_price')&&
+     !result.items.some(it=>addressed(it,m)))
    if(unresolved?.reason)notes.push(unresolved.reason)
-   else if(result.items.some(it=>!it.fields.price?.value&&!it.fields.delivered_price?.value&&!it.fields.buyer_quote_request?.value))
+   else if(roles.has('culture')&&roles.has('price')&&result.items.some(it=>!it.fields.price?.value&&!it.fields.delivered_price?.value&&!it.fields.buyer_quote_request?.value))
      notes.push('Не по каждой партии понятна цена.')
-   if(!result.reason?.includes('НДС')&&result.items.some(it=>it.fields.price?.value&&it.fields.vat?.value==null))
+   if(roles.has('vat')&&!result.reason?.includes('НДС')&&result.items.some(it=>it.fields.price?.value&&it.fields.vat?.value==null))
      notes.push('Уточните НДС по партиям.')
    if(mentions.some(m=>m.field==='wheat_class'&&m.status==='unclear'&&m.itemId&&
      !result.items.find(it=>it.itemId===m.itemId)?.fields.wheat_class?.value))notes.push('Уточните класс пшеницы по документам.')
@@ -45,7 +68,13 @@ export function localReview(config:Config,call:Call):{result:Result,analysis:Ana
      result={...result,action:'manager_review',reason:[...new Set(notes)].join(' ')}
    }
  }
- return {analysis,result:checkedResult({...call,analysis},result)}
+ if(config.fields.some(f=>fieldRole(f)==='price')){
+   const candidates=priceCandidates({...call,analysis},result)
+   const conflicts=gapPriceConflicts(call,result)
+   if(candidates.length)analysis.priceCandidates=candidates
+   if(conflicts.length)analysis.gapPriceConflicts=conflicts
+ }
+ return {analysis,result:assessOffer(config,call,result,analysis)}
 }
 
 export function reviewAfterCall(config:Config,call:Call){
@@ -61,35 +90,63 @@ export function reviewAfterCall(config:Config,call:Call){
 // decoder. Prioritise a disagreement, a correction and a short answer
 // over a long, already corroborated exchange.
 export function reviewWindows(call:Call,receipt:AnalysisReceipt){
- const disputed=new Set(compareReadings(call).map(d=>d.ms))
+ const disputed=new Set([...compareReadings(call),...recognitionConflicts(call)].map(d=>d.ms))
+ const currency=new Set<number>()
+ for(const [index,line] of call.transcript.entries()){
+   if(currencyCompletion(call.transcript,index)){
+     currency.add(line.ms)
+     currency.add(call.transcript[index-2].ms)
+   }
+ }
  const spans=callerTimeline(call).flatMap(({ms,endMs})=>{
    const line=call.transcript.find(l=>l.ms===ms&&l.speaker==='user'&&!l.source)
-   if(!line||endMs-ms>12000||call.transcriptState?.gaps.some(g=>g.speaker==='user'&&g.reviewed&&
-     g.ms<=ms&&g.endMs>=endMs))return []
+   if(!line||endMs-ms>12000||call.transcriptState?.gaps.some(g=>g.speaker==='user'&&
+     (g.reviewed||g.reason==='speaker_uncertain'||g.reason==='speaker_background')&&
+     g.ms<endMs&&g.endMs>ms))return []
    const mentions=receipt.mentions.filter(m=>m.ms===ms&&m.source==='stream'&&
      /^(?:price|delivered_price|volume|protein|moisture|gluten|wheat_class|quality|vat|delivered_vat|pickup_point)$/u.test(m.field))
-   const score=disputed.has(ms)?6:
-     mentions.some(m=>m.status!=='replaced'&&m.status==='unclear')?5:
-     mentions.some(m=>m.field==='vat'&&!tradeNumbers(line.text).length)?4:
-     mentions.some(m=>m.status==='stated')?3:mentions.length?2:0
+   // The extractor can miss a whole number or its unit. In that case
+   // the absence of a mention must not rule the audio out of the replay.
+   const numbers=tradeNumbers(line.text)
+   const unavailable=mentions.length&&mentions.every(m=>['protein','moisture','gluten','quality'].includes(m.field))&&
+     unavailableMeasurement(line.text)
+   const score=disputed.has(ms)?8:currency.has(ms)?7:unavailable?1:
+     mentions.some(m=>m.status==='unclear')?6:
+     mentions.some(m=>m.field==='vat'&&!numbers.length)?5:
+     mentions.some(m=>m.status==='stated')?4:mentions.length?3:
+     numbers.some(n=>n.role!=='other')||/ндс|протеин|влажност|клейковин/iu.test(line.text)?2:0
    return score?[{ms,endMs,score}]:[]
  })
  return spans.sort((a,b)=>b.score-a.score||b.ms-a.ms).slice(0,8).sort((a,b)=>a.ms-b.ms)
    .map(({ms,endMs})=>({ms,endMs}))
 }
 
-// At most one extra local batch. No change of the source transcript, no
-// speech recognition API calls, no use of alternate words as new evidence.
-export async function reviewRecording(config:Config,call:Call,path:string,signal:AbortSignal){
+// One bounded batch per available local decoder. Keep the stream intact.
+// Alternative readings can corroborate an answer, never invent a seller quote.
+export async function reviewRecording(config:Config,call:Call,path:string,signal:AbortSignal,pass?:WhisperPass,report?:ReportProgress){
  const first=reviewAfterCall(config,call)
  const state=call.transcriptState
  if(!state||!call.recording||signal.aborted||first.analysis.status!=='completed'||
     first.result.refusal!=='active'||first.result.conversationDeclined)return first
- const windows=reviewWindows(call,first.analysis)
- if(!windows.length)return first
+ const binding=bindFields(config)
+ const windows=reviewWindows(call,binding ? {
+   ...first.analysis,mentions:first.analysis.mentions.map(m=>({...m,field:binding.inputKey(m.field)}))
+ } : first.analysis)
+ // GigaAM works on the CPU, Whisper on Metal. Both consume the same
+ // immutable intervals. Merge only after both decoders have settled.
+ report?.('verification',first.result.items.length)
+ const [,focused]=await Promise.allSettled([
+   independentPass(call,path,windows,signal),
+   relisten(path,windows,signal,pass)
+ ])
+ if(signal.aborted)return first
+ report?.('extraction')
+ const fallback=()=>state.gigaStatus==='processed'?reviewAfterCall(config,call):first
+ if(!windows.length)return fallback()
  try{
-   const rows=await relisten(path,windows,signal)
-   if(signal.aborted||rows.length!==windows.length||rows.some((r,i)=>r.ms!==windows[i].ms||
+   if(focused.status==='rejected')throw focused.reason
+   const rows=focused.value
+   if(rows.length!==windows.length||rows.some((r,i)=>r.ms!==windows[i].ms||
      r.endMs!==windows[i].endMs||typeof r.text!=='string'||r.text.length>4000))throw Error('wrong_segments')
    // Keep prior acoustic warnings on repeat processing. Silence in a
    // shorter window must not override a previously detected disagreement.
@@ -102,7 +159,7 @@ export async function reviewRecording(config:Config,call:Call,path:string,signal
    return checked
  }catch{
    state.focusedStatus='failed'
-   return first
+   return fallback()
  }
 }
 
@@ -117,22 +174,27 @@ function eligible(c:Call){
 // Reprocessing an archived call must never move its facts into a newer
 // contact. Save a full revision, compare the preimage under the write lock,
 // and preserve all reviewed lines, appointments and external tool results.
-export async function repeatLocalReview(c:Call,expected:string|null,file:string,busy:()=>boolean){
+export async function repeatLocalReview(c:Call,expected:string|null,file:string,busy:()=>boolean,report?:ReportProgress){
  ensure(eligible(c)&&c.contactId&&c.transcriptState&&existsSync(file),'Для локального разбора нужен сохранённый звонок GigaChat без ручных правок условий.',409)
  ensure(!busy()&&(c.analysisAt??null)===expected,'Обновите журнал и дождитесь завершения звонка.',409)
  const cfg=await snapshot(c.campaignId,c.version)
  const before=structuredClone(c)
- await recover(c,file,new AbortController().signal)
- if(c.transcriptState.secondStatus!=='processed'&&before.transcriptState?.secondStatus==='processed'){
-   c.transcriptState=before.transcriptState
-   c.metrics=before.metrics
- }
- const next=await reviewRecording(cfg,c,file,new AbortController().signal)
+ const signal=new AbortController().signal
+ const next=await withWhisper(file,signal,async pass=>{
+   report?.('transcript')
+   await recover(c,file,signal,pass)
+   if(c.transcriptState?.secondStatus!=='processed'&&before.transcriptState?.secondStatus==='processed'){
+     c.transcriptState=before.transcriptState
+     c.metrics=before.metrics
+   }
+   return reviewRecording(cfg,c,file,signal,pass,report)
+ })
  ensure(next.analysis.status==='completed','Локальный разбор не завершился. Прежняя карточка сохранена.',422)
  ensure(next.result.refusal==='active','Обнаружен отказ. Требуется отдельная проверка.',409)
  next.result=keepReviewedFacts(cfg,c,next.result)
  // An unsuccessful recognition pass may not erase an existing proposal.
  ensure(next.result.conversationDeclined||!before.result?.items.length||next.result.items.length,'Нет новых позиций. Прежняя карточка сохранена.',422)
+ report?.('saving',next.result.items.length)
  return write(async q=>{
    const live=await one('calls',c.id,q)
    ensure(!busy()&&isDeepStrictEqual(live,before),'Во время разбора запись изменилась. Обновите журнал.',409)

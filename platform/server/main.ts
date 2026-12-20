@@ -6,6 +6,7 @@ import { initialize, pool, base, runtime } from './store.ts'
 import { current, tick, drainDialer } from './dialer.ts'
 import { initTools } from './tools.ts'
 import { ReviewJobs } from './review-jobs.ts'
+import { claimSocket, pbx } from './private-pbx.ts'
 import { configureHttp } from './routes/http.ts'
 import { registerSystem } from './routes/system.ts'
 import { registerCampaigns } from './routes/campaigns.ts'
@@ -17,6 +18,9 @@ import { registerCorrections } from './routes/corrections.ts'
 process.umask(0o077)
 const port = Number(process.env.PORT ?? 4343)
 const host = '127.0.0.1'
+// A multi-user host can forward this owner-only socket over SSH. Never
+// fall back to a TCP listener when the private listener cannot start.
+const socket = pbx?.crm ?? (process.env.GLAS_PRIVATE_SOCKET === '1' ? resolve(runtime, 'glas.sock') : undefined)
 const app = Fastify({ bodyLimit: 9 * 1024 * 1024, logger: false })
 const unlock = await initialize()
 const jobs = new ReviewJobs()
@@ -24,8 +28,8 @@ const pidFile = resolve(runtime, 'server.pid')
 
 try {
   await initTools(pool)
-  configureHttp(app, host, port)
-  registerSystem(app)
+  configureHttp(app, host, port, pbx?.address)
+  registerSystem(app, jobs)
   registerCampaigns(app)
   registerCalls(app)
   registerContacts(app, jobs)
@@ -33,9 +37,17 @@ try {
   registerCorrections(app, jobs)
   await app.register(serveStatic, { root: resolve(base, 'dist'), index: 'index.html' })
   app.setNotFoundHandler((_, r) => r.code(404).send({ error: 'Адрес не найден' }))
-  await app.listen({ host, port })
+  if (socket) {
+    // initialize() holds the singleton database lock before stale cleanup.
+    claimSocket(socket)
+    await pbx?.start()
+    await app.listen({ path: socket })
+  } else {
+    await app.listen({ host, port })
+  }
   writeFileSync(pidFile, String(process.pid), { mode: 0o600 })
 } catch (error) {
+  pbx?.close()
   await app.close().catch(() => undefined)
   unlock()
   await pool.end()
@@ -43,7 +55,7 @@ try {
 }
 
 const timer = setInterval(() => void tick(), 1000)
-console.log('Глас · http://' + host + ':' + port)
+console.log(socket ? 'Глас · закрытый сокет' : 'Глас · http://' + host + ':' + port)
 
 let closing = false
 async function shutdown() {
@@ -59,6 +71,7 @@ async function shutdown() {
       await new Promise(resolve => setTimeout(resolve, 150))
     }
   } finally {
+    pbx?.close()
     try {
       rmSync(pidFile, { force: true })
     } finally {

@@ -1,6 +1,5 @@
 // Field definitions, admissible value types, units and sources shared by each verifier.
 import {
-  recognitionConflicts,
   type Call,
   type Config,
   type Fact,
@@ -10,6 +9,9 @@ import {
 } from '../shared.ts'
 import { norm, numericText, quoteSource, tradeNumbers } from './analysis-language.ts'
 import { commercialField, procurement } from './commercial.ts'
+import { fieldRole } from '../field-roles.ts'
+import { asksInclusion, declaredTax, shortTaxAnswer } from '../language/tax.ts'
+import { answered, recordedReply } from './recorded-reply.ts'
 
 export type Fields = Result['fields']
 
@@ -28,7 +30,7 @@ export const affirmative = (line: Line) => line.speaker === 'user'
   && /^(?:да|ага|верно|точно|подтверждаю|правильно|все (?:так|верно|правильно)|так и есть|именно|совершенно верно)(?=$|[\s,.!])/u.test(norm(line.text))
   && !/\?|(?:^|[^\p{L}])(?:не(?:т)?(?!\p{L})|неверно|неправильно|но(?!\p{L})|кроме|только|хотя|ой|стоп|поправ|исправ|ошиб|погод|подожд|забыл|перепутал|сомнева|вроде|наверно|возможно|наверное|может быть)/u.test(norm(line.text))
 
-export type EvidenceText = Pick<Call, 'transcript' | 'transcriptState' | 'metrics'> & Partial<Pick<Call, 'tools' | 'started'>>
+export type EvidenceText = Pick<Call, 'transcript' | 'transcriptState' | 'metrics'> & Partial<Pick<Call, 'tools' | 'started' | 'giga' | 'gigaSpeechkit'>>
 
 export function quoted(call: EvidenceText, fact: Fact | undefined) {
   if (!fact || !fact.quote?.trim() || fact.toolCallId) return
@@ -46,32 +48,13 @@ export const hasWord = (text: string, target: string) => {
 // A change of amount is handled below against the actual verified rate.
 export function taxReply(call: EvidenceText, index: number) {
   const prev = call.transcript[index - 1], line = call.transcript[index]
-  if (!line || line.speaker !== 'user' || line.source || prev?.speaker !== 'assistant' || prev.source === 'local' ||
-    !/^(?:а )?(?:ндс (?:в (?:(?:эту|новую) )?(?:цену|сумму) )?(?:входит|включен)|(?:это|цена|сумма) (?:с ндс|с учетом ндс)|в (?:(?:эту|новую) )?(?:цену|сумму) ндс (?:входит|включен)|(?:в (?:(?:эту|новую) )?(?:цену|сумму) )?(?:входит|включен) ндс)\?$/u.test(norm(prev.text))) return
-  const response = (s: string) => norm(s).match(/^(да|нет)[.! ]*$/u)?.[1]
-  const explicit = response(line.text)
-  const state = call.transcriptState
-  const heard = state?.focusedPass?.filter(l => l.ms === line.ms && l.text)
-  if (!explicit || !heard?.length || heard.some(l => response(l.text) !== explicit) ||
-    state?.gaps.some(g => !g.reviewed && g.ms < line.ms && g.endMs > prev.ms &&
-      !(g.speaker === 'user' && g.reason === 'audio_uncommitted' && !g.proposal && g.acoustic)) ||
-    state?.secondPass?.some(l => l.ms < heard[0].endMs && l.endMs > line.ms && response(l.text) !== explicit) ||
-    call.metrics.transcriptTailMs === line.ms || recognitionConflicts(call).some(x => x.ms === line.ms)) return
-  const spans = call.metrics.transcriptSpans
-  const end = Array.isArray(spans) ? spans.find(s => s.speaker === 'assistant' && s.ms === prev.ms)?.endMs : undefined
-  if (!Number.isFinite(end) || end > line.ms || line.ms - end > 5000) return
-  return explicit === 'да' ? 'с НДС' : 'без НДС'
+  if (!line || !prev || !asksInclusion(prev.text) || !answered(call, index)) return
+  const included = shortTaxAnswer(line.text)
+  if (included == null || !recordedReply(call, line, text => shortTaxAnswer(text) === included)) return
+  return included ? 'с НДС' : 'без НДС'
 }
 
-export const vat = (text: string) => {
-  // The rate alone proves nothing about inclusion. Ignore only the rate
-  // placed between the tax name and an explicit inclusion/exclusion verb.
-  const s = norm(text).replace(/ндс \d{1,2}(?:[.,]\d+)?\s*(?:%|процент(?:ов|а)?) (?=(?:не )?(?:включ|вход))/gu, 'ндс ')
-  if (/не (?:знаю|уверен|помню)|решим|уточн|неясно|(?:ндс|включен).{0,6}\?/u.test(s) && !/верно|правильно/u.test(s)) return
-  const excluded = /(?:^|[^\p{L}])(?:без (?:учета )?ндс|ндс не (?:включ|вход)|не включен[оа]? ндс|не облага|плюс ндс|ндс сверху|сверх цены|не включен)/u.test(s)
-  const included = /(?:^|[^\p{L}])(?:с (?:учетом )?ндс|включая ндс|ндс (?:включ|входит)|(?<!не )включен[оа]? ндс|в том числе ндс)|^включен[.!]?$/u.test(s)
-  return included === excluded ? undefined : included
-}
+export const vat = declaredTax
 
 // User-defined fields have generated IDs. Meaning-sensitive checks must also
 // cover newly added versions of a protected field with a descriptive label.
@@ -170,10 +153,27 @@ export function hasUnits(field: Field, value: Fact['value'], source: string, rea
   return numbers.some(n => n.unit === expected) && !numbers.some(n => n.unit === 'incompatible' || n.unit === 'RUB/kg' || n.basis === 'kg')
 }
 
+// A renamed commercial field keeps its restrictions even before extraction
+// binds the campaign to canonical roles. A duplicate display name must not
+// reopen a protected key via an unrelated custom field.
+export function toolEvidenceKeys(config: Config) {
+  const allowed = new Set<string>(), restricted = new Set<string>()
+  const detailed = procurement(config)
+  for (const field of config.fields) {
+    const role = fieldRole(field)
+    const protect = protectedKind(field) || role && commercialField(role) || detailed && commercialField(field.id)
+    const keys = protect ? restricted : allowed
+    keys.add(norm(field.id))
+    keys.add(norm(field.label))
+    if (protect && role) restricted.add(norm(role))
+  }
+  for (const key of restricted) allowed.delete(key)
+  return allowed
+}
+
 export function visibleTools(config: Config, call: Pick<EvidenceText, 'tools'>) {
   // Only expose scalar leaves which can actually serve as evidence. Keep row boundaries.
-  const allowed = new Set(config.fields.filter(f => !protectedKind(f) && !(procurement(config) && commercialField(f.id)))
-    .flatMap(f => [norm(f.id), norm(f.label)]))
+  const allowed = toolEvidenceKeys(config)
   const blocked = new Set(config.tools.flatMap(t => [norm(t.secretHeader), norm(t.secretName)]))
   return (call.tools ?? []).filter(t => t.ok && t.status >= 200 && t.status < 300).map(t => {
     const rows: Record<string, unknown>[] = []

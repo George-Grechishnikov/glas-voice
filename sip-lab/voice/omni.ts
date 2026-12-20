@@ -3,13 +3,16 @@ import {createInterface} from 'node:readline'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {createHash} from 'node:crypto'
-import {existsSync, lstatSync, readFileSync} from 'node:fs'
+import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs'
 import {fixedPhrasesFor, helloFor, initialPhrases, profileName, spokenName, voiceLabels, type LocalVoice} from './local-profile.ts'
 import {hasSound,pcma} from './pcma.ts'
 import {localSpeech,localTempo,softenRoomTone} from './tempo.ts'
 export {hello} from './local-profile.ts'
 
 const local=join(import.meta.dirname,'../.runtime/omnivoice')
+const cuda=process.platform==='linux'
+const cudaPython=join(local,'venv/bin/python')
+const cudaWorker=join(import.meta.dirname,'omnivoice_cuda.py')
 const directories={omni:local,eva:join(local,'eva')}
 const profilePath=(voice:LocalVoice)=>join(directories[voice],'profile.json')
 const snapshot='c5fdb5ccb189668d56333f77ba2629f4cd7535f4'
@@ -50,6 +53,35 @@ export function trimLead(data:Buffer){
   }
   return data
 }
+
+// Some clips start with a long, low breath followed by a distinct quiet
+// gap. Only shorten that prefix on the primary phone voice. Stop inspecting
+// at the first audible frame. Keep the entire gap and any soft consonant
+// leading into speech. A continuous or ambiguous onset stays intact.
+export function shortenPhoneLead(data:Buffer){
+  const frame=80 // 10 ms PCMA
+  const quietPower=frame*32768**2*10**(-54/10)
+  let breath=0,gap=0
+  for(let at=0;at+frame<=Math.min(data.length,8000);at+=frame){
+    const block=data.subarray(at,at+frame)
+    if(hasSound(block))return data
+    let power=0
+    for(const sample of block)power+=pcma[sample]**2
+    if(power>=quietPower){
+      breath++
+      gap=0
+    }else if(breath&&++gap===6){
+      const start=at+frame-gap*frame
+      if(breath<16||start<20*frame)return data
+      // Require actual speech on the other side of the gap.
+      for(let next=at+frame;next+frame<=Math.min(data.length,at+13*frame);next+=frame)
+        if(hasSound(data.subarray(next,next+frame)))return data.subarray(start)
+      return data
+    }
+  }
+  return data
+}
+
 function checkPrivateFile(file:string, limit:number){
   const stat=lstatSync(file)
   if(!stat.isFile()||stat.nlink!==1||stat.uid!==process.getuid?.()||(stat.mode&0o077)||!stat.size||stat.size>limit)throw Error('omni_permissions')
@@ -67,18 +99,22 @@ export function omniConfigured(voice:LocalVoice='omni'){
     const profile=JSON.parse(privateFile(profilePath(voice),16_384).toString())
     if(profile.name!==(voice==='eva'?voiceLabels.eva:profileName)||profile.botName!==spokenName(voice))return false
     if(voice==='eva'){
-      if(profile.local_audition_only!==true||profile.source!==join(directory,'reference.wav'))return false
+      if(profile.local_audition_only!==true||profile.source!==join(realpathSync(directory),'reference.wav'))return false
       checkPrivateFile(profile.source,2_000_000)
     }else if(!lstatSync(profile.source).isFile())return false
     return typeof profile.transcript==='string'&&!!profile.transcript.trim()&&/^[a-f0-9]{64}$/.test(profile.sha256)&&
       Number.isInteger(profile.seed)&&Number.isFinite(profile.guidance)&&
-      existsSync(join(homedir(),'Library/Application Support/VoiceStudio/runtime/project/.venv/bin/python'))&&
-      existsSync(join(homedir(),'.cache/huggingface/hub/models--k2-fsa--OmniVoice/snapshots',snapshot,'model.safetensors'))
+      (cuda
+        ? [cudaPython,cudaWorker,join(local,'model.sha256'),join(local,'model/model.safetensors'),
+           join(local,'model/audio_tokenizer/model.safetensors')].every(f=>existsSync(f))
+        : existsSync(join(homedir(),'Library/Application Support/VoiceStudio/runtime/project/.venv/bin/python'))&&
+          existsSync(join(homedir(),'.cache/huggingface/hub/models--k2-fsa--OmniVoice/snapshots',snapshot,'model.safetensors')))
   }catch{return false}
 }
 export const cachePathFor=(voice:LocalVoice)=>join(directories[voice],voice==='eva'?'eva-phrases.json':'local-phrases.json')
 export const cachePath=cachePathFor('omni')
-const synthesisFiles=()=>['omnivoice.py','local_inference.py'].map(f=>digest(readFileSync(join(import.meta.dirname,f))))
+const synthesisFiles=()=>['omnivoice.py','local_inference.py',...(cuda?['omnivoice_cuda.py']:[])]
+  .map(f=>digest(readFileSync(join(import.meta.dirname,f))))
 function bankVersion(engine:string,voice:LocalVoice,builder:string){
   // The text is already part of each key. Adding another approved line
   // must not invalidate unrelated clips of the same model and speaker.
@@ -143,20 +179,24 @@ export class OmniVoice {
   readonly tempo:1|1.05
   static forCall(log:Log,voice:LocalVoice='omni'){return new OmniVoice(log,'call',voice)}
   private soften=false
+  private readonly phoneLead:boolean
   private playback(data:Buffer){
     const raw=trimLead(data)
-    return this.soften?softenRoomTone(raw):localSpeech(raw,this.tempo)
+    return this.soften?softenRoomTone(raw):localSpeech(this.phoneLead?shortenPhoneLead(raw):raw,this.tempo)
   }
   constructor(log:Log,mode:'original'|'call'='original',voice:LocalVoice='omni') {
     if(!omniConfigured(voice))throw Error('omni_unavailable')
     this.voice=voice
-    this.proc=spawn('python3',['-B',join(import.meta.dirname,'omnivoice.py'),'--worker','--voice',voice],{
+    const flags=cuda?['-IB',cudaWorker]:['-B',join(import.meta.dirname,'omnivoice.py'),'--worker']
+    this.proc=spawn(cuda?cudaPython:'python3',[...flags,'--voice',voice],{
       stdio:['pipe','pipe','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LANG:'en_US.UTF-8',PYTHONUTF8:'1'}
     })
     this.tempo=voice==='omni'&&mode==='call'?localTempo:1
     this.soften=voice==='eva'&&mode==='call'
+    this.phoneLead=voice==='omni'&&mode==='call'
     this.log=log
-    this.ready=this.awaitAudio(0,55_000)
+    // Loading and validating a remote disk snapshot happens before dial.
+    this.ready=this.awaitAudio(0,cuda?110_000:55_000)
     const input=createInterface({input:this.proc.stdout!})
     input.on('line',line=>{
       const task=this.task
@@ -229,10 +269,7 @@ export class OmniVoice {
       if(this.stopped)throw Error('omni_closed')
       const id=++this.next
       const result=this.awaitAudio(id,18_000)
-      // The spoken form separates the two roots in the buyer's name.
-      // Keep the original text for the transcript, guard and playback receipt.
-      const spoken=this.voice==='omni'?text.replace('из отдела закупок «Агроцентр»','из отдела закупок «Агро-центр»'):text
-      this.proc.stdin!.write(JSON.stringify({id,text:spoken,steps})+'\n')
+      this.proc.stdin!.write(JSON.stringify({id,text,steps})+'\n')
       const data=await result
       if(current())return data
       data.fill(0)

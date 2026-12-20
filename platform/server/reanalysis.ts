@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+import { assessOffer } from './offer-acceptance.ts'
 import type {PoolClient} from 'pg'
 import type {AnalysisReceipt,Call,Config,Contact,Result} from '../shared.ts'
 import {clearPlan,planCallback,withCallback} from './follow-up.ts'
@@ -6,7 +8,6 @@ import {reviewedStage} from './contact-stage.ts'
 export {setPausedPlan} from './contact-stage.ts'
 import {ensure,now} from './domain.ts'
 import {blockedNumber,one,pauseNumber,put,write} from './store.ts'
-import {checkedResult} from './transcript.ts'
 
 // Correcting a quote or a commercial fact is not a request to resume calls.
 // Retain the original evidence when the edited text no longer proves a ban.
@@ -42,6 +43,20 @@ export function keepReviewedFacts(cfg:Config,call:Call,next:Result):Result{
   return {...next,fields,items:verified.items,stageId:next.stageId??verified.stageId,evidence}
 }
 
+// Replaying a historical call cannot release the current contact. A
+// completed offer may retire its own stale review task, never an appointment.
+export function finishAcceptedReview(person: Contact, call: Call) {
+  const result = call.result
+  if (!result?.acceptance?.card || result.action !== 'complete' || result.refusal !== 'active' ||
+      result.callbackAt || result.conversationDeclined || call.edited || !call.ended ||
+      person.lastCallId !== call.id || person.id !== call.contactId || person.nextAction !== 'manager_review' ||
+      person.scheduled || person.callbackJob || person.retryJob || person.planOverride === call.id ||
+      person.stageOverride?.callId === call.id || !isDeepStrictEqual(person.result, result)) return
+  person.nextAction = 'complete'
+  person.paused = true
+  delete person.authorizedVersion
+}
+
 // All callers hold the write lock. A historical edit cannot replace the
 // current conversation, but a permanent ban applies across all campaigns.
 export async function syncReviewedContact(cfg:Config,person:Contact,call:Call,q:PoolClient){
@@ -50,7 +65,10 @@ export async function syncReviewedContact(cfg:Config,person:Contact,call:Call,q:
     person.result=preserveRefusal(person.result,call.result)
     reviewedStage(person,call)
     if(person.result.refusal!=='active'||await blockedNumber(person.phone,q))clearPlan(person)
-    else planCallback(cfg,person,call)
+    else {
+      planCallback(cfg,person,call)
+      finishAcceptedReview(person,call)
+    }
     await put('contacts',person,q)
   }
   if(call.result.refusal!=='active')await pauseNumber(call.phone,q)
@@ -62,7 +80,7 @@ export async function saveReanalysis(cfg:Config,c:Call,before:string,attempt:Res
   const {id}=c
   ensure(c.ended&&c.contactId&&c.result?.action==='manager_review'&&!c.edited&&
     c.result.refusal==='active'&&receipt.status==='completed','Карточка недоступна для обновления',409)
-  const result=keepReviewedFacts(cfg,c,withCallback(cfg,c,checkedResult(c,attempt)))
+  const result=keepReviewedFacts(cfg,c,assessOffer(cfg,c,withCallback(cfg,c,attempt),receipt))
   const hadFacts=c.result.stageId||c.result.items.length||c.result.callbackAt||Object.values(c.result.fields).some(f=>f.value!==null)
   ensure(!hadFacts||result.refusal!=='active'||result.conversationDeclined||result.stageId||result.items.length||result.callbackAt||
     Object.values(result.fields).some(f=>f.value!==null),'Новых подтверждённых фактов нет. Прежняя карточка сохранена.',422)

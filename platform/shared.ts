@@ -1,4 +1,6 @@
-export type Field={id:string,label:string,type:'text'|'number'|'boolean'|'date'|'datetime'|'enum',options?:string[],scope:'contact'|'item',required:boolean}
+import { sameReading } from './language/evidence.ts'
+
+export type Field={id:string,label:string,role?:string,question?:string,type:'text'|'number'|'boolean'|'date'|'datetime'|'enum',options?:string[],scope:'contact'|'item',required:boolean}
 export type Stage={id:string,label:string,description:string}
 export type Action='complete'|'retry'|'callback_evening'|'schedule_date'|'manager_review'
 export type Refusal='active'|'refused_non_target'|'refused_do_not_call'
@@ -38,16 +40,16 @@ export function profileName(id?:string){
  return id==='elevenlabs'?'ElevenLabs':id[0].toUpperCase()+id.slice(1)
 }
 export type VoiceStatus={omniConfigured:boolean,evaConfigured?:boolean,speechkitConfigured?:boolean,yandexDialogConfigured?:boolean,gigaamConfigured?:boolean,gigaChatConfigured?:boolean}
-export const voiceMissing=(voice:CampaignVoice)=>'Для голоса «'+voiceName(voice)+'» проверьте локальный профиль, исходную запись и установку OmniVoice на Mac. Затем обновите статус линии.'
+export const voiceMissing=(voice:CampaignVoice)=>'Для голоса «'+voiceName(voice)+'» проверьте локальный профиль, исходную запись и установку OmniVoice. Затем обновите статус линии.'
 export function voiceProblem(voice:string|undefined,status:VoiceStatus){
  if(!isCampaignVoice(voice))return 'В разделе «Телефония» выберите голос менеджера и опубликуйте кампанию.'
  const configured=voice==='eva'?status.evaConfigured:status.omniConfigured
  return configured?'':voiceMissing(voice)
 }
-export function voiceNotice(voice?:string){
+export function voiceNotice(voice?:string,server=false){
  if(!isCampaignVoice(voice))return ''
- const intro=voice==='eva'?'Для локальной пробы выбран голос '+voiceName(voice)+'. ':''
- return intro+'Робот скажет «Меня зовут '+spokenVoiceName(voice)+'». Образец голоса остаётся на Mac. Перед набором номера OmniVoice прогревает модель. Это может занять около минуты.'
+ const intro=voice==='eva'?(server?'Для пробы на сервере':'Для локальной пробы')+' выбран голос '+voiceName(voice)+'. ':''
+ return intro+'Робот скажет «Меня зовут '+spokenVoiceName(voice)+'». Образец голоса остаётся '+(server?'на сервере':'на Mac')+'. Перед набором номера OmniVoice прогревает модель. Это может занять около минуты.'
 }
 export type Config={
  name:string,manager:string,instructions:string,goal:string,fields:Field[],stages:Stage[],rules:Rule[],
@@ -62,18 +64,52 @@ export type Gap={speaker:Line['speaker'],ms:number,endMs:number,reason:string,pr
 export type ListeningSegment={ms:number,endMs:number,text:string}
 export type TranscriptState={gaps:Gap[],unplaced?:string[],complete:boolean,local?:'pending'|'processed'|'unavailable'|'failed',
   secondPass?:ListeningSegment[],secondStatus?:'processed'|'unavailable'|'failed',
-  focusedPass?:ListeningSegment[],focusedStatus?:'processed'|'failed'}
+  focusedPass?:ListeningSegment[],focusedStatus?:'processed'|'failed',
+  gigaPass?:(ListeningSegment & {raw:string})[],gigaStatus?:'processed'|'failed'|'unavailable'}
 // Missing only on old receipts. Null is an explicit contact-level or unassigned quote.
 export type OfferAmount={rubles:number,basis:'lot'|'tonne'|'unclear',ms:number,quote:string,readbackMs?:number,confirmedMs?:number,related?:{ms:number,quote:string}[]}
 export type Mention={field:string,amount?:OfferAmount,reason?:string,related?:{ms:number,quote:string}[],itemId?:string|null,ms:number,quote:string,source:'stream'|'local',status:'replaced'|'stated'|'unclear'}
-export type AnalysisReceipt={model:string,status:'completed'|'failed',http?:number,mentions:Mention[],tokens?:number}
+export type PriceCandidate={rubles:number,ms:number,endMs:number,kind:'currency'|'split',relatedMs:number[]}
+export type GapPriceConflict={ms:number,endMs:number,first:string,second:string}
+export type AnalysisReceipt={gapPriceConflicts?:GapPriceConflict[],priceCandidates?:PriceCandidate[],model:string,localBackup?:boolean,status:'completed'|'failed',http?:number,mentions:Mention[],tokens?:number}
 export type CallSchema={fields:Field[],stages:Stage[],timezone:string}
-export type Fact={value:string|boolean|number|null,quote?:string,confirmedMs?:number,readbackMs?:number,related?:{ms:number,quote:string}[],ms?:number,toolCallId?:string}
+type AudioRange = Pick<ListeningSegment, 'ms'|'endMs'>
+export type AudioProof = AudioRange & {supersedesMs?:number, clarification?:'tax_rate'|'currency'|'split'} & (
+  | {method:'focused'|'context'|'giga'}
+  // A missed reply needs both independent readings and the original gap.
+  | {method:'gap',context:AudioRange,gap:AudioRange}
+)
+export type Fact={
+  value:string|boolean|number|null
+  /** Evidence for manual listening only. A draft always has value: null. */
+  draftRubles?:number
+  audio?:AudioProof,quote?:string,confirmedMs?:number,readbackMs?:number,
+  related?:{ms:number,quote:string}[],ms?:number,toolCallId?:string
+}
 export type Item={itemId:string,amount?:OfferAmount,fields:Record<string,Fact>}
+// A draft is visible for listening, but must never trigger downstream
+// actions, pass as a settled price, or become the next call's premise.
+export function provisionalFact(fact: Fact) {
+  return fact.draftRubles != null || fact.audio?.method === 'gap' || fact.audio?.clarification === 'split'
+}
+
+export function hasProvisionalFacts(result: Result) {
+  return Object.values(result.fields).some(provisionalFact) ||
+    result.items.some(item => Object.values(item.fields).some(provisionalFact))
+}
 // Ending only this conversation pauses the queue without a number-wide ban.
-export type Result={conversationDeclined?:true,evidence?:{stage?:Fact,refusal?:Fact,declined?:Fact,callback?:Fact,clarification?:Fact},stageId:string|null,action:Action,refusal:Refusal,callbackAt:string|null,reason:string,fields:Record<string,Fact>,items:Item[]}
+// Stable row IDs keep a commercial check separate from closing the whole card.
+export type OfferAcceptance = { card: boolean, terms: string[] }
+export type Result={acceptance?:OfferAcceptance,conversationDeclined?:true,evidence?:{stage?:Fact,refusal?:Fact,declined?:Fact,callback?:Fact,clarification?:Fact},stageId:string|null,action:Action,refusal:Refusal,callbackAt:string|null,reason:string,fields:Record<string,Fact>,items:Item[]}
 export type CallStatus='queued'|'dialing'|'ringing'|'answered'|'busy'|'no_answer'|'rejected'|'failed'
+export type AnalysisProgress = {
+ stage: 'recording'|'transcript'|'verification'|'extraction'|'saving'
+ startedAt: string
+ updatedAt: string
+ draftItems?: number
+}
 export type Call={
+ analysisProgress?: AnalysisProgress,
  yandexOnly?:boolean,yandexAnalysis?:boolean,giga?:boolean,gigaSpeechkit?:boolean,
  callbackOptIn?:boolean,callbackFrom?:string,callbackScheduled?:string,
  retryOptIn?:boolean,retryFrom?:string,
@@ -87,7 +123,11 @@ export type Contact={id:string,campaignId:string,company:string,phone:string,alt
  retryJob?:{callId:string,route:'giga'|'giga-speechkit',voice:CampaignVoice,scheduled:string},
  planOverride?:string,
  attempts:number,scheduled:string|null,result:Result|null,lastCallId:string|null,paused:boolean,authorizedVersion?:number}
-export type PhoneStatus=VoiceStatus&{online:boolean,registered:boolean,client?:'Zoiper'|'Linphone'|'SIP',busy:boolean,callerIds:string[],extension:string,detail:string}
+export type PhoneStatus=VoiceStatus&{
+  transport?:'t2',
+  online:boolean, registered:boolean, client?:'Zoiper'|'Linphone'|'SIP', busy:boolean,
+  callerIds:string[], extension:string, detail:string, vpnHost?:string, vpnLocalOnly?:boolean
+}
 export type State={campaigns:Campaign[],contacts:Contact[],calls:Call[],phone:PhoneStatus,active:string|null}
 
 export type ContactRow={line:number,name:string,phones:string[]}
@@ -115,5 +155,29 @@ export function recognitionConflicts(call:Pick<Call,'metrics'|'transcript'>):Rec
  const items=call.metrics.sttConflicts
  if(!Array.isArray(items))return []
  return items.filter(v=>Number.isFinite(v?.ms)&&typeof v.raw==='string'&&typeof v.normalized==='string'&&
-   call.transcript.some(l=>l.speaker==='user'&&l.ms===v.ms&&!l.source))
+   call.transcript.some(l=>l.speaker==='user'&&l.ms===v.ms&&!l.source&&
+     (v.source==='speechkit_late'||!sameReading(v.raw,v.normalized)||!sameReading(l.text,v.raw))))
+}
+
+// Keep raw recognizer disagreement visible even when the seller repeated
+// the rate. Only a later, separately recorded seller quote can resolve it.
+export function recognitionReview(call: Pick<Call, 'metrics'|'transcript'|'transcriptState'>, verified?: Result | null) {
+  const pending: RecognitionConflict[] = []
+  const resolved: (RecognitionConflict & { replacement: Fact })[] = []
+  const facts = verified?.items.flatMap(item => Object.values(item.fields)) ?? []
+  for (const gap of recognitionConflicts(call)) {
+    const matches = facts.filter(f => {
+      const a = f.audio
+      if (gap.source || a?.clarification !== 'tax_rate' || a.supersedesMs !== gap.ms ||
+          f.ms == null || f.ms <= gap.ms || !f.quote || !f.value || a.method === 'gap') return false
+      const state = call.transcriptState
+      const reads = a.method === 'giga' ? state?.gigaPass : a.method === 'context' ? state?.secondPass : state?.focusedPass
+      return reads?.some(r => r.ms === a.ms && r.endMs === a.endMs && r.text.trim()) &&
+        f.related?.some(q => q.ms === gap.ms) && call.transcript.some(l => l.speaker === 'user' &&
+          l.ms === f.ms && !l.source && l.text.trim() === f.quote)
+    })
+    if (matches.length === 1) resolved.push({ ...gap, replacement: matches[0] })
+    else pending.push(gap)
+  }
+  return { pending, resolved }
 }

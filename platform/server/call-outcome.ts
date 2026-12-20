@@ -17,12 +17,12 @@ export function applyOutcome(call: Call, response: Result, voice: CampaignVoice,
   if (dropped) { call.metrics.sessionInterrupted = true; call.error = 'Связь прервалась. Сохранены полученные реплики.' }
   if (String(response.metrics.reason).startsWith('omni_')) {
     call.error = response.metrics.reason === 'omni_unavailable' ? voiceMissing(voice) :
-      'Прервалась озвучка голосом «' + voiceName(voice) + '». Проверьте OmniVoice на Mac.'
+      'Прервалась озвучка голосом «' + voiceName(voice) + '». Проверьте OmniVoice.'
     if (call.status === 'answered') call.metrics.sessionInterrupted = true
   }
   if (call.giga && String(response.metrics.reason).startsWith('giga')) {
     call.error = String(response.metrics.reason).startsWith('gigaam') ?
-      'Не удалось обработать речь в GigaAM-v4 на Mac.' : 'GigaChat Pro недоступен. Проверьте проект и доступ к модели.'
+      'Не удалось обработать речь в GigaAM-v4.' : 'GigaChat Pro недоступен. Проверьте проект и доступ к модели.'
     if (call.status === 'answered') call.metrics.sessionInterrupted = true
   }
   if (call.yandexOnly && String(response.metrics.reason).startsWith('yandex')) {
@@ -32,11 +32,13 @@ export function applyOutcome(call: Call, response: Result, voice: CampaignVoice,
     if (call.status === 'answered') call.metrics.sessionInterrupted = true
   }
   if (speechkit && String(response.metrics.reason).startsWith('speechkit_')) {
-    call.error = response.metrics.reason === 'speechkit_unavailable' ? 'Не удалось подключиться к SpeechKit. Набор отменён. Проверьте сеть и настройки SpeechKit на Mac.' :
+    call.error = response.metrics.reason === 'speechkit_unavailable' ? 'Не удалось подключиться к SpeechKit. Набор отменён. Проверьте сеть и настройки SpeechKit.' :
       'Прервалась обработка речи SpeechKit. Запись и доступный текст можно проверить в журнале.'
     if (call.status === 'answered') call.metrics.sessionInterrupted = true
   }
   if (response.metrics.reason === 'authorization_changed') call.error = 'Не удалось подтвердить разрешение на звонок после подготовки голоса. Набор отменён.'
+  if (response.metrics.reason === 't2_unconfirmed') call.error = 'Набор завершён. iPhone не подтвердил переход к вызову абонента.'
+  if (response.metrics.reason === 't2_alert_ended') call.error = 'Сеть сообщила о вызове. Соединение завершилось до ответа, причина неизвестна.'
   if (call.status === 'answered') markGaps(call)
   call.durationMs = response.durationMs
   call.recording = existsSync(audioPath(call))

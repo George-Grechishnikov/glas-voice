@@ -67,6 +67,8 @@
 .jr-person>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jr-stamp{flex:none;text-align:right;font-variant-numeric:tabular-nums;margin-left:auto}
 .jr-stamp b{font-size:13px}
+.jr-call-outcome{font-weight:500;letter-spacing:-.01em;color:#3e3d39}
+.jr-stamp .jr-list-review{font-size:12px;color:#8f4b12}
 .jr-header,.jr-section{padding:20px 24px;min-width:0}
 .jr-section{border-top:1px solid var(--jr-rule)}
 .jr-header{padding-top:23px}
@@ -75,6 +77,14 @@
 .jr-badge,.jr-jump{display:inline-flex;gap:5px;color:var(--jr-fg);font-size:12px;font-weight:560}
 .jr-badge{background:#efeeec;border-radius:8px;padding:4px 9px}
 .jr-neutral{color:#515150;background:#f0efee}
+.jr-root .jr-header .jr-badge[data-state=review]{color:#835317;background:#fff2db}
+.jr-root .jr-header .jr-badge:is([data-state=failed],[data-state=blocked]){color:#963e34;background:#fff2ef}
+.jr-root .jr-header .jr-badge[data-state=pending]{color:var(--jr-fg);background:#f2f1ed}
+.jr-job-label{display:flex;align-items:center;gap:5px;font-weight:600;color:#963e34}
+.jr-job-label[data-state=pending]{color:#a5360e}
+.jr-job-label svg{width:13px;height:13px}
+.jr-job{display:flex;align-items:center;gap:10px;padding:12px 14px;margin-top:15px;border-radius:12px;background:#fff1e9;color:#79310c;font-size:13px}
+@media(max-width:540px){.jr-job{align-items:flex-start;padding:10px}}
 .jr-alert,.jr-problem{color:#9e3f29;background:#fdf1eb}
 .jr-duration{color:var(--jr-fg);gap:6px;font-size:15px;font-variant-numeric:tabular-nums;font-weight:600}
 .jr-meta{color:var(--jr-dim);font-size:13px;gap:5px 16px;margin-top:8px;overflow-wrap:anywhere}
@@ -176,6 +186,7 @@
  .jr-root .jr-header,.jr-root .jr-section{padding:19px 0}
  .jr-root .jr-header{padding-top:10px}
  .jr-root .jr-header .jr-badge{background:transparent;color:var(--jr-dim);padding:0;font-weight:450}
+ .jr-root .jr-header .jr-badge[data-state]{background:transparent}
  .jr-root .jr-header .jr-archive{background:transparent;padding:0;margin-top:8px;font-size:13px}
  .jr-archive svg,.jr-duration svg,.jr-section>h3 svg,.jr-section>.jr-line h3 svg{display:none}
  .jr-name{gap:9px}
@@ -352,3 +363,4 @@
  .jr-sources button span{margin-left:0;font-size:11px}
 }
 @media(max-height:495px){.jr-session>.jr-listener{position:static}.jr-transcript{max-height:78dvh}}
+.jr-difference>.jr-jump{display:inline-flex;margin:8px 12px 0 0}

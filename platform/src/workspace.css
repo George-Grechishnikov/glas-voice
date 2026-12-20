@@ -4,6 +4,9 @@ html{scroll-padding-top:24px}
 .app-rail{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#f3f2ef;border-right:1px solid var(--rule);padding:36px 15px 24px;display:flex;flex-direction:column;z-index:7;overflow-y:auto}
 .app-rail .brand{align-self:flex-start;margin-left:12px;gap:7px;letter-spacing:-.072em}
 .app-rail .brand img{width:34px}
+.app-rail .server-mark{display:inline-flex;flex-shrink:0;margin:3px 0 0 2px;padding:4px 6px;border-radius:5px;color:#245948;background:#e1eae5;font:600 11px/1.1 var(--body,system-ui);letter-spacing:0}
+.app-rail .brand:has(.server-mark){flex-shrink:0}
+@media(max-width:370px){.app-rail:has(.server-mark){column-gap:10px}.app-rail .server-mark{margin-left:0;padding:4px}}
 .app-rail .current-campaign{font-size:14px;justify-content:space-between}
 .app-tabs{margin-top:54px;display:grid;gap:5px}
 .app-tabs a,.rail-foot button{display:flex;align-items:center;gap:13px;border-radius:11px;padding:12px 14px;min-height:47px;font-size:15px;letter-spacing:-.025em;font-weight:510;color:#63625f;transition:background .15s,color .15s}
@@ -16,6 +19,22 @@ html{scroll-padding-top:24px}
 .workspace{margin-left:var(--rail);min-width:0;padding:clamp(36px,5vh,60px) var(--gutter) 54px}
 .workspace>section,.workspace>.notice:not(.save-error){max-width:1120px;margin-inline:auto}
 .workspace>.notice:not(.save-error){margin-bottom:20px}
+.workspace .analysis-notice{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:12px;background:#fff2e9;color:#80350e}
+/* In the mobile journal a selected row can still be on the list screen. */
+.workspace:has(.jr-job) .analysis-notice[data-only-job=true]{display:none}
+.analysis-notice>svg,.jr-job>svg{color:#ce4318;flex:none}
+.job-status{display:flex;flex-wrap:wrap;column-gap:16px;row-gap:2px;line-height:1.45}
+.job-status b{flex-basis:100%;font-size:14px;font-weight:620;color:var(--ink);text-wrap:balance}
+.job-time{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.analysis-notice button{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;min-height:36px;font-weight:580}
+.analysis-notice button:hover{color:var(--accent)}
+@media(max-width:660px){
+ .workspace .analysis-notice{grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;padding:12px}
+ .analysis-notice>svg,.analysis-notice>.job-time{align-self:start;margin-top:1px}
+ .analysis-notice .job-status{grid-column:2;grid-row:1/3;min-width:0}
+ .analysis-notice button{grid-column:3;grid-row:2;align-self:end}
+ .analysis-notice .job-time{justify-self:end}
+}
 .workspace .page-title{padding:0 0 clamp(24px,3.8vh,38px)}
 .workspace .page-title h1{font-size:clamp(38px,4vw,58px);letter-spacing:-.065em;font-weight:610}
 .workspace .create-campaign{font-size:14px;gap:7px;padding:10px 19px}

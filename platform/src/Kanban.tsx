@@ -3,6 +3,8 @@ import {ArrowUpRight,CalendarClock,ChevronDown,ChevronLeft,ChevronRight,GripVert
 import type {Campaign,Contact,PhoneStatus} from '../shared.ts'
 import {type Card,manualStage,stageId,needsReview} from './activity.ts'
 import {stepLabel} from './position-export.ts'
+import {positionTitle} from './position-data.ts'
+import {offerSummary} from './offer-summary.ts'
 import {queueState} from './queue.ts'
 import {pretty,phases} from './ui.tsx'
 import {ContactPlan} from './ContactPlan.tsx'
@@ -81,7 +83,8 @@ export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,r
    const p=c.contact
    const r=c.result
    const blocked=bans.has(c.phone)||!!r&&r.refusal!=='active'
-   const active=p?.status==='dialing'||p?.status==='ringing'
+   const analysis=c.attempt?.analysisProgress
+   const active=!!analysis||p?.status==='dialing'||p?.status==='ringing'
    const writable=!!p&&!blocked&&!active&&!!campaign.version
    const status=p?.status??c.call?.status
    const plan=p?queueState(campaign,p,blocked,phone):undefined
@@ -89,8 +92,10 @@ export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,r
    const request=r?.callbackAt
    const review=needsReview(c)
    const manual=manualStage(p)
-   const names=r?.items.map(i=>i.fields.culture?.value).filter(Boolean).join(', ')
-   const action=blocked?'Набор запрещён':active?'Идёт вызов':plan?.mode==='waiting'?(p?.retryJob?'Повтор':'В очереди'):review?'На проверку':stepLabel(c)
+   const schema=c.call?.schema?.fields??campaign.config.fields
+   const terms=r?offerSummary(r,schema):[]
+   const names=r?.items.map(i=>positionTitle(i,schema)).filter(Boolean).join(', ')
+   const action=blocked?'Набор запрещён':analysis?'Идёт анализ':active?'Идёт вызов':plan?.mode==='waiting'?(p?.retryJob?'Повтор':'В очереди'):review?'На проверку':stepLabel(c)
    return <article className="fn-card kb-card" key={c.key} data-focus={!!focusId&&p?.id===focusId}
       data-moving={drag?.key===c.key} draggable={writable}
       onDragStart={e=>{
@@ -104,10 +109,19 @@ export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,r
          {c.company&&c.phone&&<span>{c.phone}</span>}</div>
         {writable&&<GripVertical size={16} aria-hidden="true"/>}
       </div>
-      <div className="kb-meta">{status&&phases[status]}{p&&<span>Попыток {p.attempts}/{settings.attempts}</span>}</div>
-      {!!r?.items.length&&<div className="kb-lots"><b>Позиций · {r.items.length}</b>{names&&<span>{names}</span>}</div>}
+      <div className="kb-meta">{analysis?'Разговор завершён':status&&phases[status]}{p&&<span>Попыток {p.attempts}/{settings.attempts}</span>}</div>
+      {!!r?.items.length&&<div className="kb-lots"><b>Позиций · {r.items.length}</b>
+        {terms.some(it=>it.price)?<>
+          {terms.slice(0,3).map(it=><div className="kb-quote" key={it.id}>
+            <span>{it.name}</span>
+            <span data-check={it.price?.provisional}>{it.price?.provisional?'Сверить цену':it.price?.text??'—'}</span>
+          </div>)}
+          {terms.length>3&&<span>Ещё {terms.length-3}</span>}
+        </>:names&&<span>{names}</span>}
+      </div>}
       <div className="kb-plan" data-status={blocked?'blocked':plan?.mode}>
        <strong>{blocked&&<PhoneOff size={13}/>}{action}</strong>
+       {analysis&&r&&<span>Показаны данные до анализа</span>}
        {manual&&<span>Этап выбрал менеджер</span>}
        {when&&!blocked&&<time dateTime={when}>{plan?.mode==='paused'?'План на паузе · ':''}{pretty(when,settings.timezone)}</time>}
        {plan?.reason&&<span>{plan.reason}</span>}

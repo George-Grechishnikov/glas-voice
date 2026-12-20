@@ -30,7 +30,9 @@ def require(condition, code):
 
 
 def credential():
-    private = Path(__file__).resolve().parents[1] / ".runtime"
+    override = os.environ.get("GLAS_SPEECHKIT_DIR")
+    private = Path(override) if override else Path(__file__).resolve().parents[1] / ".runtime"
+    require(private.is_absolute(), "stt_config")
     info = private.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
             "stt_config")
@@ -220,9 +222,15 @@ def emit(event):
     print(json.dumps(event, ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
+# This is local idle time only. Voice warmup, authentication and the iPhone's
+# dialing and alerting windows can overlap the wait. The RPC and the three-
+# minute audio limit start only once the first media packet arrives.
+PRE_MEDIA_TIMEOUT = 240
+
+
 async def process(readline, open_rpc, output=emit):
     output({"ready": True})
-    first = packet(await asyncio.wait_for(readline(), 150))
+    first = packet(await asyncio.wait_for(readline(), PRE_MEDIA_TIMEOUT))
     if first is None:
         return
     require(isinstance(first, bytes), "stt_audio_required")

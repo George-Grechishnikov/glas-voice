@@ -5,8 +5,11 @@ import {cardsFor,needsReview,refusalCards,manualStage,type Card} from './activit
 import {serializeCards,refusalText,fmt,timestamp,source,stageLabel,stepLabel,enabled} from './position-export.ts'
 import './funnel.css'
 import {Kanban} from './Kanban.tsx'
-import {Positions,PositionDetails,positionLabel,type Edit} from './Positions.tsx'
+import {Positions,positionLabel,type Edit} from './Positions.tsx'
+import {ReviewFields} from './ReviewFields.tsx'
 import {indicators,isPrice,rowsFor,unassigned as unassignedMentions} from './position-data.ts'
+import {fieldRole} from '../field-roles.ts'
+import {searchKey} from './search-key.ts'
 
 type Props = {
   phoneStatus:PhoneStatus,bans:ReadonlySet<string>,focusId?:string,
@@ -57,7 +60,7 @@ function Editor({edit,live,close,success,refresh,openCall}:{
     JSON.stringify(live.transcript)!==JSON.stringify(call.transcript),[live,call])
   const index=itemId&&call.result?call.result.items.findIndex(item=>item.itemId===itemId):-1
   const lines=call.transcript.map((l,i)=>({...l,i})).filter(l=>l.speaker==='user'&&l.source!=='local'&&l.text.trim())
-  const critical=['price','volume','vat','floor_vat','delivered_price','delivered_vat','wheat_class','protein','moisture','gluten'].includes(field.id)
+  const critical=['price','volume','vat','floor_vat','delivered_price','delivered_vat','wheat_class','protein','moisture','gluten'].includes(fieldRole(field)??'')
   const tools=call.tools.filter(t=>!critical && t.ok && t.status>=200 && t.status<300)
   const initial=lines.find(l=>l.ms===fact.ms && l.text.includes(fact.quote ?? ''))
   const [proof,setProof]=useState(initial?'line:'+initial.i:fact.toolCallId?'tool:'+fact.toolCallId:'')
@@ -75,7 +78,7 @@ function Editor({edit,live,close,success,refresh,openCall}:{
   },[])
   const line=lines.find(l=>proof==='line:'+l.i)
   const tool=tools.find(t=>proof==='tool:'+t.id)
-  const price=isPrice(field.id)
+  const price=isPrice(field)
   const showConfirm=(critical || field.type==='number') && !!line && !clear && !price
   function selectProof(id:string){
     setProof(id); setConfirmation('')
@@ -121,7 +124,7 @@ function Editor({edit,live,close,success,refresh,openCall}:{
   return <dialog className="fn-edit" ref={dialog} aria-labelledby="fn-title" onCancel={e=>{e.preventDefault(); if(!busy) close()}}>
     <form className="stack" onSubmit={e=>{e.preventDefault();void submit()}}>
       <div className="block-head"><div><h3 id="fn-title">{field.label}</h3>
-        <p>{call.company || call.phone}{index>=0&&call.result?' · '+positionLabel(call.result.items[index],index):''}</p></div>
+        <p>{call.company || call.phone}{index>=0&&call.result?' · '+positionLabel(call.result.items[index],index,call.schema?.fields):''}</p></div>
         <button type="button" className="iconbtn" aria-label="Закрыть" disabled={busy} onClick={close}><X size={18}/></button>
       </div>
       <label className="field"><span>Значение</span>
@@ -171,13 +174,17 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
     ?calls.find(call=>call.id===edit.call.id):undefined
   const {fields,phone}=campaign.config
   const all=cardsFor(contacts,calls)
-  const needle=query.trim().toLowerCase().replace(/\s+/gu,' ')
-  const normalized=(s:string)=>s.toLowerCase().replace(/\s+/gu,' ').replace(/(\d) (?=\d)/gu,'$1')
-  const matches=(c:Card)=>!needle||[c.company,c.phone,stageLabel(campaign,c.result,c.contact),c.result?.reason??'',
-    source(c.result?.evidence?.refusal??c.result?.evidence?.declined),
-    c.result?.conversationDeclined?'Отказ от разговора':refused(c)?refusalText[c.result.refusal]:'',
-    ...rowsFor(c.result).flatMap(item=>
-    indicators(c.result,c.call,item,c.call?.schema?.fields??fields).map(v=>v.kind==='empty'?'':[v.label,v.text,...v.clips.map(q=>q.text)].join(' ')))].some(v=>normalized(v).includes(normalized(needle)))
+  const needle=searchKey(query)
+  function matches(c:Card) {
+    if(!needle) return true
+    const identity=[c.company,c.phone,stageLabel(campaign,c.result,c.contact),c.result?.reason,
+      source(c.result?.evidence?.refusal??c.result?.evidence?.declined),
+      c.result?.conversationDeclined?'Отказ от разговора':refused(c)?refusalText[c.result.refusal]:'']
+    if(identity.some(v=>searchKey(v).includes(needle))) return true
+    return rowsFor(c.result).some(item=>
+      indicators(c.result,c.call,item,c.call?.schema?.fields??fields).some(v=>
+        v.kind!=='empty' && [v.label,v.text,...v.clips.map(q=>q.text)].map(searchKey).join(' ').includes(needle)))
+  }
   const cards=all.filter(matches)
   const review=cards.filter(needsReview)
   const refusals=refusalCards(all,calls).filter(matches)
@@ -252,8 +259,6 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
       const why=reviewReason(c,campaign)
       const schema=c.call?.schema?.fields??fields
       const unattached=unassignedMentions(c.call,schema)
-      const positions=rowsFor(c.result)
-      const groups=positions.length>1?[...positions,null]:positions
       const showReview=view==='review'&&!!c.result&&!!c.call?.analysis?.mentions.length
       return <article className={'panel fn-list'+(view==='review'?' pos-review':'')} key={c.key}>
         <div className="fn-details">
@@ -269,16 +274,18 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
           {proof?.quote && origin(c,proof,'«'+proof.quote+'»')}
           {proof?.related?.map(q=><div key={q.ms}>{origin(c,{...q,value:null},'«'+q.quote+'»')}</div>)}
           {scheduled(c)}
+          {view==='review' && c.call && !c.call.edited && <>
+            {c.call.analysis?.priceCandidates?.map(p=>
+              <button type="button" className="pos-price-review" key={p.ms} onClick={()=>openCall(c.call!.id,p.ms)}>
+                Сверить по записи · {p.rubles.toLocaleString('ru-RU')} ₽/т · возможная цена
+              </button>)}
+            {c.call.analysis?.gapPriceConflicts?.map(g=>
+              <button type="button" className="pos-price-review" key={g.ms} onClick={()=>openCall(c.call!.id,g.ms)}>
+                Сверить две версии цены в пропущенной реплике
+              </button>)}
+          </>}
         </div>
-        {view==='review'&&c.result&&groups.map((item,i)=>{
-          // In a multi-lot call, show contact details once, outside the lots.
-          const rows=indicators(c.result,c.call,item,schema).filter(r=>positions.length===1||!item||r.field?.scope!=='contact')
-          if(!rows.length)return null
-          return <div className="pos-wrap" key={item?.itemId??'contact'}>
-            {positions.length>1&&<h4 className="pos-number">{item?positionLabel(item,i):'По контакту'}</h4>}
-            <PositionDetails card={c} item={item} edit={setEdit} openCall={openCall} rows={rows}/>
-          </div>
-        })}
+        {view==='review'&&c.result&&<ReviewFields card={c} result={c.result} schema={schema} edit={setEdit} openCall={openCall}/>}
         {view==='review'&&!!unattached.length&&c.call&&<section className="pos-unattached">
           <h4>Без привязки к партии</h4>
           <p>Проверьте по записи, к какой позиции относятся слова собеседника.</p>

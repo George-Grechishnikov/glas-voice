@@ -1,10 +1,22 @@
+import {gapPrice} from './gap-price.ts'
+import {sharedWeight} from './shared-weight.ts'
+import {listWeight} from './weight-list.ts'
+import {bindFields} from './schema-binding.ts'
+import {collectCustomFields} from './custom-fields.ts'
 import {recognitionConflicts} from '../shared.ts'
 import type {Call,Config,Fact,Mention,Result} from '../shared.ts'
 import {cropStem,sellerAnchors,taxReply,verifiedOfferAmount,verifiedFact,verifyExtraction,type Extraction} from './analysis.ts'
 import {appointment,compareReadings,norm,quoteSource,tradeNumbers} from './analysis-language.ts'
 import {answerPrompt,commonTax,uncertainScale,appliesToQuote,asksBuyer,loadingRequest,possibleQuantity,procurement,requestsBuyerLoading,tonneAnswer} from './commercial.ts'
-import {cropMentions,questionTopic,unclearOffer} from './conversation-patterns.ts'
+import {cropMentions,questionTopic,unclearOffer,unavailableMeasurement} from './conversation-patterns.ts'
 import {offerStage,stockStatus} from './offer-stage.ts'
+import {labelledPickup,samePlace} from './offer-place.ts'
+import {failedQualityChecks} from './offer-clarifications.ts'
+import {currencyReply,repeatsRate} from './offer-restatement.ts'
+import {explicitlyNoTax,taxClause,shortTaxAnswer} from '../language/tax.ts'
+import {taxRecap} from './seller-tax.ts'
+import {recoverSplitRate} from './split-rate.ts'
+import {rateUnits} from '../language/evidence.ts'
 
 type Lot=Extraction['items'][number]
 type Source=Extraction['review'][number]['source']
@@ -93,6 +105,18 @@ function names(text:string):Name[]{
     cropMentions(word).map(({id})=>({id,word})))
 }
 
+// A speaker may restart the sentence and name the same crop twice.
+// Retain the whole quote only for a single clear offer. Distinct lots,
+// competing quantities and a statement about buying are not an offer.
+function repeatedOffer(text:string,crops:Name[]){
+  if(crops.length<2||new Set(crops.map(c=>c.id)).size!==1)return false
+  const s=norm(text)
+  if(doubtful.test(s)||group.test(s)||separate.test(s)||/(?:парти|сорт|класс|либо| или )/u.test(s)||
+     amount(text).some(n=>n.role!=='percent'))return false
+  const sale=s.matchAll(/(?<!\p{L})(?:продаю|продаем|продам|продать|продается|на продажу|в наличии)(?!\p{L})/gu)
+  return [...sale].some(m=>names(s.slice(m.index)).length>0&&!/куп|приобрест/u.test(s.slice(m.index)))
+}
+
 // The raw list has a single tax clause. Expand its receipt only after
 // verification has tied that exact clause to each lot's price and recap.
 function bindSharedTax(result:Result,mentions:Mention[]){
@@ -121,6 +145,12 @@ function reviewTerms(call:Call,result:Result,mentions:Mention[]){
       const prompt=prev?.speaker==='user'&&!prev.source&&!amount(prev.text).length&&
         !tax.test(norm(prev.text))&&m.field==='vat'&&m.ms-prev.ms<5000?call.transcript[index-2]:prev
       const question=prompt?.speaker==='assistant'&&prompt.source!=='local'?answerPrompt(prompt.text):''
+      if(m.status!=='replaced'&&['protein','moisture','gluten'].includes(m.field)&&item.fields[m.field]?.value==null&&
+         quality[m.field].test(norm(m.quote))&&amount(m.quote).length===1&&amount(m.quote)[0].unit==='missing'){
+        m.status='unclear'
+        m.reason='Продавец назвал показатель без подтверждённой единицы измерения'
+        if(question&&quality[m.field].test(norm(question)))m.related=[{ms:prompt.ms,quote:question}]
+      }
       if(m.field==='quality'&&m.status==='unclear'&&questionTopic(question)==='quality'&&
         amount(m.quote).some(n=>n.unit==='%')&&!qualityTerms(norm(m.quote)).some(key=>key!=='wheat_class')){
         m.related=[{ms:prompt.ms,quote:question}]
@@ -130,6 +160,13 @@ function reviewTerms(call:Call,result:Result,mentions:Mention[]){
         m.related=[{ms:prompt.ms,quote:question}]
         m.reason='Нужен номер класса по документам'
         m.status='unclear'
+      }
+      const latest=item.fields[m.field]
+      if(latest?.audio?.supersedesMs===m.ms&&latest.ms!=null&&latest.quote){
+        m.status='replaced'
+        m.related=[{ms:latest.ms,quote:latest.quote}]
+        m.reason='Продавец повторил условие позднее. Повтор сверили по записи.'
+        continue
       }
       if(m.field==='price'&&price?.ms!=null&&price.ms>m.ms&&price.quote&&
         (revised.test(norm(price.quote))||price.related?.some(q=>q.ms===m.ms)))m.status='replaced'
@@ -210,7 +247,13 @@ function disputed(call:Call){
 // The same verifier handles local and cloud proposals. A directly stated
 // price needs a source, lot and units, not an echo from the assistant.
 export function localOfferDraft(config:Config,call:Call,options?:{resolveCallback:boolean}):{result:Result,mentions:Mention[]}{
+  const binding=bindFields(config)
+  if(binding){
+    const checked=localOfferDraft(binding.config,call,options)
+    return {result:binding.output(checked.result),mentions:binding.mentions(checked.mentions)}
+  }
   const raw:Extraction={items:[],fields:[],review:[],stage:null,refusal:null,callback:null,ambiguous:false,failedClarifications:[]}
+  if(!config.fields.some(f=>f.id==='culture'))return finishDraft(config,call,raw,options)
   const fields=new Map(config.fields.map(f=>[f.id,f]))
   const priceFields=config.fields.filter(f=>['other_bid','negotiation_floor','bid_gap','delivered_price'].includes(f.id))
   const differences=compareReadings(call)
@@ -220,7 +263,7 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
   const held=disputed(call)
   let current:Lot|undefined
   let question=''
-  const add=(field:string,source:Source,lot?:Lot,value:Fact['value']=null,unclear=false)=>{
+  const add=(field:string,source:Source,lot?:Lot,value:Fact['value']=null,unclear=false,matchedList=false)=>{
     const f=fields.get(field)
     if(!f||!source.quote||phone.test(source.quote)||!quoteSource([call.transcript[source.line]],source))return
     const row=f.scope==='item'?lot:undefined
@@ -239,9 +282,12 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
     // must not confirm a short answer merely because the numbers match.
     const next=call.transcript[source.line+1]
     const rate=field==='price'||field==='delivered_price'
-    if(!rate&&field!=='culture'&&row&&next?.speaker==='assistant'&&names(next.text).some(c=>known.get(c.id)!==row)&&
-       !(field==='volume'&&names(source.quote).length===1&&names(next.text).length>1))
+    const declaredTax=field==='vat'&&tax.test(norm(source.quote))&&detailed
+    if(!rate&&!declaredTax&&field!=='culture'&&row&&next?.speaker==='assistant'&&names(next.text).some(c=>known.get(c.id)!==row)&&
+       !(field==='volume'&&names(next.text).length>1&&(names(source.quote).length===1||matchedList)))
       value=null
+    if(detailed&&row&&field==='price'&&!unclear&&typeof value==='number'&&
+       source.quote===call.transcript[source.line].text.trim()&&repeatsRate(call,target,source.line,value))return
     // A repeat may be punctuated as two tokens. It cannot establish a
     // price. Preserve the earlier, fully spelled out source only when all
     // the digits agree. Keep the repeat in the review history either way.
@@ -256,6 +302,9 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
   const terms=(source:Source,lot:Lot|undefined,uncertain=false)=>{
     const {quote}=source
     const s=norm(quote),nums=amount(s),q=norm(answerPrompt(question))
+    // A currency clarification supplies a unit, never a new amount.
+    // The verifier links both replies and rechecks the recording.
+    if(detailed&&currencyReply(call,source.line))return
     const record=(field:string,value:Fact['value']=null,unclear=false)=>{
       const conflict=conflicts.has(call.transcript[source.line].ms)&&nums.length>0||differences.some(d=>d.ms===call.transcript[source.line].ms&&
         (d.field===field||d.field==='price'&&field==='delivered_price'||d.field==='quality'&&Object.hasOwn(quality,field)))
@@ -273,7 +322,7 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
     const money=!taxOnly&&!quantity&&(shorthand||price.test(s)||nums.some(n=>n.role==='price'))
     // An answer about the basis of the price does not replace a weight.
     const basisOnly=!nums.length&&/^(?:это )?за (?:весь |всю )?(?:объем|партию)[.! ]*$/u.test(s)
-    const weight=!basisOnly&&(nums.some(n=>n.role==='volume')||mass.test(s)&&!money)
+    const weight=!basisOnly&&(nums.some(n=>n.role==='volume')||mass.test(rateUnits(s))&&!money)
     const kind=priceFields.find(f=>appliesToQuote(f,s,q))?.id??'price'
     const terms=qualityTerms(s)
     const qTerms=qualityTerms(q)
@@ -311,7 +360,7 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
       }else record(kind,quote)
     }
     if(detailed&&lot&&!tax.test(s)&&tax.test(q)&&kind==='price'&&
-       (money&&price.test(q)||/^(?:да|нет|входит|включен|верно|точно|не входит)[.! ]*$/u.test(s)&&
+       (money&&price.test(q)||(shortTaxAnswer(s)!=null||/^(?:верно|точно)[.! ]*$/u.test(s))&&
         !/или|либо|какой|сколько/u.test(q)&&lot.fields.some(f=>f.field==='price'))){
       const answer=taxReply(call,source.line)
       if(answer)record('vat',answer)
@@ -319,13 +368,17 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
         raw.review.push({field:'vat',itemId:lot.itemId,source,status:'unclear'})
     }
     if(tax.test(s)){
-      const mode=quote.match(/(?<!\p{L})(?:(?:без|с) (?:уч[её]том )?ндс|без уч[её]та ндс|ндс (?:\d{1,2}(?:[.,]\d+)?\s*(?:%|процент(?:ов|а)?) )?(?:не )?(?:включ[её]н[оа]?|входит)|плюс ндс|ндс сверху)(?!\p{L})/iu)?.[0]
+      const mode=taxClause(quote)
       const key=kind==='delivered_price'?'delivered_vat':kind==='negotiation_floor'?'floor_vat':'vat'
       // Preserve a separately stated tax percentage only if it is the
       // sole number and the whole clause expressly describes the tax.
       const withRate=mode&&nums.length===1&&nums[0].role==='percent'&&
         /^(?:(?:нет|да)[, ]+)?ндс (?:не )?(?:включен|входит)[,. ]+ндс (?:еще |сверху |плюс )?\d{1,2}(?:[.,]\d+)?\s*(?:%|процент(?:ов|а)?)[.! ]*$/u.test(s)
-      record(key,withRate?quote.replace(/^(?:нет|да)[, ]+/iu,'').replace(/[.! ]+$/u,''):mode,!mode||kind==='other_bid'||kind==='bid_gap')
+      const own=lot&&cropStem(String(lot.fields[0]?.value??''))
+      const recap=detailed&&own&&key==='vat'&&!mode&&nums.length===2&&quote===call.transcript[source.line].text.trim()?
+        taxRecap(call,source.line,own,sellerAnchors(call.transcript,[own])):undefined
+      const value=recap?.value??(explicitlyNoTax(s)?'без НДС':withRate?quote.replace(/^(?:нет|да)[, ]+/iu,'').replace(/[.! ]+$/u,''):mode)
+      record(key,value,!value||kind==='other_bid'||kind==='bid_gap')
     }
     if(!money&&!weight&&!tax.test(s)&&!terms.length&&qTerms.length===1&&
        (nums.length||qTerms[0]==='wheat_class'&&looseGrade.test(s)))terms.push(qTerms[0])
@@ -344,14 +397,26 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
         record(id,nums[0]?.value,nums.length!==1||terms.length!==1||late&&!clarification)
       }
     }
-    if(!terms.length&&(/качеств|анализ|сорност|масличност|примес|натур[аыуе]/u.test(s)||
+    if(detailed&&lot&&prev?.speaker==='assistant'&&!prev.source&&!terms.length&&!money&&!weight&&
+       topic==='quality'&&qTerms.length===1&&unavailableMeasurement(s)&&fields.get(qTerms[0])?.scope==='item'&&
+       quote===call.transcript[source.line].text.trim()&&!lot.fields.some(f=>f.field===qTerms[0]&&f.value!=null)){
+      raw.review.push({field:qTerms[0],itemId:lot.itemId,source,status:'unclear'})
+    }else if(!terms.length&&(/качеств|анализ|сорност|масличност|примес|натур[аыуе]/u.test(s)||
        !money&&!weight&&topic==='quality'&&(nums.length||/не знаю|не помню|не мерил/u.test(s))))record('quality',null,true)
-    if(/район/u.test(s))record('district',null,true)
+    const place=detailed&&lot&&!uncertain&&!conflicts.has(call.transcript[source.line].ms)&&
+      quote===call.transcript[source.line].text.trim()?labelledPickup(call,source.line):undefined
+    const locationField=(id:'district'|'pickup_point')=>{
+      const prior=lot?.fields.findLast(f=>f.field===id)?.value
+      if(!samePlace(id,prior,s))record(id,null,true)
+    }
+    if(place?.district)record('district',place.district)
+    else if(/район/u.test(s))locationField('district')
     // Preserve the inflected place and warehouse as spoken. No geocoding
     // or conversion into a district, and no inferred address from the bot.
     const location=quote.replace(/^(?:(?:[Дд]а|[Нн]у|[Вв]от)[, ]+)+/u,'')
     const multiword=/^(?:[Сс]о?|[Ии]з|[Вв]|[Пп]од) [А-ЯЁ][а-яё-]{2,}(?:,? [А-ЯЁ][а-яё-]{2,}){1,3}(?: (?:обхода|обход|трассы|шоссе|района|улицы|округа|края|области|склада|базы|районе|базе))?[.! ]*$/u.test(location)
-    if(detailed&&topic==='place'&&/^(?:их|обе партии|все партии) (?:можно )?(?:забрать|забирать|загрузить|вывезти) (?:с|со|в|из|на|под) \p{L}/u.test(norm(location))){
+    if(place?.pickup_point)record('pickup_point',place.pickup_point)
+    else if(detailed&&topic==='place'&&/^(?:их|обе партии|все партии) (?:можно )?(?:забрать|забирать|загрузить|вывезти) (?:с|со|в|из|на|под) \p{L}/u.test(norm(location))){
       // Preserve a shared pickup answer for review without silently assigning
       // the location to the last active lot or overwriting its own address.
       add('pickup_point',source,undefined,null,true)
@@ -361,7 +426,7 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
       /^(?:[Нн]у,? )?(?:[Сс]о?|[Ии]з|[Вв]|[Пп]од) [А-ЯЁ][а-яё-]{2,}(?:,? (?:с|со|из|на) (?:(?:моей|нашей|моего|нашего|собственной|собственного) )?(?:базы|склада|элеватора|базе|складе|элеваторе))?[.!]?$/u.test(quote)){
       record('pickup_point',quote)
     }else if(/станиц|город|деревн|село |хутор|поселок|элеватор|склад/u.test(s)||
-       !money&&!weight&&topic==='place'&&/^(?:с|со|в|под|из|от|у) /u.test(norm(location)))record('pickup_point',null,true)
+       !place?.district&&!money&&!weight&&topic==='place'&&/^(?:с|со|в|под|из|от|у) /u.test(norm(location)))locationField('pickup_point')
     if(detailed&&requestsBuyerLoading(question,quote,call.transcript[source.line+1]?.text??''))
       record('shipping',loadingRequest)
     else if(/отгруз|самовывоз|забирай|с доставк|со склада|с места/u.test(s))record('shipping',null,true)
@@ -394,12 +459,13 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
       const list=parts.filter(p=>p.names.length||p.hint!==undefined)
       const uncertain=unclearOffer(text)
       if(uncertain)add('culture',source)
-      for(const {id,word} of crops){
+      const restart=repeatedOffer(text,crops)
+      for(const {id,word} of restart?crops.slice(0,1):crops){
         const part=parts.find(p=>p.names.some(x=>x.id===id))
         const context=crops.length===1?text:part?.quote??text
         const sentence=context.split(/(?<=[.!?])\s+/u).find(sentence=>sentence.includes(word))??context
         const suspect=held.has(id)||doubtful.test(norm(sentence))||!!stockStatus(sentence)
-        const proof={line,quote:word}
+        const proof={line,quote:restart?text:word}
         if(suspect){add('culture',proof);continue}
         let lot=known.get(id)
         if(!lot||separate.test(s)&&crops.length===1&&lot.fields[0].source?.line!==line){
@@ -411,14 +477,23 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
           if(!raw.stage&&config.stages.some(st=>st.id==='offer'))raw.stage={id:'offer',source}
         }else add('culture',proof,lot,word)
       }
-      if(list.length>1||crops.length>1||uncertain){
+      if(!restart&&(list.length>1||crops.length>1)||uncertain){
         current=undefined
         const partition=list.length>=2&&list.every(p=>p.names.length<=1&&amount(p.quote).length>0)&&
           new Set(list.map(p=>p.names[0]?.id??p.hint)).size===list.length
         if(partition){
           for(const p of parts){
             const id=p.names[0]?.id??p.hint
-            terms({line,quote:p.quote},id===undefined?undefined:known.get(id),p.hint!==undefined||group.test(p.quote))
+            // A clipped crop in a list is only a candidate. The verifier
+            // still requires both weights, the recorded list and its recap.
+            if(p.hint!==undefined){
+              const value=amount(p.quote)[0]?.value
+              const lot=known.get(p.hint)
+              const own=lot&&cropStem(String(lot.fields[0]?.value))
+              const proof=own&&listWeight(call,{value,quote:p.quote,ms:turn.ms},own,sellerAnchors(call.transcript,[]))
+              if(proof)add('volume',{line,quote:p.quote},lot,value,false,true)
+              else terms({line,quote:p.quote},lot,true)
+            }else terms({line,quote:p.quote},id===undefined?undefined:known.get(id),group.test(p.quote))
           }
           // A single trailing VAT clause can refer to every individually
           // priced crop. The verifier checks the entire spoken recap, and
@@ -440,11 +515,57 @@ export function localOfferDraft(config:Config,call:Call,options?:{resolveCallbac
       }
     })
   }
+  if(detailed&&fields.get('volume')?.scope==='item'&&raw.items.length===2&&
+     raw.items.every(row=>!row.fields.some(f=>f.field==='volume'&&f.value!=null))){
+    const anchors=raw.items.map(row=>cropStem(String(row.fields[0].value)))
+    const each=sharedWeight(call,anchors)
+    if(each?.quote&&each.ms!=null){
+      const line=call.transcript.findIndex(l=>l.speaker==='user'&&l.ms===each.ms)
+      if(line>=0)for(const row of raw.items)add('volume',{line,quote:each.quote},row,each.value)
+    }
+  }
+  if(detailed)raw.failedClarifications=failedQualityChecks(call,raw,quality)
   raw.stage=offerStage(config,call,raw.stage)
-  const checked=verifyExtraction(config,call,raw)
+  return finishDraft(config,call,raw,options)
+}
+
+// Fill only an empty review card after the original result has been
+// decided. A missed answer cannot amend a price, callback or deal status.
+function fillMissedPrice(config:Config,call:Call,result:Result,mentions:Mention[]){
+  const field=config.fields.find(f=>f.id==='price'&&f.scope==='item'&&f.type==='number')
+  if(!field||call.status!=='answered'||!call.recording||result.action!=='manager_review'||
+     result.stageId!=='offer'||result.refusal!=='active'||result.conversationDeclined||result.callbackAt||
+     mentions.some(m=>m.field==='price'||m.field==='delivered_price'))return
+  const proposed=result.items.map(row=>cropStem(String(row.fields.culture?.value??'')))
+  if(new Set(proposed).size!==proposed.length||proposed.includes(''))return
+  const anchors=sellerAnchors(call.transcript,proposed)
+  for(const [index,row] of result.items.entries()){
+    if(row.amount||row.fields.price?.value!=null||row.fields.vat?.value!=null||
+       row.fields.buyer_quote_request?.value||row.fields.delivered_price?.value!=null)continue
+    const own=proposed[index]
+    const candidate=gapPrice(call,own,anchors)
+    const price=candidate&&verifiedFact(config,call,field,candidate,own,anchors)
+    if(price){
+      row.fields.price=price
+      result.reason='Цена восстановлена по записи. Сверьте пропущенную реплику. '+result.reason
+      return
+    }
+  }
+}
+
+// Both paths share the same proof checks, appointment policy and rule engine.
+function finishDraft(config:Config,call:Call,raw:Extraction,options?:{resolveCallback:boolean}){
+  const detailed=procurement(config)
+  const custom:Mention[]=[]
+  const checked=verifyExtraction(config,call,raw,result=>collectCustomFields(config,call,result,custom))
+  if(custom.length)checked.mentions.push(...custom)
+  checked.mentions.sort((a,b)=>a.ms-b.ms)
   if(detailed){
     reviewTerms(call,checked.result,checked.mentions)
     linkPriceDiscussion(config,call,checked.mentions,checked.result)
+    fillMissedPrice(config,call,checked.result,checked.mentions)
+    if(config.fields.some(f=>f.id==='price'&&f.scope==='item'&&f.type==='number'))
+      recoverSplitRate(call,checked.result,checked.mentions)
   }
   if(checked.result.refusal==='active'){
     const result=checked.result

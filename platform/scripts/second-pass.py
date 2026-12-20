@@ -15,7 +15,8 @@ os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
 
 import numpy as np
 from scipy.signal import resample_poly
-import mlx_whisper
+sys.path.append(str(Path(__file__).resolve().parent))
+import whisper_backend
 
 RATE = 8000
 FRAME = RATE // 50
@@ -181,11 +182,7 @@ def usable(seg):
 
 
 def decode_turn(sample, weights):
-    segs = mlx_whisper.transcribe(
-        resample_poly(sample, 2, 1).astype(np.float32), path_or_hf_repo=str(weights),
-        language="ru", temperature=0., word_timestamps=True,
-        condition_on_previous_text=False, verbose=None,
-    )["segments"]
+    segs = whisper_backend.transcribe(resample_poly(sample, 2, 1).astype(np.float32), weights)["segments"]
     if not segs or not all(usable(s) and s.get("words") and
            "".join(w["word"] for w in s["words"]).strip() == s["text"].strip() for s in segs):
         return []
@@ -370,8 +367,7 @@ def expand_partial_turns(audio, output, weights, bounds, rows, deadline):
 def second_pass(path, model, timed=None):
     deadline = time.monotonic() + 35
     model = model.resolve(strict=True)
-    if not all((model / name).is_file() for name in ("config.json", "weights.safetensors")):
-        raise ValueError("missing local model")
+    whisper_backend.require_weights(model)
     pcm, output = original(path)
     if len(pcm) < RATE // 5:
         return []
@@ -382,10 +378,7 @@ def second_pass(path, model, timed=None):
     # One continuous decoding pass with natural acoustic context. Do not
     # prompt with the live transcript, product names or expected numbers.
     audio = resample_poly(pcm, 2, 1).astype(np.float32)
-    result = mlx_whisper.transcribe(
-        audio, path_or_hf_repo=str(model), language="ru", temperature=0.,
-        word_timestamps=True, condition_on_previous_text=False, verbose=None,
-    )
+    result = whisper_backend.transcribe(audio, model)
     bounds = caller_bounds(timed, len(pcm) * 1000 // RATE)
     rows = []
     for seg in result["segments"]:

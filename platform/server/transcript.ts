@@ -1,10 +1,10 @@
-import {recognitionConflicts} from '../shared.ts'
-import {interpreter,localPass} from './asr-worker.ts'
+import {recognitionReview} from '../shared.ts'
+import {interpreter,withWhisper,type WhisperPass} from './asr-worker.ts'
 import {constants} from 'node:fs'
 import {open} from 'node:fs/promises'
 import {inputHoles} from '../../sip-lab/voice/recording-holes.ts'
 import type {Call,Gap,Line,ListeningSegment,Result,TranscriptState} from '../shared.ts'
-import {compareReadings} from './analysis-language.ts'
+import {reconciliation} from '../language/evidence.ts'
 
 export function asGap(raw:unknown):Gap|undefined{
  if(!raw||typeof raw!=='object')return
@@ -241,16 +241,15 @@ function applyDrafts(state:TranscriptState,rows:unknown,acoustic:unknown){
  }
 }
 
-export async function recover(call:RecoveryCall,path:string,signal:AbortSignal){
+export async function recover(call:RecoveryCall,path:string,signal:AbortSignal,pass?:WhisperPass):Promise<void>{
  const state=call.transcriptState
  if(!state||!call.recording)return
- const python=interpreter()
- if(!python){state.local=state.secondStatus='unavailable';return}
+ if(!interpreter()){state.local=state.secondStatus='unavailable';return}
+ if(!pass)return withWhisper(path,signal,run=>recover(call,path,signal,run))
  state.local='pending'
  // Alternative readings never become turns, tool input or proof of consent.
  try{
-   const rows:unknown=JSON.parse(await localPass(python,'second-pass.py',path,signal,
-     JSON.stringify(callerTimeline(call))))
+   const rows:unknown=JSON.parse(await pass('second-pass.py',callerTimeline(call)))
    if(!Array.isArray(rows)||rows.some((r,i)=>!r||!Number.isInteger(r.ms)||r.ms<0||!Number.isInteger(r.endMs)||
      r.endMs<=r.ms||r.endMs>Math.min(call.durationMs||181000,181000)||typeof r.text!=='string'||!r.text.trim()||
      r.text.length>4000||i>0&&r.ms<rows[i-1].endMs))throw Error('wrong_segments')
@@ -265,8 +264,8 @@ export async function recover(call:RecoveryCall,path:string,signal:AbortSignal){
  if(signal.aborted){state.local='failed';return}
  if(!state.gaps.some(g=>!g.reviewed)){state.local='processed';return}
  try{
-   const intervals=state.gaps.map(({speaker,ms,endMs,reviewed})=>({speaker,ms,endMs,reviewed}))
-   const result=JSON.parse(await localPass(python,'recover.py',path,signal,JSON.stringify(intervals)))
+   const intervals=state.gaps.map(({speaker,ms,endMs,reason,reviewed})=>({speaker,ms,endMs,reason,reviewed}))
+   const result=JSON.parse(await pass('recover.py',intervals))
    applyDrafts(state,result.rows,result.acoustic)
    state.local=result.finished===true?'processed':'failed'
  }catch{state.local='failed'}
@@ -276,7 +275,7 @@ export function checkedResult(call:Call,result:Result):Result{
  // ASR proposals never enter the evidence text before a human has listened.
  if(result.refusal!=='active')return result
  const partial=!call.transcriptState?.complete||call.transcriptState.gaps.some(g=>!g.reviewed)||unlocated(call)
- const differs=compareReadings(call).length>0||recognitionConflicts(call).length>0
+ const differs=reconciliation(call,result).pending.length>0||recognitionReview(call,result).pending.length>0
  if(!call.recording||partial||differs){
    const reason=!call.recording?'Нет аудиозаписи для сверки.':partial?'В тексте остались непроверенные фрагменты.':'Распознавание условий расходится. Сверьте с записью.'
    return {...result,action:'manager_review',reason:[reason,result.reason].join(' ').trim()}

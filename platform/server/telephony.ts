@@ -1,10 +1,10 @@
-// Server-only adapter for the existing loopback Asterisk lab. The only possible
-// destination is the statically configured PJSIP/labuser extension, never a CSV
-// number. dial() is invoked by the platform after its per-call consent check.
+// The internal SIP extension and the single-use T2 test line are mutually
+// exclusive. Neither transport accepts a destination from the HTTP request.
 import { randomBytes } from 'node:crypto'
 import { accessSync, constants, existsSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
 import { WebSocket } from 'ws'
+import { pbx } from './private-pbx.ts'
 import { LocalPhone, callerId, extension, localToken } from '../../sip-lab/voice/local-ami.ts'
 import { conduct, connectCampaign, notify, type Options, type Result } from '../../sip-lab/voice/campaign.ts'
 import { omniConfigured } from '../../sip-lab/voice/omni.ts'
@@ -13,6 +13,9 @@ import { gigaamConfigured } from '../../sip-lab/voice/gigaam.ts'
 import { speechkitConfigured } from '../../sip-lab/voice/speechkit.ts'
 import { yandexDialogConfigured } from '../../sip-lab/voice/yandex-dialog.ts'
 import { isCampaignVoice, type PhoneStatus, type VoiceStatus } from '../shared.ts'
+import { inspectT2, readT2Grant, t2Enabled, type T2Grant } from './t2-line.ts'
+import { dialT2 } from './t2-media.ts'
+import { blockedNumber } from './store.ts'
 
 // Only report local configuration. Network authentication happens on the call path.
 export function voiceStatus():VoiceStatus {
@@ -22,6 +25,7 @@ export function voiceStatus():VoiceStatus {
 let dialing = false
 
 async function health() {
+  if (pbx) return pbx.health()
   const response = await fetch('http://127.0.0.1:8787/health',{
     redirect:'error',signal:AbortSignal.timeout(1800)
   })
@@ -32,10 +36,23 @@ async function health() {
 }
 
 export async function phoneStatus():Promise<PhoneStatus> {
-  const phone = new LocalPhone()
+  if (t2Enabled) {
+    const status: PhoneStatus = {
+      ...voiceStatus(), transport: 't2', online: true, registered: false, busy: dialing, callerIds: [callerId], extension,
+      detail: dialing ? 'Т2 · линия занята' : 'Т2 · нужно новое разрешение на звонок'
+    }
+    const permit = readT2Grant()
+    if (!permit || dialing) return status
+    if (await blockedNumber(permit.target)) return { ...status, detail: 'Т2 · номер в стоп-листе' }
+    const check = await inspectT2(permit.owner)
+    return { ...status, registered: check === 'ready', online: check !== 'offline', busy: check === 'busy',
+      detail: check === 'ready' ? 'Т2 · iPhone подключён' : check === 'busy' ? 'Т2 · линия занята' : 'Т2 · проверьте Bluetooth и звук iPhone' }
+  }
+  const phone = new LocalPhone(pbx?.ami)
   const status:PhoneStatus = {
     ...voiceStatus(),
-    online:false,registered:false,busy:dialing,callerIds:[callerId],extension,detail:'Локальная АТС недоступна'
+    ...(pbx && { vpnHost: pbx.address, vpnLocalOnly: process.env.GLAS_WG_BIND?.startsWith('127.0.0.1:') }),
+    online:false,registered:false,busy:dialing,callerIds:[callerId],extension,detail:pbx?'Серверная АТС недоступна':'Локальная АТС недоступна'
   }
   try {
     await phone.login(false)
@@ -47,8 +64,10 @@ export async function phoneStatus():Promise<PhoneStatus> {
     const live = await health()
     status.busy ||= live.busy
     status.online = true
-    status.detail = status.busy ? 'Линия занята' :
-      !status.registered ? 'Зарегистрируйте labuser в локальной АТС' : 'SIP-линия готова'
+    if (status.busy) status.detail = 'Линия занята'
+    else if (status.registered) status.detail = 'SIP-линия готова'
+    else if (status.vpnLocalOnly) status.detail = 'WireGuard доступен только внутри сервера'
+    else status.detail = pbx ? 'Откройте WireGuard и Zoiper на iPhone' : 'Зарегистрируйте labuser в локальной АТС'
   } catch (e) {
     if (e instanceof Error && e.message==='voice_update') status.detail='Перезапустите голосовой сервер с поддержкой платформы'
   } finally { await phone.close() }
@@ -56,8 +75,8 @@ export async function phoneStatus():Promise<PhoneStatus> {
 }
 
 function reserve(tag:string,signal:AbortSignal):Promise<WebSocket> {
-  const ws = new WebSocket('ws://127.0.0.1:8787/media','platform',{
-    headers:{authorization:'Bearer '+localToken('voice-control'),'X-Call-Tag':tag},
+  const ws = new WebSocket(pbx?.mediaUrl ?? 'ws://127.0.0.1:8787/media','platform',{
+    headers:{authorization:'Bearer '+(pbx?.token ?? localToken('voice-control')),'X-Call-Tag':tag},
     handshakeTimeout:2000,followRedirects:false,maxPayload:65500,perMessageDeflate:false
   })
   ws.on('error',()=>{})
@@ -126,7 +145,7 @@ function ring(phone:LocalPhone,tag:string,media:WebSocket,api:WebSocket,opts:Opt
       detach()
       phone.answered()
       notify(opts,'answered',details)
-      conduct(opts,media,api).then(resolve,reject)
+      conduct({...opts, drainReceiver: !!pbx},media,api).then(resolve,reject)
     }
     phone.onFailure=fail
     phone.onRinging=ringing
@@ -140,7 +159,8 @@ function ring(phone:LocalPhone,tag:string,media:WebSocket,api:WebSocket,opts:Opt
   })
 }
 
-export async function dial(opts:Options,stillAuthorized:()=>Promise<boolean>):Promise<Result> {
+export async function dial(opts:Options,stillAuthorized:()=>Promise<boolean>, t2?: T2Grant):Promise<Result> {
+  if (t2Enabled !== !!t2 || t2 && (!opts.giga || !opts.speechkit || opts.voice !== 'omni')) return notAnswered('authorization_changed')
   if(dialing) return notAnswered('line_busy','busy')
   if(opts.signal.aborted) return notAnswered('aborted')
   if(!isCampaignVoice(opts.voice)||!omniConfigured(opts.voice))return notAnswered('omni_unavailable')
@@ -154,11 +174,17 @@ export async function dial(opts:Options,stillAuthorized:()=>Promise<boolean>):Pr
   try { accessSync(dirname(opts.recordingPath),constants.W_OK) }
   catch { return notAnswered('recording_unavailable') }
   dialing=true
-  const phone=new LocalPhone()
+  const phone=new LocalPhone(pbx?.ami)
   let media:WebSocket|undefined,api:WebSocket|undefined
   let stage='ami_unavailable'
   try {
     notify(opts,'dialing',{callerId,extension})
+    if (t2) {
+      stage = 'gigachat_unavailable'
+      api = await connectCampaign(opts)
+      stage = 't2_media'
+      return await dialT2(opts, api, t2, stillAuthorized)
+    }
     await phone.login(true)
     const sip=await phone.state()
     if(!sip.registered) return notAnswered('sip_not_registered')

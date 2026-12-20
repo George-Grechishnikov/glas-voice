@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, AudioLines, Check, ChevronRight, Clock3, Wrench, X } from 'lucide-react'
 import type { Call, Campaign, ToolLog } from '../../shared.ts'
+import { analysisStatus } from '../analysis-status.ts'
+import { AnalysisProgress } from '../AnalysisProgress.tsx'
 import { Conversation, LocalReview, Reanalyze, Recording, type TranscriptView } from '../Conversation.tsx'
 import { ReplaySummary, sourceView } from './CallEvidence.tsx'
 import { Metrics } from './CallMetrics.tsx'
-import { count, duration, heading, statuses, time, titleDate } from './presentation.ts'
+import { count, duration, heading, callStatus, time, titleDate } from './presentation.ts'
 import { describeRoute, technicalDetails } from './session-details.ts'
 
 const safeJSON = (obj: unknown) => JSON.stringify(obj, (key, value) =>
@@ -50,38 +52,51 @@ function recordingNotice(call: Call, info: Route) {
   }
   if (call.ended) return 'Для этого звонка аудиозапись не сохранена.'
   if (info.localVoice && call.status === 'dialing') {
-    return 'Готовим голос «' + info.voiceLabel + '» на Mac. Пока можно отменить вызов.'
+    return 'Готовим голос «' + info.voiceLabel + '» перед звонком. Пока можно отменить вызов.'
   }
   return 'Звонок ещё идёт.'
 }
 
 function speechkitNotice(call: Call, info: Route) {
-  if (call.metrics.localSttFromStart) return 'SpeechKit не подключился. Весь разговор распознавался на Mac. '
+  if (call.metrics.localSttFromStart) return 'SpeechKit не подключился. Весь разговор распознавался локально. '
   if (!info.localRescue) return ''
   return call.metrics.speechkitIssue
-    ? 'После сбоя SpeechKit распознавание переключилось на Mac. '
-    : 'Mac дополнительно проверил неразобранные реплики. '
+    ? 'После сбоя SpeechKit распознавание переключилось на локальную модель. '
+    : 'Локальный модуль проверил неразобранные реплики. '
 }
 
 function SessionHeader({ call, zone, info }: { call: Call, zone: string, info: Route }) {
   const { giga, speechkit, gigaSpeechkit, localRescue, voiceLabel, route, analysisSummary } = info
+  const progress = call.analysisProgress
+  const analysis = analysisStatus(call)
   return <div className="jr-header">
     <div className="jr-line">
-      <div className="jr-name"><h2>{heading(call)}</h2><span className={'jr-badge' + (call.status === 'answered' ? '' : ' jr-neutral')}>{statuses[call.status]}</span></div>
+      <div className="jr-name"><h2>{heading(call)}</h2>
+        <span role="status" className={'jr-badge' + (call.status === 'answered' ? '' : ' jr-neutral')} data-state={analysis?.state}>
+          {progress ? 'Разговор завершён' : analysis?.label ?? callStatus(call)}
+        </span>
+      </div>
       <div className="jr-duration"><Clock3 size={15} />{duration(call.durationMs)}</div>
     </div>
     <div className="jr-meta">
+      {call.metrics.transport === 't2' && <span>Т2 · Bluetooth HFP</span>}
       {call.phone && call.phone !== heading(call) && <span>{call.phone}</span>}
       {call.company && <span>{voiceLabel}</span>}
       <span>{titleDate(call.started, zone)} · {time(call.started, zone, true)}</span>
     </div>
-    {!call.recording && <div className="jr-archive"><Archive size={16} />
+    {progress && <div className="jr-job">
+      <AnalysisProgress job={progress} repeat={!!call.ended} />
+    </div>}
+    {!progress && !call.recording && <div className="jr-archive"><Archive size={16} />
       {recordingNotice(call, info)}
     </div>}
     {call.error && <p className="jr-problem">{call.error}</p>}
-    {giga && <p className="jr-explain">{route}. {gigaSpeechkit && localRescue && 'Резерв GigaAM-v4 на Mac. '}
+    {progress ? <p className="jr-explain">
+      {call.ended && 'Пока показана предыдущая версия. '}Итог обновится автоматически.
+    </p> :
+      giga && <p className="jr-explain">{route}. {gigaSpeechkit && localRescue && 'Резерв GigaAM-v4. '}
       {analysisSummary}</p>}
-    {speechkit && !giga && <p className="jr-explain">{route}. {speechkitNotice(call, info)}
+    {!progress && speechkit && !giga && <p className="jr-explain">{route}. {speechkitNotice(call, info)}
       {analysisSummary}{call.analysis?.status === 'completed' && call.result && ' В карточке ' + count(call.result.items.length, 'позиция', 'позиции', 'позиций') + '.'}
       {call.result?.action === 'manager_review' && call.recording && ' Сверьте условия по записи.'}{call.yandexOnly && ' OpenAI отключён.'}</p>}
   </div>
@@ -98,10 +113,15 @@ function SessionMetrics({ call, info }: { call: Call, info: Route }) {
 
 function EmptySummary({ call }: { call: Call }) {
   const archive = call.source === 'sip-lab'
+  if (call.analysisProgress) return <section className="jr-section jr-no-data">
+    <h3>Готовим итог разговора</h3>
+    <p>{call.recording ? 'Пока можно послушать запись на вкладке «Разговор».' : 'Можно перейти на другую страницу. Анализ продолжится.'}</p>
+  </section>
   return <section className="jr-section jr-no-data">
     <h3>{!call.ended ? 'Разбор ещё не завершён' : archive ? 'Техническая проверка' : 'Нет результата разговора'}</h3>
     <p>{!call.ended ? 'Данные обновятся после обработки звонка.' : archive
       ? 'Этот сеанс проверял связь. Для извлечения условий нужна запись разговора или расшифровка.'
+      : call.status === 'answered' ? 'Проверьте доступную запись и текст звонка.'
       : 'На этой попытке собеседник не ответил. Условия сделки не изменились.'}</p>
   </section>
 }
@@ -124,6 +144,7 @@ export function Session({ call, campaign, at, select, refresh, latest, go, openT
   const [transcriptView, openTranscript] = useState<TranscriptView>(() => sourceView(call, at))
   const info = describeRoute(call)
   const { giga } = info
+  const showResult = call.result && call.ended
   function jump(ms: number) {
     setPosition(ms)
     const p = player.current
@@ -155,8 +176,8 @@ export function Session({ call, campaign, at, select, refresh, latest, go, openT
     </div>
     {view === 'talk' && <Conversation call={call} position={position} at={at} playing={playing} pause={() => player.current?.pause()}
       initialView={transcriptView} seek={seek} refresh={refresh} latest={latest} go={go} openTraining={openTraining} />}
-    {view === 'summary' && !call.result && <EmptySummary call={call} />}
-    {view === 'summary' && call.result && <>
+    {view === 'summary' && !showResult && <EmptySummary call={call} />}
+    {view === 'summary' && showResult && <>
       <ReplaySummary key={call.id + '-' + call.analysisAt} campaign={campaign} call={call} seek={seek} openTool={openTool} />
       {giga && <LocalReview call={call} refresh={refresh} latest={latest} />}
       {latest && !giga && <Reanalyze key={call.id + '-' + call.analysisAt} call={call} refresh={refresh} />}

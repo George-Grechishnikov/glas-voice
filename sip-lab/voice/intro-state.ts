@@ -1,15 +1,18 @@
+import {priceRequest} from './repair.ts'
+
 // Confirmed facts live for one phone call. A generated, cached or queued
 // utterance is not evidence that the caller heard it.
-type Topic='greeting'|'name'|'role'|'recording'|'availability'
+type Topic='greeting'|'name'|'role'|'recording'|'availability'|'business'
 const greeting=/^(?:здравствуйте|здравствуй|добрый (?:день|вечер)|доброе утро|приветствую вас|привет)(?!\p{L})/iu
 const name=/^(?:(?:меня (?:снова )?зовут|мо[её] имя|я|это|говорит|с вами(?: говорит| на связи)?|на связи)\s*[-–—,:]?\s*)[«"“]?(?:Глас|Ева)[»"”]?(?!\p{L})/iu
 const role=/^(?:(?:да|здравствуйте)[, ]+)?(?:я|это)\s*[-—–]?\s*(?:(?:автоматический|голосовой|виртуальный|цифровой)\s+)*(?:(?:ии|робот)[- ]?(?:оператор|ассистент|помощник)?|бот|автоматический звонок|голосовой (?:ассистент|помощник)|автоматизированный звонок|из отдела закупок)(?!\p{L})/iu
 const recording=/^(?:(?:предупреждаю|напомню|обратите внимание|сообщаю|уведомляю)(?: вас)?[, ]+(?:что )?)?(?:(?:наш |этот |телефонный )?(?:разговор|звонок|беседа) (?:может (?:быть )?)?(?:записывается|записываться|записан[а]?)|(?:вед[её]тся|ид[её]т) запись(?: разговора| звонка)?|запись (?:разговора )?(?:может вестись|вед[её]тся)|предупреждаю о записи)(?!\p{L})/iu
 export const recipientQuestion='С кем у вас можно обсудить продажу зерна?'
+export const businessQuestion='Подскажите, вы занимаетесь продажей зерна?'
 export const declineReply='До свидания!'
 export const companyQuestion=/^Подскажите, это «([\p{L} -]{2,60})»\?$/u
 const availability=/^(?:с вами можно по зерну поговорить|(?:(?:вам|сейчас|скажите|подскажите)[, ]+){0,2}удобно(?: ли)?(?:(?: вам| сейчас| немного| пару минут)){0,2} (?:говорить|поговорить|разговаривать))\s*\?$/iu
-const openingQuestion=(s:string)=>availability.test(s)||s===recipientQuestion||companyQuestion.test(s)
+const openingQuestion=(s:string)=>availability.test(s)||s===businessQuestion||s===recipientQuestion||companyQuestion.test(s)
 const thanks=/^(?:спасибо(?: за (?:уточнение|ответ|понимание))?|поняла?(?: вас)?|хорошо|отлично|да)[.!]$/iu
 const sentences=(text:string)=>text.trim().split(/(?<=[.!?…])\s+/u)
 const trimPrefix=(s:string)=>s.replace(/^[\s.,!?…:;—–-]+/u,'').replace(/^\p{Ll}/u,c=>c.toUpperCase())
@@ -18,7 +21,10 @@ const repeatRole=/(?:кто (?:вы|ты|это|звонит)|(?:вы|ты|эт�
 const repeatNotice=/(?:записываете|(?:звонок|разговор) (?:вы )?запис|вед[её]тся (?:ли )?запись|ид[её]т (?:ли )?запись|про запись)/iu
 
 export function lastSpokenQuestion(text:string){
-  return sentences(text).findLast(s=>s.endsWith('?')&&!/на ч[её]м я остановил/iu.test(s))?.slice(-300)??''
+  // Spoken requests may end in a period. Keep the audible price prompt
+  // so a missed number cannot revive an earlier question about tax.
+  return sentences(text).findLast(s=>priceRequest.test(s)||
+    s.endsWith('?')&&!/на ч[её]м я остановил/iu.test(s))?.slice(-300)??''
 }
 
 // "Да" alone might be an answer to a question.
@@ -93,6 +99,7 @@ function classify(s:string):Topic|undefined{
   if(greeting.test(s))return 'greeting'
   if(name.test(s))return 'name'
   if(recording.test(s))return 'recording'
+  if(s===businessQuestion)return 'business'
   if(openingQuestion(s))return 'availability'
   if(role.test(s)&&!s.includes('?')&&!/[0-9]|(?:цен[ауые]|тонн|рубл|процент|самовывоз|перезвон|беспокоит|не звон|соглас|предлаг|продад|на склад)/iu.test(s))return 'role'
 }
@@ -115,7 +122,7 @@ export class IntroState {
   }
   // Only for a greeting, bare repeat request or empty turn. Never replay the name.
   remainingNotice(notice?:string){
-    if(!notice||!this.hasName||this.heard.has('availability'))return
+    if(!notice||!this.hasName||this.heard.has('availability')||this.heard.has('business'))return
     const parts=noticeParts(notice)
     if(!parts)return
     if(this.heard.has('recording'))return availability.test(parts[2])?undefined:parts[2]
@@ -151,7 +158,8 @@ export class IntroState {
       this.heard.has('role')?'Собеседник уже слышал, кто звонит. Повтори роль только по запросу.':scripted?'Кратко назови отдел и компанию, если разговор продолжается.':'Ещё не слышно, что ты робот. Кратко обозначь роль, если разговор продолжается.',
       this.heard.has('recording')?'О записи уже предупредили. Повторяй только по запросу.':
         'Вступление прервалось до предупреждения о записи. Если человек продолжает разговор, предупреди о записи до первого вопроса анкеты.',
-      this.heard.has('availability')?'Уже спрашивали, удобно ли говорить. Не спрашивай снова.':''
+      this.heard.has('business')?'Вопрос о продаже зерна прозвучал. Не повторяй его.':
+        this.heard.has('availability')?'Уже спрашивали, удобно ли говорить. Не спрашивай снова.':''
     ].filter(Boolean).join(' ')
   }
   filter(raw:string,caller:string,turn:number):string|null{

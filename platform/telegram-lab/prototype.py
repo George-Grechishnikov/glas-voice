@@ -171,9 +171,7 @@ def main():
     sub = ap.add_subparsers(dest="mode", required=True)
     sub.add_parser("login")
     sub.add_parser("logout")
-    preview = sub.add_parser("preview")
-    preview.add_argument("event")
-    preview.add_argument("--channel", choices=("telegram", "max"), default="telegram")
+    sub.add_parser("preview").add_argument("event")
     for mode in ("send-saved", "send-test"):
         p = sub.add_parser(mode)
         p.add_argument("event")
@@ -184,10 +182,7 @@ def main():
     try:
         event = read_object(args.event) if hasattr(args, "event") else None
         if args.mode == "preview":
-            message = plan(event)[2]
-            if args.channel == "max":
-                print("MAX: вручную проверь согласованный номер и профиль. Если совпадение подтверждено, вставь текст ниже. Ничего не отправлено.", file=sys.stderr)
-            print(message)
+            print(plan(event)[2])
             return 0
         if args.mode.startswith("send"):
             _, episode, _ = plan(event)

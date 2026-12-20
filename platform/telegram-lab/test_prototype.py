@@ -34,14 +34,13 @@ class PlanTests(TestCase):
             with self.subTest(missing=key), self.assertRaises(Stop):
                 plan({k: v for k, v in DEMO.items() if k != key})
 
-    def test_max_preview_only(self):
+    def test_preview_never_connects(self):
         out, err = StringIO(), StringIO()
-        with patch("sys.argv", ["prototype.py", "preview", str(HERE / "event.self.example.json"),
-                               "--channel", "max"]), patch("prototype.online") as run, redirect_stdout(out), redirect_stderr(err):
+        with patch("sys.argv", ["prototype.py", "preview", str(HERE / "event.self.example.json")]), patch("prototype.online") as run, redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(), 0)
             run.assert_not_called()
         self.assertIn("Глас · тест", out.getvalue())
-        self.assertIn("Ничего не отправлено", err.getvalue())
+        self.assertEqual(err.getvalue(), "")
 
     def test_cli_confirmation_required_before_connect(self):
         with patch("sys.argv", ["prototype.py", "send-saved", str(HERE / "event.self.example.json"),

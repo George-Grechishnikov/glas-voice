@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.session*
+*.sqlite3*
+.env*
+event.local.json
+approved.local.json

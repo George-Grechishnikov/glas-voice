@@ -1,0 +1,9 @@
+{
+  "contact_id": "supplier-test-01",
+  "sender_user_id": 0,
+  "telegram_user_id": 0,
+  "telegram_username": "@test_contact",
+  "test_opt_in": false,
+  "consent_ref": "",
+  "expires_at": "2000-01-01T00:00:00+00:00"
+}

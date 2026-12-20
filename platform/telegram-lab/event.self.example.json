@@ -1,0 +1,10 @@
+{
+  "contact_id": "self-test",
+  "episode_id": "missed-call-demo-001",
+  "status": "no_answer",
+  "do_not_contact": false,
+  "wrong_number": false,
+  "responded": false,
+  "callback_scheduled": false,
+  "sender_company": "Глас · тест"
+}

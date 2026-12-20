@@ -4,6 +4,8 @@ import {voiceName,type Campaign,type Contact,type PhoneStatus} from '../shared.t
 import {api,Dialog,err,pretty,Spin} from './ui.tsx'
 import {stageId} from './activity.ts'
 import {instant,localTime,queueState,workingAt} from './queue.ts'
+import {TelegramFollowUp} from './TelegramFollowUp.tsx'
+import {telegramContactPhone} from './telegram-draft.ts'
 import './queue.css'
 
 type Props={
@@ -35,6 +37,7 @@ export function ContactPlan({initial:p,live,campaign,phone,blocked,onClose,onSav
   const stale=!live||live.lastCallId!==p.lastCallId||live.scheduled!==p.scheduled||revision(live)!==revision(p)||
     stageId(live)!==old||live.paused!==p.paused||live.authorizedVersion!==p.authorizedVersion||
     version!==campaign.version||['dialing','ringing'].includes(live.status)
+  const telegramPhone=live?telegramContactPhone(live,{blocked,stale,changed,stage:old}):null
   const job=p.callbackJob
   const canArm=phone.transport!=='t2'&&!changed&&!p.result?.conversationDeclined&&!!job&&job.callId===p.lastCallId&&
     ['giga','giga-speechkit'].includes(job.route)&&p.phone==='sip:labuser'&&p.phone==='sip:'+phone.extension&&
@@ -110,6 +113,7 @@ export function ContactPlan({initial:p,live,campaign,phone,blocked,onClose,onSav
           changed&&!at?'Результат разговора останется в журнале. Звонок не назначится.':
           'Время сохранится на паузе. Автоматического набора не будет.'}</p>}
       </>}
+      {telegramPhone&&!move&&!busy&&<TelegramFollowUp key={p.lastCallId??p.id} phone={telegramPhone}/>}
       {issue&&<p className="qp-warn" role="alert"><CircleAlert size={16}/>{issue}</p>}
       <div className="qp-actions">
         {p.scheduled&&!move&&<button type="button" className="btn danger" disabled={busy||stale||blocked} onClick={()=>void save(true)}>Отменить план</button>}

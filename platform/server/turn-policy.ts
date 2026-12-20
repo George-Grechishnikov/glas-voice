@@ -1,6 +1,7 @@
 import {campaignVoices,defaultVoice,maleVoice,spokenVoiceName,voiceName,type CampaignVoice} from '../shared.ts'
 import {norm,numericText,spokenTonnes,tradeNumbers} from './analysis-language.ts'
 import {cropIds,questionTopic,type describe,type Spoken} from './conversation-patterns.ts'
+import {priceRequest} from '../../sip-lab/voice/repair.ts'
 
 type Context=ReturnType<typeof describe>
 type Target='offer'|'place'|'volume'|'quality'|'price'|'tax'
@@ -120,10 +121,15 @@ export function checkReply(ctx:Context,move:string,target:Target|undefined,words
   const changedLot=active.length===1&&names.some(id=>id!==active[0])
   const closing=['close','wait','finish'].includes(move)
   const claimed=promise.test(s)&&!/не (?:гарантиру|обеща)|не могу (?:гарантировать|обещать)/u.test(s)
+  // An imperative can end in a period and mention tax while asking for
+  // the full price again. Limit this check to a closed price exchange.
+  // A new lot, correction or unit clarification has its own policy.
+  const request=move==='askTax'&&!ask&&!names.length?priceRequest.exec(s):null
+  const repeatAmount=request&&/^(?: (?:(?:с (?:учетом )?|без (?:учета )?)(?:ндс|(?:всех )?налогов)|целиком))?[.! ]*$/u.test(s.slice(request[0].length))
   // An old example or a model can still produce a confirmation even when
   // the new prompt skips it. Never read a stale amount back into the call.
   if((move==='askTax'||move==='priceHeard')&&
-     (claimed||wrongCrop||ns.length||/рубл|повторите|подтверд|верно|правильно|за тонну|сколько хотите|почем/u.test(s)||
+     (claimed||wrongCrop||ns.length||repeatAmount||/рубл|повторите|подтверд|верно|правильно|за тонну|сколько хотите|почем/u.test(s)||
       move==='priceHeard'&&/ндс|налог|цен[аеыу]|сумм/u.test(s))){
     return reject('priceRepeat',afterPrice(ctx,move,history))
   }

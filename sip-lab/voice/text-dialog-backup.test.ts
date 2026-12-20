@@ -21,10 +21,12 @@ const chunk=(content:string,done=false)=>Buffer.from('data: '+JSON.stringify({
 function harness(t:TestContext,respond:Transport,tools:Tool[]=[finish]){
   t.mock.timers.enable({apis:['setTimeout']})
   const requests:Completion[]=[],signals:AbortSignal[]=[]
-  const dialog=new TextDialog(protocol,tools,(body,signal)=>{
+  const post:Transport=(body,signal)=>{
     requests.push(body);signals.push(signal)
     return respond(body,signal)
-  })
+  }
+  post.prepare=respond.prepare
+  const dialog=new TextDialog(protocol,tools,post)
   t.after(()=>dialog.close())
   const events:Record<string,any>[]=[]
   dialog.on('message',data=>events.push(JSON.parse(data.toString())))
@@ -133,6 +135,33 @@ test('До первого текста выбран один локальный 
   assert.equal(b.events.filter(e=>e.type==='response.output_text.delta').length,1)
   assert.equal(b.events.at(-1)?.response.backup,undefined)
   assert.ok(!b.signals[1].aborted)
+})
+
+for(const mode of ['idle','closed','busy'])test('Подготовка TLS после резерва без повторного запроса · '+mode,async t=>{
+  let prepares=0
+  const post:Transport=(_body,signal)=>new Promise((_resolve,reject)=>{
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+  })
+  post.prepare=()=>{prepares++}
+  const b=harness(t,post)
+  b.dialog.on('message',raw=>{
+    const e=JSON.parse(raw.toString())
+    if(e.type!=='response.done'||!e.response.backup)return
+    assert.ok(b.signals[0].aborted)
+    if(mode==='closed')b.dialog.close()
+    if(mode==='busy'){b.user();b.start()}
+  })
+  b.user()
+  b.start(800)
+  await tick()
+  t.mock.timers.tick(799)
+  assert.equal(prepares,0)
+  t.mock.timers.tick(1)
+  await tick()
+  assert.equal(prepares,mode==='idle'?1:0)
+  assert.equal(b.requests.length,mode==='busy'?2:1)
+  assert.equal(b.events.filter(e=>e.type==='response.done').length,1)
+  assert.ok(!b.events.some(e=>e.type==='error'))
 })
 
 test('Заголовки без текста не отменяют резерв, поздний SSE не звучит',async t=>{

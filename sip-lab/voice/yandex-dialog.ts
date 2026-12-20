@@ -422,6 +422,10 @@ export class TextDialog extends EventEmitter{
       sample.doneMs=deltaMs()
       job.controller.abort()
       this.local(job,backup.text,true)
+      // Aborting a POST can destroy its keep-alive socket. Use local
+      // playback time to prepare TLS only. A synchronous response.done
+      // handler may already have closed the call or started a new turn.
+      this.prepareTurn()
       return true
     }
     const deadline=backup?setTimeout(useBackup,backup.afterMs):undefined

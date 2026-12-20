@@ -125,9 +125,11 @@ export function cacheVersion(engine:string,voice:LocalVoice='omni'){
   return bankVersion(engine,voice,digest(readFileSync(join(import.meta.dirname,'local-prepare.ts'))))
 }
 export function compatibleBank(version:unknown,engine:string,voice:LocalVoice){
-  // The earlier generator used identical PCMA and voice settings but
-  // did not retry clips with a long lead. Still require the same profile.
+  // Both earlier generators used the same PCMA and voice settings.
+  // Only selection of optional clips changed. Recompute the full bank
+  // fingerprint against today's profile and model before any reuse.
   return version===cacheVersion(engine,voice)||
+    version===bankVersion(engine,voice,'461a5a1405490f8c097e2c516434cd22dfc7df0334408ea9d44e01128ab8373b')||
     version===bankVersion(engine,voice,'c24a82992ad07be24d66dd5faa1eae5c76cc7ef642d4efdb4e4290ee47e602fe')
 }
 function initialCacheVersion(engine:string){

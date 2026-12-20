@@ -25,6 +25,7 @@ SETUP_SECONDS = 28
 RING_SECONDS = 45
 CONFIRM_SECONDS = .5
 ACTIVE_SECONDS = 178
+SCO_RECOVERY_SECONDS = .5
 
 
 def emit(event):
@@ -147,6 +148,7 @@ def run(phone, dest, url):
     require(re.fullmatch(r"\+79[0-9]{9}", dest), "invalid_request")
     require(re.fullmatch(r"ws://127\.0\.0\.1:[0-9]{1,5}/media\?calltag=[a-f0-9]{32}", url), "invalid_request")
     target = active = bridge = None
+    sco_lost_at = None
     requested = connected = released = False
     phone.check()
     if select.select([sys.stdin], [], [], 0)[0]:
@@ -208,16 +210,25 @@ def run(phone, dest, url):
             gate, device = phone.gateway()
             require(gate == phone.gate, "wrong_device")
             sco = device[TRANSPORT]["State"]
-            if sco == "idle" and not requested and now - active > .28:
-                requested = True
-                phone.interface(gate, TRANSPORT).Activate(timeout=1)
             if sco == "active":
                 if not connected:
                     emit("sco")
                 connected = True
+                sco_lost_at = None
+            elif connected:
+                # The SCO transport can briefly renegotiate while the same
+                # HFP call stays active. Keep polling the call and the bridge
+                # without dialing, reactivating SCO or restarting the bridge.
+                if sco_lost_at is None:
+                    sco_lost_at = now
+                require(sco in ("pending", "idle") and now - sco_lost_at < SCO_RECOVERY_SECONDS,
+                        "sco_unavailable")
             else:
-                require(not connected and now - active < 5, "sco_unavailable")
-            if bridge is None and sco in ("pending", "active") and ports_ready():
+                require(now - active < 5, "sco_unavailable")
+                if sco == "idle" and not requested and now - active > .28:
+                    requested = True
+                    phone.interface(gate, TRANSPORT).Activate(timeout=1)
+            if bridge is None and sco_lost_at is None and sco in ("pending", "active") and ports_ready():
                 bridge = subprocess.Popen([str(BRIDGE / "run.sh"), "--auto"], stdin=subprocess.PIPE,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 bridge.stdin.write(url.encode())

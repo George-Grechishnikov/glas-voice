@@ -7,6 +7,7 @@ import {norm,tradeNumbers} from '../server/analysis-language.ts'
 import {cropIds,type Spoken} from '../server/conversation-patterns.ts'
 import {livePlan} from '../server/live-conversation.ts'
 import {priceStep} from '../server/price-clarity.ts'
+import {asksInclusion} from '../language/tax.ts'
 
 // Local, de-identified recordings only. No raw phrases in the repository,
 // no dependency on the speech or chat provider.
@@ -40,6 +41,12 @@ function inspect(items:Spoken[]){
     assert.equal(plan.move,expected)
     assert.ok(!plan.priceRepair)
     assert.match(plan.instructions,/Не повторяй/u)
+    if(expected==='askTax'){
+      const replay=plan.guard('Тогда уточните, пожалуйста, окончательную цену с учётом всех налогов.')
+      assert.equal(asksInclusion(replay),true)
+      const direct=livePlan(items,user.text,questions.lastHeard,'','Europe/Moscow',undefined,undefined,voice)
+      assert.equal(direct.guard('Эта цена включает НДС?'),'Эта цена включает НДС?')
+    }
     outcome=expected
   }
   return outcome

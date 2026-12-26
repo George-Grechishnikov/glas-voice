@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ArrowUpRight, Columns3, Download, FileJson, ListChecks, PhoneOff, Table2, X } from 'lucide-react'
 import type { Call, Campaign, Contact, Fact, Result, PhoneStatus } from '../shared.ts'
 import {cardsFor,needsReview,refusalCards,manualStage,type Card} from './activity.ts'
-import {serializeCards,refusalText,fmt,timestamp,source,stageLabel,stepLabel,enabled} from './position-export.ts'
+import {serializeCards,serializeTable,refusalText,fmt,timestamp,source,stageLabel,stepLabel,enabled} from './position-export.ts'
 import './funnel.css'
 import {Kanban} from './Kanban.tsx'
 import {Positions,defaultColumns,positionLabel,type Edit} from './Positions.tsx'
@@ -22,8 +22,7 @@ type Props = {
 }
 type View = 'board'|'table'|'review'|'refusals'
 
-// Keep a manager's view when returning from the journal. No search text or
-// customer data is persisted to the device, URL or server.
+// Navigation state stays in memory. Only explicitly saved filters persist.
 const expandedCards=new Map<string,string|null>()
 const views=new Map<string,{filters:Filters,columns?:string[]}>()
 const lotCount=(cards:Card[])=>cards.reduce((n,c)=>n+(c.result?.items.length||1),0)
@@ -48,7 +47,9 @@ function reviewReason(c:Card,campaign:Campaign) {
   return c.result?.reason
 }
 function exportCards(cards:Card[],campaign:Campaign,format:'csv'|'json',view:View){
-  const body=serializeCards(cards,campaign,format)
+  download(serializeCards(cards,campaign,format),format,view)
+}
+function download(body:string,format:'csv'|'json',view:View|'columns'){
   const link=document.createElement('a')
   link.download='funnel-'+view+'-'+new Date().toISOString().slice(0,10)+'.'+format
   link.href=URL.createObjectURL(new Blob([body],{type:format==='csv'?'text/csv;charset=utf-8':'application/json'}))
@@ -195,6 +196,7 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
   const available=useMemo(()=>tableFields(fields,[...all,...blocked]),[fields,all,blocked])
   const picked=columns?.filter(key=>available.some(f=>columnKey(f)===key))
   const shown=picked?.length?picked:defaultColumns(available)
+  const visibleFields=shown.map(key=>available.find(f=>columnKey(f)===key)!)
   const cards=useMemo(()=>filterCards(all,campaign,filters),[all,campaign,filters])
   const refusals=useMemo(()=>filterCards(blocked,campaign,filters),[blocked,campaign,filters])
   const review=cards.filter(needsReview)
@@ -250,13 +252,14 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
     </div>
     {(all.length>0||blocked.length>0||searching)&&<CrmFilters value={filters} change={next=>remember({...preferences,filters:next})}
       campaign={campaign} fields={available} count={count} total={total}
+      exportTable={()=>download(serializeTable(visible,campaign,visibleFields),'csv','columns')}
       columns={view==='table'&&available.length?shown:undefined} setColumns={next=>remember({...preferences,columns:next})}/>}
     {view==='table'&&<BlockSwitcher config={campaign.config} columns={picked??[]} edit={editFields}
       setColumns={next=>remember({...preferences,columns:next})}/>}
     {view==='board'&&<Kanban campaign={campaign} cards={cards} contacts={contacts} phone={phoneStatus}
       editStages={editStages} openCall={openCall} refresh={refresh} bans={bans} focusId={focusId} searching={searching}/>}
     {view==='table' && <div className="panel fn-list">{visible.length>0&&
-      <Positions cards={visible} fields={fields} visible={shown.map(key=>available.find(f=>columnKey(f)===key)!)} openCall={openCall} edit={setEdit} caption={stepLabel}
+      <Positions cards={visible} fields={fields} visible={visibleFields} openCall={openCall} edit={setEdit} caption={stepLabel}
         details={c=><>
           {c.company&&c.phone&&<span>{c.phone}</span>}
           {origin(c,manualStage(c.contact)?undefined:c.result?.evidence?.stage,stageLabel(campaign,c.result,c.contact))}

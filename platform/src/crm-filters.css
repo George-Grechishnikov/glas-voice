@@ -119,3 +119,23 @@
   .cf-tools .cf-sort option{color:var(--cf-ink)}
   .cf-tools .cf-toolbar>.cf-toggle{flex:1}
 }
+
+.cf-presets-list,.cf-presets-list>span,.cf-presets-list button{display:flex;align-items:center;gap:6px}
+.cf-presets-list{flex-wrap:wrap}
+.cf-presets-list>span{max-width:100%;border-radius:10px;background:var(--cf-pale);color:var(--cf-green);gap:0}
+.cf-presets-list button{min-height:36px;padding:5px 10px;border-radius:9px}
+.cf-presets-list button:hover:not(:disabled){background:#dceae1}
+.cf-presets-list button:first-child{min-width:0;text-align:left;overflow-wrap:anywhere}
+.cf-presets-list button:last-child:not(:first-child){flex:none}
+.cf-presets-list button[aria-label]:hover{color:var(--danger);background:#fbeeea}
+.cf-presets-list>.cf-text{margin-left:auto}
+.cf-presets [role=alert]{color:#a0391d}
+.cf-presets .cf-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@container(max-width:610px){
+ .cf-presets-list button{min-height:42px}
+ .cf-presets-list>span button:last-child{min-width:40px;justify-content:center}
+}
+.cf-tools .cf-csv{display:flex;align-items:center;gap:6px}
+.cf-tools .cf-dates .cf-link[aria-pressed=true]{background:var(--cf-pale);color:var(--cf-green);box-shadow:inset 0 0 0 1px #b9d8c7}
+.cf-tools .cf-presets-list>.cf-text:disabled{text-decoration:none}
+.cf-tools .cf-panel :is(button,input,select):focus-visible{outline:2px solid var(--cf-green);outline-offset:2px}

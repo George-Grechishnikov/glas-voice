@@ -127,13 +127,17 @@ export function Positions({fields,visible,cards,caption,details,openCall,edit}:L
           const expanded=opened===key
           const termsSaved=item&&r?.acceptance?.terms.includes(item.itemId)
           const displayName=card.company||card.phone||'Без названия'
-          const tag=card.originalResult&&item?' · № '+(card.originalResult.items.indexOf(item)+1):batch.length>1?' · № '+(index+1):''
+          const ordinal=card.originalResult&&item ? card.originalResult.items.indexOf(item)+1 : batch.length>1 ? index+1 : 0
+          const tag=ordinal ? ' · № '+ordinal : ''
           const toggle=()=>setOpen(expanded?undefined:key)
           return <Fragment key={key}>
             <tr className={'pos-overview'+(expanded?' pos-selected':'')}>
               <th scope="row" className="pos-contact">
                 <button type="button" onClick={toggle} aria-expanded={expanded} title={displayName+tag}>
-                  <b>{displayName}{tag}</b>
+                  <span className="pos-contact-name">
+                    <b>{displayName}</b>
+                    {ordinal>0&&<span className="pos-index">№ {ordinal}</span>}
+                  </span>
                   <small>{r?.action==='manager_review'&&termsSaved?'Карточка на проверке':caption(card)}</small>
                 </button>
               </th>

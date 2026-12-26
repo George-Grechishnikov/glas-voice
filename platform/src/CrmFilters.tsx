@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { ArrowDownWideNarrow, Check, Columns3, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDownWideNarrow, Check, Columns3, Download, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
 import type { Campaign, Field } from '../shared.ts'
 import { fieldRole } from '../field-roles.ts'
 import { columnKey } from './position-fields.ts'
@@ -8,11 +8,12 @@ import {
   resultLabels, sortLabels, taxField, type Condition, type Filters
 } from './crm-filters.ts'
 import { recentDates } from './filter-utils.ts'
+import { SavedFilters } from './SavedFilters.tsx'
 import './crm-filters.css'
 
 type Props = {
   value: Filters, change: (filters: Filters) => void, campaign: Campaign,
-  fields: Field[], count: number, total: number, columns?: string[], setColumns: (keys?: string[]) => void
+  fields: Field[], count: number, total: number, exportTable: () => void, columns?: string[], setColumns: (keys?: string[]) => void
 }
 
 const modes: Record<Field['type'], Condition['mode'][]> = {
@@ -72,7 +73,7 @@ function ConditionRow({ condition, field, update, remove }: RowProps) {
   </div>
 }
 
-export function CrmFilters({ value, change, campaign, fields, count, total, columns, setColumns }: Props) {
+export function CrmFilters({ value, change, campaign, fields, count, total, exportTable, columns, setColumns }: Props) {
   const [open, setOpen] = useState<'filters' | 'columns'>()
   const id = useId()
   const { stages, phone } = campaign.config
@@ -133,13 +134,20 @@ export function CrmFilters({ value, change, campaign, fields, count, total, colu
           </label>
         })}
       </div>
-      <div className="cf-end"><button type="button" className="btn small" onClick={() => setOpen(undefined)}><Check size={15}/>Готово</button></div>
+      <small>В короткий CSV попадут контакт, номер позиции и сохранённые значения выбранных полей. Для полной выгрузки с источниками используйте CSV над таблицей.</small>
+      <div className="cf-end">
+        <button type="button" className="cf-text cf-csv" disabled={!count} onClick={exportTable}><Download size={15}/>Короткий CSV</button>
+        <button type="button" className="btn small" onClick={() => setOpen(undefined)}><Check size={15}/>Готово</button>
+      </div>
     </div>}
 
     {showFilters && <div className="cf-panel panel" id={id}>
+      <SavedFilters key={campaign.id} campaignId={campaign.id} timezone={phone.timezone} value={value}
+        change={change} invalid={badDate || conditions.some(conditionProblem)}/>
       <div className="cf-grid">
         <label>Этап<select value={stage} onChange={e => changeSome({ stage: e.target.value })}>
           <option value="">Все этапы</option>
+          {stage && stage !== ':missing' && !stages.some(s => s.id === stage) && <option value={stage}>Прежний этап</option>}
           {stages.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
           <option value=":missing">Без этапа</option>
         </select></label>
@@ -153,12 +161,12 @@ export function CrmFilters({ value, change, campaign, fields, count, total, colu
       <div className="cf-dates">
         <span>Дата последней попытки <small>{phone.timezone}</small></span>
         <div>
-          <input aria-label="С даты" type="date" max={to} value={from} onChange={e => changeSome({ from: e.target.value })}/>
+          <input aria-label="С даты" type="date" max={to} value={from} onChange={e => changeSome({ from: e.target.value, recent: undefined })}/>
           <span>—</span>
-          <input aria-label="По дату" type="date" min={from} value={to} onChange={e => changeSome({ to: e.target.value })}/>
+          <input aria-label="По дату" type="date" min={from} value={to} onChange={e => changeSome({ to: e.target.value, recent: undefined })}/>
         </div>
-        <div>{[1, 7, 30].map(n => <button type="button" key={n} className="cf-link"
-          onClick={() => changeSome(recentDates(phone.timezone, n))}>{n === 1 ? 'Сегодня' : n + ' дней'}</button>)}</div>
+        <div>{([1, 7, 30] as const).map(n => <button type="button" key={n} className="cf-link"
+          aria-pressed={value.recent === n} onClick={() => changeSome({ ...recentDates(phone.timezone, n), recent: n })}>{n === 1 ? 'Сегодня' : n + ' дней'}</button>)}</div>
         {badDate && <small role="alert">Начало периода позже его окончания.</small>}
       </div>
       {fields.length > 0 && <div className="cf-data">
@@ -190,7 +198,7 @@ export function CrmFilters({ value, change, campaign, fields, count, total, colu
       {stage && chip(stageLabel, { stage: '' })}
       {outcome && chip(resultLabels[outcome], { outcome: '' })}
       {status && chip(callLabels[status], { status: '' })}
-      {(from || to) && chip(rangeText(shortDate(from), shortDate(to)), { from: '', to: '' })}
+      {(from || to) && chip(rangeText(shortDate(from), shortDate(to)), { from: '', to: '', recent: undefined })}
       {conditions.map((c, index) => <span key={index}>{chip(
         (fields.find(f => columnKey(f) === c.field)?.label ?? 'Прежнее поле') + ' · ' + summary(c), without(index)
       )}</span>)}

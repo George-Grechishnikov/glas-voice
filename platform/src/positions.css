@@ -23,7 +23,9 @@
 .pos-table .pos-overview>:not(.pos-expand){vertical-align:top}
 .pos-overview .pos-contact button{min-height:0}
 .pos-contact>button,.pos-preview{display:block;width:100%;padding:19px 10px;text-align:left}
-.pos-contact>button{padding-left:0}
+.pos-contact>button{padding-inline:0 5px}
+.pos-contact-name{display:flex;align-items:baseline;gap:5px}
+.pos-contact-name .pos-index{flex:none;white-space:nowrap;color:var(--p-muted);font-size:12px;font-weight:520;font-variant-numeric:tabular-nums}
 .pos-contact b{display:block;font-weight:590;letter-spacing:-.025em}
 .pos-contact small,.pos-peek small{display:block;font-size:12px;margin-top:3px;line-height:1.4;color:var(--p-muted)}
 .pos-peek small,.pos-indicator.pos-check .pos-status{color:var(--warm)}

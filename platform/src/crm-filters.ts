@@ -31,7 +31,7 @@ export type Condition = {
 }
 export type Filters = {
   query: string, stage: string, status: CallStatus | '', outcome: keyof typeof resultLabels | '',
-  from: string, to: string, sort: keyof typeof sortLabels, conditions: Condition[]
+  from: string, to: string, recent?: 1 | 7 | 30, sort: keyof typeof sortLabels, conditions: Condition[]
 }
 
 export const initialFilters: Filters = {

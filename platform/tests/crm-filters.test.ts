@@ -7,7 +7,7 @@ import { cardsFor, stageId } from '../src/activity.ts'
 import { conditionProblem, filterCards, filterCount, initialFilters, type Condition } from '../src/crm-filters.ts'
 import { dayInZone, normalize, recentDates } from '../src/filter-utils.ts'
 import { columnKey } from '../src/position-fields.ts'
-import { serializeCards } from '../src/position-export.ts'
+import { serializeCards, serializeTable } from '../src/position-export.ts'
 
 test('Даты CRM считаются в календаре кампании, включая обе границы', () => {
   const zone = 'Europe/Moscow'
@@ -67,6 +67,10 @@ test('Архив · выборка на одной позиции, заявле�
           if (expected.length === result.items.length) continue
           splits++
           assert.ok(filtered[0].originalResult === result && filtered[0].call === call)
+          const [columns, ...compact]: string[][] = parse(serializeTable(filtered, campaign, [field]), { delimiter: ';', bom: true })
+          assert.equal(columns.length, 3)
+          assert.equal(columns[2], field.label)
+          assert.deepEqual(compact.map(row => row.slice(1)), expected.map((i): string[] => [String(result.items.indexOf(i) + 1), value]))
           const [record] = JSON.parse(serializeCards(filtered, campaign, 'json')).records
           assert.deepEqual(record.result.items.map((i: { itemId: string }) => i.itemId), ids)
           for (const row of [...record.mentions, ...record.prices, ...record.sources, ...record.amounts, ...record.unconfirmed]) {

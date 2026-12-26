@@ -1,4 +1,4 @@
-import type { Campaign,Contact,Fact,Result } from '../shared.ts'
+import type { Campaign,Contact,Fact,Result,Field } from '../shared.ts'
 import { provisionalFact } from '../shared.ts'
 import {actionText,nextStep,permitted,stageId,manualStage,type Card} from './activity.ts'
 import {cell,evidenceClips,factStatus,indicators,isPrice,itemAmount,projectedMentions,rowsFor,unassigned as unassignedMentions} from './position-data.ts'
@@ -22,6 +22,28 @@ export const stepLabel = (c:Card) => {
 export const enabled=(campaign:Campaign,p?:Contact)=>!!p?.scheduled&&!campaign.paused&&permitted(campaign,p)
 
 export type ProjectedCard = Card & {originalResult?:Result}
+// Keep a compact sheet for comparing offers separate from the full audit
+// export. Never substitute an unconfirmed quote or a lump sum for a unit price.
+export function serializeTable(cards:ProjectedCard[], campaign:Campaign, fields:Field[]) {
+  const header = ['Контакт', '№ позиции', ...fields.map(field =>
+    (field.scope === 'contact' ? 'По контакту · ' : '') + field.label)]
+  const rows = cards.flatMap(({ company, phone, call, result, originalResult }) => {
+    const index = fieldIndex(call?.schema?.fields ?? campaign.config.fields)
+    const all = originalResult ?? result
+    return rowsFor(result).map(item => {
+      const ordinal = item && all ? all.items.indexOf(item) + 1 : null
+      return [company || phone || 'Без названия', ordinal, ...fields.map(column => {
+        const field = index.get(columnKey(column))
+        if (!field) return null
+        const fact = cell(result, item, field)
+        if (fact.value == null || provisionalFact(fact)) return null
+        return typeof fact.value === 'boolean' ? fmt(fact.value) : fact.value
+      })]
+    })
+  })
+  return '\uFEFF' + [header, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n')
+}
+
 export function serializeCards(cards:ProjectedCard[],campaign:Campaign,format:'csv'|'json'){
   const fields = campaign.config.fields
   // Keep the original result intact. Add a human-readable price status and

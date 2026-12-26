@@ -150,3 +150,63 @@
   .builder .field-core .editor-controls .iconbtn, .builder .rule-editor .iconbtn { width: 32px }
   .builder .remove-stage .row { flex-wrap: wrap }
 }
+
+/* Keep keyboard targets visible above the draft dock and mobile navigation. */
+.builder :is(button, textarea, input, select, summary, h2, .remove-stage, #script-alert) {
+  scroll-margin-top: 72px;
+  scroll-margin-bottom: calc(var(--bottom, 0px) + 90px);
+}
+.builder :is(button, summary):focus-visible {
+  outline: 2px solid #287958;
+  outline-offset: 2px;
+}
+.builder .section-tabs button:focus-visible { outline-offset: -3px }
+.builder .pane h2[tabindex]:focus { outline: none }
+.builder .pane :is(.field-edit, .stage-edit, .script-block, .rule-editor) {
+  scroll-margin-bottom: calc(var(--bottom, 0px) + 90px);
+}
+.builder .draft-jump, .builder .field-filter-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.builder .draft-jump { margin-block: -5px }
+.builder .draft-jump select {
+  width: auto;
+  flex: 0 1 265px;
+  max-width: 100%;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.builder .field-filter-result { justify-content: space-between }
+.builder .draft-invalid-dot {
+  display: inline-block;
+  margin-inline-start: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #b44832;
+  vertical-align: middle;
+}
+.builder .pane .rule-editor[data-invalid=true],
+.builder .pane .field-edit[data-invalid=true] .field-label { border-color: #d39d8b }
+.builder .script-block[data-single=true] .editor-controls .iconbtn:disabled { display: none }
+.builder .script-block[data-single=true] .script-block-title { grid-template-columns: minmax(0, 1fr) auto }
+.builder .script-block[data-single=true] .script-block-title .editor-controls { display: flex }
+.builder .script-pane > .field textarea { min-height: 76px }
+.builder .field-core .check input { accent-color: var(--draft-accent) }
+.builder .rule-editor .field > select { text-overflow: ellipsis }
+.builder .instructions > select { min-width: 0; max-width: 100%; text-overflow: ellipsis }
+@container draft (max-width: 520px) {
+  .builder .fields-toolbar { gap: 8px }
+  .builder .fields-toolbar .fields-search { flex: 1 1 132px }
+  .builder .fields-toolbar > select { flex: 0 0 42%; max-width: 48%; padding-inline: 7px; font-size: 14px }
+  .builder .fields-toolbar .fields-search input[type=search] { padding-inline: 32px 24px; min-height: 44px }
+  .builder .field-core { grid-template-columns: minmax(0, 1fr) auto }
+  .builder .field-core > select { grid-column: 1; padding: 9px 7px; min-height: 42px }
+  .builder .field-core .check { justify-self: end; font-size: 13px }
+  .builder .field-core .editor-controls { grid-column: 1 / -1; justify-self: end }
+  .builder .draft-jump select { flex: 1 0 100% }
+  .builder .block-head.rule-heading h2 { font-size: 23px }
+}

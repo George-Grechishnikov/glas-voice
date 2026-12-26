@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { AlignLeft, ArrowRight, Database, GitFork, Layers3, Workflow } from 'lucide-react'
 import { editorLimits, newRule } from './editor-model.ts'
 import { focusEditor, type EditorProps } from './EditorControls.tsx'
@@ -22,10 +22,25 @@ export function Builder({ config, change, section, setSection, actions }: Props)
   const short = { script: 'Сценарий', fields: 'Поля', rules: 'Правила', knowledge: 'База знаний', tools: 'Инструменты' }
   const counts = { script: undefined, fields: fields.length, rules: rules.length, knowledge: knowledge.length, tools: tools.length }
   const editor = { config, change }
-  const showFields = () => setSection('fields')
+  function navigateSections(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+    const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+    const index = buttons.indexOf(event.target as HTMLButtonElement)
+    if (index < 0) return
+    const next = { Home: 0, End: buttons.length - 1, ArrowLeft: (index + buttons.length - 1) % buttons.length,
+      ArrowRight: (index + 1) % buttons.length }[event.key]
+    if (next == null) return
+    event.preventDefault()
+    buttons[next].focus()
+  }
+  function showFields() {
+    setSection('fields')
+    requestAnimationFrame(() => document.getElementById('fields-heading')?.focus({ preventScroll: true }))
+  }
   function showRules(id?: string) {
     if (section !== 'rules') setSection('rules')
     if (id) focusEditor(ruleKey(id))
+    else requestAnimationFrame(() => document.getElementById('stages-heading')?.focus({ preventScroll: true }))
   }
   function addRule(fieldId = fields[0]?.id, stageId = stages[0]?.id) {
     if (!fieldId || !stageId || rules.length >= editorLimits.rules) return
@@ -34,7 +49,7 @@ export function Builder({ config, change, section, setSection, actions }: Props)
     showRules(rule.id)
   }
   return <div className="builder">
-    <div className="section-tabs" role="navigation" aria-label="Редактор кампании">
+    <div className="section-tabs" onKeyDown={navigateSections} role="navigation" aria-label="Редактор кампании">
       {tabs.map(([key, title, Icon]) => <button key={key} aria-current={section === key ? 'true' : undefined}
         className={section === key ? 'on' : ''} onClick={() => setSection(key)}>
         <Icon size={18} /><span className="wide-title">{title}</span><span className="mobile-title">{short[key]}</span>

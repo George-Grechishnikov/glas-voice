@@ -32,13 +32,17 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
   const list = fields.filter(f => f.scope === scope)
   const key = normalized(query)
   const filtered = !!key || subset !== 'all'
-  const shown = list.filter(f => {
+  const invalid = (f: Field) => !!issue(f) || linked(f).some(r => badRules.has(r.id))
+  const other = scope === 'item' ? 'contact' : 'item'
+  const matches = (f: Field) => {
     if (f.id === active) return true
     if (subset === 'required' && !f.required) return false
     if (subset === 'rules' && !linked(f).length) return false
-    if (subset === 'issues' && !issue(f) && !linked(f).some(r => badRules.has(r.id))) return false
+    if (subset === 'issues' && !invalid(f)) return false
     return !key || normalized([f.label, f.question, fieldTypes[f.type], ...(f.options ?? [])].join(' ')).includes(key)
-  })
+  }
+  const shown = list.filter(matches)
+  const elsewhere = filtered ? fields.filter(f => f.scope === other && matches(f)).length : 0
   const limit = fields.length >= editorLimits.fields
 
   function reset(target = scope) {
@@ -88,12 +92,16 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
     if (!confirm('Удалить поле из черновика?' + warning + blocksWarning)) return
     const crmBlocks = config.crmBlocks?.map(b => ({ ...b, fields: b.fields.filter(id => id !== f.id) })).filter(b => b.fields.length)
     change({ crmBlocks, fields: fields.filter(x => x.id !== f.id), rules: rules.filter(r => r.field !== f.id) })
+    const index = shown.indexOf(f)
+    const neighbour = shown[index + 1] ?? shown[index - 1]
+    if (neighbour) focusEditor(rowKey(neighbour.id))
+    else requestAnimationFrame(() => document.getElementById('add-draft-field')?.focus())
   }
 
   return <div className="stack fields-editor">
-    <div className="block-head"><div><h2>Поля CRM</h2>
+    <div className="block-head"><div><h2 id="fields-heading" tabIndex={-1}>Поля CRM</h2>
       <p>Контакт заполняется один раз за разговор. Для каждой позиции создаётся отдельная строка.</p></div>
-      <button className="btn small" disabled={limit} onClick={() => append()}><Plus />Поле</button></div>
+      <button id="add-draft-field" className="btn small" disabled={limit} onClick={() => append()}><Plus />Поле</button></div>
     {limit && <p className="hint">Достигнут лимит в {editorLimits.fields} полей на кампанию.</p>}
     {conflict && <p role="alert" className="editor-issue">{conflict}</p>}
     <CrmBlocksEditor config={config} change={change} />
@@ -101,10 +109,11 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
       <div className="tabs">{(['item', 'contact'] as const).map(x =>
         <button key={x} className={x === scope ? 'active' : ''} aria-pressed={x === scope} onClick={() => reset(x)}>
           {labels[x]} · {fields.filter(f => f.scope === x).length}
+          {fields.some(f => f.scope === x && invalid(f)) && <span className="draft-invalid-dot" aria-label="Есть ошибки" />}
         </button>)}</div>
       <div className="fields-search">
         <Search size={16} aria-hidden />
-        <input type="search" aria-label="Поиск поля" placeholder="Название, тип или вопрос"
+        <input type="search" aria-label="Поиск поля" placeholder="Поиск" title="Название, тип, вопрос или вариант"
           value={query} onChange={event => { search(event.target.value); setActive(undefined) }}
           onKeyDown={event => { if (event.key === 'Escape') { search(''); setActive(undefined) } }} />
         {query && <button aria-label="Очистить поиск полей" onClick={() => { search(''); setActive(undefined) }}><X size={15} /></button>}
@@ -116,10 +125,12 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
         <option value="issues">С ошибками</option>
       </select>
     </div>
-    {filtered && <div className="spread"><p className="editor-note" role="status">Показано {shown.length} из {list.length}</p>
+    {filtered && <div className="field-filter-result"><p className="editor-note" role="status">Показано {shown.length} из {list.length}</p>
+      {!!elsewhere && <button className="draft-link" onClick={() => { setActive(undefined); setScope(other) }}>
+        {labels[other]} · {elsewhere} <ArrowRight size={14} /></button>}
       <button className="draft-link" onClick={() => reset()}>Сбросить фильтры</button></div>}
     {!list.length ? <div className="empty">Добавьте первое поле в раздел «{labels[scope]}».</div> :
-      !shown.length && <div className="empty">Совпадений нет. Измените запрос или выберите другой раздел.</div>}
+      !shown.length && <div className="empty">В этом разделе совпадений нет.</div>}
     {scope === 'item' && !hasAnchor && list.length > 0 &&
       <p className="hint">Чтобы различать позиции, откройте «Заполнение» у поля типа «Текст» или «Список» и выберите назначение «Начало отдельной позиции».</p>}
     <div className="field-rows">
@@ -128,7 +139,7 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
         const related = linked(f)
         const broken = related.find(r => badRules.has(r.id))
         const warning = issue(f)
-        return <div className="field-edit" key={f.id} id={rowKey(f.id)}>
+        return <div className="field-edit" key={f.id} id={rowKey(f.id)} data-invalid={!!warning || !!broken}>
           <div className="field-core">
             <textarea className="field-label" rows={1} maxLength={200} aria-label="Название поля" placeholder="Название поля"
               value={f.label} aria-invalid={!!warning}
@@ -139,7 +150,10 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
             <label className="check"><input type="checkbox" checked={f.required}
               onChange={e => update(f, { required: e.target.checked })} />Обязательное</label>
             <EditorControls index={index} kind="поле" count={list.length} fixed={filtered} full={limit}
-              move={step => change({ fields: swapped(fields, f.id, list[index + step]?.id) })}
+              move={step => {
+                change({ fields: swapped(fields, f.id, list[index + step]?.id) })
+                focusEditor(rowKey(f.id))
+              }}
               copy={() => append(f)} remove={() => remove(f)} />
           </div>
           {f.type === 'enum' && <FieldOptions field={f} rules={rules} update={options => update(f, { options })} />}

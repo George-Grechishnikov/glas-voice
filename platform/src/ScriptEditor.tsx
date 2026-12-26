@@ -18,10 +18,14 @@ function Instructions({ value, change }: { value: string, change: (text: string)
   const local = draft && serializeBlocks(draft.blocks) === value ? draft : undefined
   const blocks = local?.blocks ?? parseBlocks(value)
 
+  function error(text: string) {
+    warn(text)
+    requestAnimationFrame(() => document.getElementById('script-alert')?.scrollIntoView({ block: 'nearest' }))
+  }
   function write(next: ScriptBlock[], focus?: string, previous?: ScriptBlock[]) {
     const text = serializeBlocks(next)
     if (text.length > max) {
-      warn('Для этого изменения нужно сократить текст на ' + (text.length - max) + ' знаков.')
+      error('Для этого изменения нужно сократить текст на ' + (text.length - max) + ' знаков.')
       return
     }
     warn('')
@@ -41,7 +45,7 @@ function Instructions({ value, change }: { value: string, change: (text: string)
     const editor = document.getElementById(blockKey(block.id))?.querySelector('textarea')
     const offset = editor?.selectionStart ?? 0
     if (!editor || offset <= 0 || offset >= editor.value.length) {
-      warn('Поставьте курсор в тексте перед началом нового блока.')
+      error('Поставьте курсор в тексте перед началом нового блока.')
       return
     }
     const id = uid('part')
@@ -58,7 +62,7 @@ function Instructions({ value, change }: { value: string, change: (text: string)
     const over = value.length - (selectionEnd - selectionStart) + event.clipboardData.getData('text/plain').replace(/\r\n/gu, '\n').length - max
     if (over <= 0) return
     event.preventDefault()
-    warn('Текст не вставлен. Сократите его на ' + over + ' знаков, чтобы уложиться в лимит.')
+    error('Текст не вставлен. Сократите его на ' + over + ' знаков, чтобы уложиться в лимит.')
   }
   function mode(raw: boolean) {
     if (plain === raw) return
@@ -76,19 +80,30 @@ function Instructions({ value, change }: { value: string, change: (text: string)
       <small>{value.length.toLocaleString('ru-RU')} / 12 000</small>
     </div>
     <p className="editor-note">{plain ? 'Пустая строка разделяет блоки сценария.' :
-      'Инструкции сохраняются по порядку. Первая строка видна в свёрнутом блоке.'}</p>
-    {message && <p role="alert" className="editor-issue">{message}</p>}
+      'Каждый блок — отдельный шаг. Весь текст сохраняется по порядку.'}</p>
+    {!plain && blocks.length > 5 && <select aria-label="Перейти к блоку" value=""
+      onChange={event => {
+        select(event.target.value)
+        focusEditor(blockKey(event.target.value))
+      }}>
+      <option value="" disabled>Перейти к блоку · {blocks.length}</option>
+      {blocks.map((b, i) => <option key={b.id} value={b.id}>{i + 1}. {b.text.trim().split('\n')[0].slice(0, 90) || 'Новый блок'}</option>)}
+    </select>}
+    {message && <p role="alert" id="script-alert" className="editor-issue">{message}</p>}
     {plain ? <textarea id="voice-instructions" aria-label="Инструкции для диалога" rows={11} value={value}
       maxLength={max} onPaste={checkPaste} placeholder="Как начать разговор, что уточнить и когда остановиться?"
       onChange={e => { warn(''); change(e.target.value) }} /> :
       blocks.map((block, i) => {
         const open = selected === block.id
         const title = block.text.trim().split(/\r?\n/u)[0]
-        return <div className="script-block" data-open={open} id={blockKey(block.id)} key={block.id}>
+        return <div className="script-block" data-open={open} data-single={blocks.length === 1} id={blockKey(block.id)} key={block.id}>
           <div className="script-block-title">
-            <button type="button" aria-expanded={open} onClick={() => select(open ? null : block.id)}>
+            <button type="button" aria-expanded={open} onClick={() => {
+              select(open ? null : block.id)
+              if (!open) focusEditor(blockKey(block.id))
+            }}>
               <span className="draft-index">{i + 1}</span>
-              <span>{title || 'Новый блок'}</span>
+              <span title={title}>{open && title.length > 55 ? 'Текст блока' : title || 'Новый блок'}</span>
               <ChevronRight size={16} />
             </button>
             <EditorControls kind="блок" index={i} count={blocks.length} last={blocks.length === 1}
@@ -97,6 +112,12 @@ function Instructions({ value, change }: { value: string, change: (text: string)
           </div>
           {open && <div className="script-block-body">
             <textarea aria-label={'Текст блока ' + (i + 1)} rows={4} onPaste={checkPaste}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  select(null)
+                  document.getElementById(blockKey(block.id))?.querySelector('button')?.focus()
+                }
+              }}
               maxLength={max - value.length + block.text.length} value={block.text}
               placeholder="Что важно выяснить на этом шаге разговора?"
               onChange={e => write(replaced(blocks, block.id, { text: e.target.value }))} />

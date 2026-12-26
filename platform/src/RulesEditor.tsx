@@ -40,11 +40,32 @@ function Stages({ config, change, addRule }: Props) {
         : rules.filter(rule => rule.stageId !== stage.id)
     })
     setRemoving('')
+    const index = stages.indexOf(stage)
+    const next = stages[index + 1] ?? stages[index - 1]
+    if (next) focusEditor(stageKey(next.id))
+    else requestAnimationFrame(() => document.getElementById('add-stage')?.focus())
   }
   return <>
-    <div className="block-head"><div><h2>Этапы воронки</h2>
+    <div className="block-head"><div><h2 tabIndex={-1} id="stages-heading">Этапы воронки</h2>
       <p>Опишите итоги разговора. Порядок этапов задаёт порядок колонок.</p></div>
-      <button className="btn small" disabled={full} onClick={() => append()}><Plus />Этап</button></div>
+      <button id="add-stage" className="btn small" disabled={full} onClick={() => append()}><Plus />Этап</button></div>
+    {!!stages.length && <div className="draft-jump">
+      <button type="button" className="draft-link" onClick={() => document.getElementById('rules-heading')?.focus()}>
+        К правилам · {rules.length} <ArrowDown size={14} />
+      </button>
+      {(stages.length > 5 || rules.length > 2) &&
+        <select aria-label="Перейти к этапу или правилу" value="" onChange={event => focusEditor(event.target.value)}>
+          <option value="" disabled>Перейти к этапу или правилу</option>
+          <optgroup label="Этапы">
+            {stages.map((s, i) => <option key={s.id} value={stageKey(s.id)}>{i + 1}. {s.label || 'Без названия'}</option>)}
+          </optgroup>
+          {!!rules.length && <optgroup label="Правила">
+            {rules.map((r, i) => <option key={r.id} value={ruleKey(r.id)}>
+              {ruleIssue(config, r) ? 'Ошибка · ' : ''}{i + 1}. {fields.find(f => f.id === r.field)?.label || 'Без поля'} · {ops[r.op]}
+            </option>)}
+          </optgroup>}
+        </select>}
+    </div>}
     {full && <p className="hint">В воронке уже {editorLimits.stages} этапов.</p>}
     {!stages.length && <p className="empty">Создайте первый этап, чтобы настроить распределение карточек.</p>}
     <div className="stage-rows">
@@ -59,11 +80,15 @@ function Stages({ config, change, addRule }: Props) {
                 label: e.target.value.replace(/[\r\n]+/gu, ' ')
               }) })} />
             <EditorControls kind="этап" index={i} count={stages.length} full={full}
-              move={step => change({ stages: swapped(stages, s.id, stages[i + step]?.id) })}
+              move={step => {
+                change({ stages: swapped(stages, s.id, stages[i + step]?.id) })
+                focusEditor(stageKey(s.id))
+              }}
               copy={() => append(s)} remove={() => {
                 if (!related.length) return remove(s)
                 setTarget('')
                 setRemoving(s.id)
+                focusEditor('remove-' + stageKey(s.id))
               }} />
           </div>
           {!s.label.trim() ? <p className="editor-issue">Введите название этапа.</p> :
@@ -77,13 +102,13 @@ function Stages({ config, change, addRule }: Props) {
             {!!fields.length && rules.length < editorLimits.rules && <button className="draft-link" onClick={() => addRule(undefined, s.id)}>
               <Plus size={14} />Связать с условием</button>}
           </div>
-          {removing === s.id && <div className="remove-stage">
+          {removing === s.id && <div className="remove-stage" id={'remove-' + stageKey(s.id)}>
             <p>У этапа есть связанные правила ({related.length}). Их можно перенести на другой этап перед удалением.</p>
             <select aria-label="Перенести правила" value={target} onChange={event => setTarget(event.target.value)}>
               <option value="">Удалить вместе с правилами</option>
               {stages.filter(x => x.id !== s.id).map(x => <option key={x.id} value={x.id}>Перенести в «{x.label || 'Без названия'}»</option>)}
             </select>
-            <div className="row"><button className="btn small" onClick={() => setRemoving('')}>Отмена</button>
+            <div className="row"><button className="btn small" onClick={() => { setRemoving(''); focusEditor(stageKey(s.id)) }}>Отмена</button>
               <button className="btn small danger" onClick={() => remove(s, target)}>Удалить этап</button></div>
           </div>}
         </div>
@@ -96,6 +121,7 @@ export function RulesEditor(props: Props & { showFields: () => void }) {
   const { config, change, addRule } = props
   const { fields, stages, rules } = config
   const full = rules.length >= editorLimits.rules
+  const invalid = rules.filter(r => ruleIssue(config, r))
   function update(rule: Rule, patch: Partial<Rule>) {
     change({ rules: replaced(rules, rule.id, patch) })
   }
@@ -106,14 +132,21 @@ export function RulesEditor(props: Props & { showFields: () => void }) {
     focusEditor(ruleKey(id))
   }
   function remove(rule: Rule) {
-    if (confirm('Удалить правило из черновика?')) change({ rules: rules.filter(r => r.id !== rule.id) })
+    if (!confirm('Удалить правило из черновика?')) return
+    change({ rules: rules.filter(r => r.id !== rule.id) })
+    const index = rules.indexOf(rule)
+    const next = rules[index + 1] ?? rules[index - 1]
+    if (next) focusEditor(ruleKey(next.id))
+    else requestAnimationFrame(() => document.getElementById('rules-heading')?.focus())
   }
   return <div className="stack rules-editor">
     <Stages {...props} />
-    <div className="block-head rule-heading"><div><h2>Правила переходов</h2>
+    <div className="block-head rule-heading"><div><h2 tabIndex={-1} id="rules-heading">Правила переходов</h2>
       <p>Действует первое совпадение. Для поля позиции достаточно совпадения в одной строке.</p></div>
       <button className="btn small" disabled={!fields.length || !stages.length || full} onClick={() => addRule()}><Plus />Правило</button>
     </div>
+    {!!invalid.length && <button type="button" className="draft-link invalid" onClick={() => focusEditor(ruleKey(invalid[0].id))}>
+      Исправить ошибки в правилах · {invalid.length}<ArrowDown size={14} /></button>}
     {!fields.length && <button className="draft-link" onClick={props.showFields}>Добавить поля CRM<ArrowRight size={15} /></button>}
     {full && <p className="hint">Достигнут лимит в {editorLimits.rules} правил.</p>}
     {!rules.length && !!fields.length && !!stages.length && <p className="empty">Добавьте правило для автоматического перехода по значению поля.</p>}
@@ -121,10 +154,13 @@ export function RulesEditor(props: Props & { showFields: () => void }) {
       const field = fields.find(f => f.id === r.field)
       const issue = ruleIssue(config, r)
       const earlier = earlierMatch(config, i)
-      return <div className="rule-editor" key={r.id} id={ruleKey(r.id)}>
+      return <div className="rule-editor" data-invalid={!!issue} key={r.id} id={ruleKey(r.id)}>
         <div className="spread"><strong>Правило {i + 1}</strong>
           <EditorControls kind="правило" index={i} count={rules.length} full={full}
-            move={step => change({ rules: swapped(rules, r.id, rules[i + step]?.id) })}
+            move={step => {
+              change({ rules: swapped(rules, r.id, rules[i + step]?.id) })
+              focusEditor(ruleKey(r.id))
+            }}
             copy={() => duplicate(r, i)} remove={() => remove(r)} />
         </div>
         <div className="rule-grid">

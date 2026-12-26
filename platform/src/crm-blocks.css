@@ -23,3 +23,49 @@
 .crm-block-order button:disabled{opacity:.3}
 .crm-block-order button:focus-visible{outline:2px solid currentColor}
 @media(max-width:640px){.crm-block-order button{width:39px;height:39px}.crm-block-choices label{min-height:45px}}
+
+/* Selection and reordering share a viewport. Adding a column should never
+   move the next checkbox from under the user's finger. */
+.crm-block-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.crm-block-mode button {
+  text-align: center;
+  min-height: 38px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 540;
+}
+.crm-block-mode button[aria-pressed=true] { background: white; color: #18583f; box-shadow: 0 1px 3px #161a1810 }
+.crm-block-mode span { margin-left: 4px; white-space: nowrap; font-size: 13px }
+.crm-block-picker {
+  height: clamp(138px, calc(100dvh - 419px), 328px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.crm-block-picker > input[type=search] { flex: none; min-width: 0; width: 100% }
+.crm-block-picker .crm-block-choices, .crm-block-picker .crm-block-order {
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+}
+.crm-block-choices label:has(:checked) { background: #f1f6f3; color: #18583f }
+.crm-block-choices label:has(:disabled) { color: var(--muted); cursor: default }
+.crm-block-choices label:focus-within { outline: 2px solid #287958; outline-offset: -2px }
+.crm-block-choices label span b { font-weight: 590; font-variant-numeric: tabular-nums }
+.crm-block-status { min-height: 2.8em; font-size: 13px; color: var(--muted); overflow-wrap: anywhere }
+.crm-block-order li:only-child { min-height: 44px }
+@media (max-width: 420px) {
+  .crm-block-mode button { min-height: 42px; font-size: 13px }
+  .crm-block-picker > input[type=search] { font-size: 16px }
+}

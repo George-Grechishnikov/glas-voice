@@ -14,7 +14,7 @@ type Request = Pick<Config, 'fields' | 'stages' | 'rules'> & { campaignId: strin
 
 function Structure({ fields }: { fields: Field[] }) {
   return <details className="schema-structure">
-    <summary><ChevronRight size={16} />Структура карточки</summary>
+    <summary><ChevronRight size={16} />Состав CRM</summary>
     <div className="schema-columns">
       {(['contact', 'item'] as const).map(scope => {
         const rows = fields.filter(f => f.scope === scope)
@@ -33,17 +33,18 @@ function Structure({ fields }: { fields: Field[] }) {
 }
 
 function Readings({ fields, row }: { fields: Field[], row: Result['fields'] }) {
+  const filled = fields.filter(f => row[f.id]?.value != null)
   const missing = fields.filter(f => f.required && row[f.id]?.value == null)
   return <>
-    {fields.map(field => {
+    {!filled.length && !missing.length && <p>В разговоре нет данных для этих полей.</p>}
+    {filled.map(field => {
       const fact = row[field.id]
-      if (fact?.value == null) return null
       return <details key={field.id}>
         <summary>{field.label} · <strong>{fmt(fact.value)}</strong></summary>
         <p>{source(fact)}</p>
       </details>
     })}
-    {missing.length > 0 && <p>Осталось уточнить — {missing.map(f => f.label).join(', ')}</p>}
+    {missing.length > 0 && <p>Без значения · {missing.map(f => f.label).join(', ')}</p>}
   </>
 }
 
@@ -98,8 +99,8 @@ function Run({ request, callId, zone }: { request: Request, callId: string, zone
     finally { setBusy(false) }
   }
   return <>
-    <button className="btn small" type="button" disabled={busy || !!problem} onClick={check}>
-      {busy ? <Spin /> : 'Проверить'}
+    <button className="btn small" type="button" disabled={busy || !!problem} aria-busy={busy} onClick={check}>
+      {busy ? <><Spin />Разбираем…</> : 'Показать результат'}
     </button>
     {(problem || error) && <p role="alert">{problem || error}</p>}
     {report && <Findings request={request} report={report} zone={zone} />}
@@ -121,10 +122,10 @@ export function SchemaPreview({ config, campaignId, calls }: Props) {
   return <div className="schema-tools">
     {structure}
     <details className="schema-preview">
-      <summary><ChevronRight size={16} />Проверить на разговоре</summary>
-      <p>Проверка по сохранённому тексту. Без звонка, отправки в облако и изменений в CRM или очереди.</p>
+      <summary><ChevronRight size={16} />Пример разбора</summary>
+      <p>Посмотрите, как поля и правила черновика сработают на тексте прошлого разговора. Разбор выполняется локально. Данные CRM и очередь останутся без изменений.</p>
       <div className="schema-preview-controls">
-        <select aria-label="Разговор для проверки" value={call.id} onChange={e => select(e.target.value)}>
+        <select aria-label="Разговор для примера" value={call.id} onChange={e => select(e.target.value)}>
           {past.map(c => <option key={c.id} value={c.id}>
             {pretty(c.started, c.schema?.timezone)} · {timestamp(c.durationMs)} · версия {c.version}
           </option>)}

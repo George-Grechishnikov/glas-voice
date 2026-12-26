@@ -83,3 +83,8 @@
   .schema-columns { grid-template-columns: minmax(0, 1fr) }
   .schema-tools { column-gap: 12px }
 }
+@container draft (max-width: 550px) {
+  .schema-tools { margin-bottom: 8px; column-gap: 14px }
+  .schema-tools > details > summary { min-height: 40px; gap: 3px }
+  .schema-preview-controls > select { font-size: 16px }
+}

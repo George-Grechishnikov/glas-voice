@@ -51,7 +51,9 @@ export async function exerciseSchemaPreview(port: number, call: Call, campaign: 
         if (tax && items.length > 5) {
           const search = page.getByLabel('Поиск поля')
           await search.fill(tax.label)
-          const input = page.getByLabel('Название поля', { exact: true })
+          const taxRow = page.locator('#draft-field-' + tax.id)
+          await taxRow.locator('.field-summary').click()
+          const input = taxRow.getByLabel('Название поля', { exact: true })
           assert.equal(await input.count(), 1)
           assert.equal(await input.inputValue(), tax.label)
           await input.fill('')
@@ -61,6 +63,7 @@ export async function exerciseSchemaPreview(port: number, call: Call, campaign: 
           assert.equal(await rows.count(), items.length)
         }
         const row = rows.nth(index)
+        await row.locator('.field-summary').click()
         assert.ok(await row.getByLabel('Название поля').inputValue() === original.label)
         page.once('dialog', (dialog: any) => dialog.message().startsWith('Удалить поле из черновика?')
           ? dialog.accept() : dialog.dismiss())
@@ -73,10 +76,10 @@ export async function exerciseSchemaPreview(port: number, call: Call, campaign: 
         await created.locator('.field-options select').selectOption('culture')
       }
 
-      await preview.locator('summary').filter({ hasText: 'Проверить на разговоре' }).click()
+      await preview.locator('summary').filter({ hasText: 'Пример разбора' }).click()
       const [response] = await Promise.all([
         page.waitForResponse((res: any) => res.url() === endpoint && res.request().method() === 'POST'),
-        preview.getByRole('button', { name: 'Проверить', exact: true }).click()
+        preview.getByRole('button', { name: 'Показать результат', exact: true }).click()
       ])
       assert.equal(response.status(), 200)
       const submitted: Pick<Config, 'fields' | 'stages' | 'rules'> = response.request().postDataJSON()

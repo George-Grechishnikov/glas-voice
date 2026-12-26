@@ -40,6 +40,8 @@ export async function exerciseBoard(port:number,p:Contact,ended:string,c:Campaig
       await page.locator('dialog').waitFor({state:'detached'})
       return row
     }
+    await page.getByRole('button',{name:'По этапам',exact:true}).click()
+    await page.getByRole('button',{name:/Показать пустые/}).click()
     await lane('offer').locator('article').waitFor()
     assert.ok((await card.innerText()).includes('Вне рабочего окна'))
     const second=await page.context().newPage()

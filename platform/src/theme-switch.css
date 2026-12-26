@@ -1,0 +1,84 @@
+.theme-switch {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  min-height:46px;
+  flex:none;
+  margin-top:auto;
+  padding:0 12px;
+  gap:6px;
+  font-size:13px;
+  font-weight:500;
+  color:var(--ink);
+  border-radius:12px;
+}
+.theme-switch + .rail-foot { margin-top:8px; padding-top:8px; border-top:1px solid var(--rule) }
+.theme-switch span:last-child { order:-1 }
+.theme-sky {
+  display:block;
+  width:58px;
+  border-radius:26px;
+  background:linear-gradient(150deg,#ff975d 0%,#ffd591 50%,#fff1d5);
+  box-shadow:inset 0 0 0 1px #854a1424,0 1px 2px #33220011;
+  overflow:hidden;
+  transition:transform .22s ease;
+}
+.theme-sky svg { display:block; width:100%; height:auto }
+.sky-orb { fill:#fff9e4; filter:drop-shadow(0 1px 2px #aa541f66) }
+.sky-back { fill:#f09b51 }
+.sky-front { fill:#d16a36 }
+.sky-stars, .sky-shadow { opacity:0 }
+.theme-switch[aria-checked=true] .theme-sky {
+  background:linear-gradient(160deg,#182550,#535998 68%,#8c7bc9);
+  box-shadow:0 0 0 1px #899de44d,0 2px 9px #0e10186b;
+}
+.theme-switch[aria-checked=true] .sky-orb { transform:translateX(32px); fill:#fffaf1; filter:drop-shadow(0 0 3px #ebe4ff77) }
+.theme-switch[aria-checked=true] .sky-back { fill:#7976c4 }
+.theme-switch[aria-checked=true] .sky-front { fill:#34396f }
+.theme-switch[aria-checked=true] .sky-stars { opacity:1 }
+.theme-switch[aria-checked=true] .sky-shadow { opacity:.65; fill:#c8c9e9 }
+.theme-setting { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:10px; font-weight:550 }
+.theme-setting select { width:auto; max-width:100%; font-weight:450 }
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .theme-switch:hover .theme-sky { transform:scale(1.06) }
+  .theme-switch:active .theme-sky { transform:scale(.95) }
+}
+@media (min-width:801px) and (max-width:1030px) {
+  .theme-switch { padding-inline:8px; font-size:12px }
+  .theme-sky { width:51px }
+}
+@media (max-width:800px) {
+  .app-rail:has(.theme-switch) { column-gap:clamp(8px,2.5vw,18px) }
+  .app-rail .brand { flex:none }
+  .app-rail .current-campaign { margin-left:auto }
+  .theme-switch { margin:0; padding:0; justify-content:center }
+  .theme-switch span:last-child { display:none }
+  .theme-sky { width:54px }
+}
+@media (max-width:365px) {
+  .theme-sky { width:47px }
+  .app-rail .brand:has(.server-mark) { position:relative; margin-top:-10px }
+  .app-rail .brand .server-mark {
+    position:absolute;
+    top:calc(100% + 1px);
+    left:31px;
+    font-size:10px;
+    margin:0;
+    padding:2px 5px;
+  }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root.changing-theme * { transition:none }
+  :root.changing-theme::view-transition-old(root),
+  :root.changing-theme::view-transition-new(root) { animation:none; mix-blend-mode:normal }
+  :root.changing-theme::view-transition-new(root) { animation:theme-circle .54s cubic-bezier(.26,.76,.3,1) both }
+  :root.changing-theme .sky-orb { animation:sky-rise .38s cubic-bezier(.24,.86,.32,1.2) both }
+}
+@keyframes theme-circle {
+  from { clip-path:circle(0 at var(--theme-origin)) }
+  to { clip-path:circle(var(--theme-radius) at var(--theme-origin)) }
+}
+@keyframes sky-rise {
+  from { translate:0 22px }
+  to { translate:0 0 }
+}

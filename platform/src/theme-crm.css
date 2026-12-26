@@ -1,0 +1,283 @@
+/* CRM surfaces. Shared controls use the application palette. */
+:root[data-theme="dark"] {
+  .fn-root, .fn-edit, .crm-formats {
+    --leaf: var(--green);
+    --guide: var(--muted);
+    --hair: var(--line);
+    --fn-line: var(--rule);
+    --fn-green: var(--green);
+    --fn-muted: var(--muted);
+    --crm-selected: #20352f;
+    --crm-edge: #396453;
+    --crm-tint: #1c2c29;
+  }
+  .fn-root:has(.crm-head) { --paper: #121419 }
+  .crm-heading .crm-help, .crm-nav button, .crm-nav b { color: var(--muted) }
+  .crm-heading .crm-help:hover, .crm-heading .crm-comp[aria-pressed=true],
+  .crm-nav button[aria-current] b { background: var(--green-soft); color: var(--green) }
+  .crm-nav button[aria-current], .crm-nav button:hover { color: var(--green) }
+  .crm-nav b { background: var(--soft) }
+  .crm-nav button:not([aria-current]) b[data-attention=true] { background: var(--amber-soft); color: var(--amber) }
+  .crm-formats strong, .fn-id strong, .fn-search input { color: var(--ink) }
+  .crm-formats button:hover, .fn-pencil:hover { background: var(--hover) }
+  .fn-search, .fn-root .fn-view select { background-color: var(--surface) }
+  .fn-root .fn-search input, .fn-root .fn-search input:focus {
+    color: var(--ink);
+    background: transparent;
+    box-shadow: none;
+  }
+  .fn-search:focus-within, .pos-wrap button:focus-visible, .fn-root .pos-pick input:focus-visible { outline-color: var(--green) }
+  .fn-root .fn-note, .fn-root .fn-lane-empty, .fn-status {
+    background: var(--soft);
+    border-color: var(--line);
+    color: var(--muted);
+  }
+  .fn-blank p, .fn-root .fn-short, .fn-root .fn-reason, .fn-pencil, .fn-root .fn-context .journal-link,
+  .manager-note { color: var(--muted) }
+  .fn-commands .fn-link, .fn-card .fn-link, .guide-test summary { color: var(--green) }
+  .fn-stop, .fn-err { background: var(--red-soft); color: var(--red) }
+  .fn-edit {
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line), 0 24px 72px #0007;
+  }
+  .fn-edit::backdrop { background: #05080cb8 }
+  .fn-clear input, .pos-pick input { accent-color: var(--green) }
+  .qp-form input[type=datetime-local] { background-color: var(--paper) }
+
+  /* Search, saved filters and custom columns. */
+  .fn-root .cf-tools {
+    --cf-ink: var(--ink);
+    --cf-green: var(--green);
+    --cf-pale: var(--green-soft);
+    --cf-border: var(--line);
+  }
+  .cf-tools .cf-toolbar .btn:is([data-active=true],[aria-expanded=true]) {
+    color: var(--green);
+    background: var(--green-soft);
+    border-color: var(--crm-edge);
+  }
+  .cf-tools .cf-toggle b { background: var(--green); color: var(--paper) }
+  .cf-tools .cf-pick label:has(:disabled), .cf-active > strong, .cf-products > button b { color: var(--muted) }
+  .cf-tools .cf-link, .cf-products > button, .cf-tools .cf-products .cf-price {
+    color: var(--ink);
+    background-color: var(--soft);
+  }
+  .cf-tools .cf-link:hover, .cf-products > button:hover, .cf-tools .cf-products .cf-price:hover {
+    color: var(--ink);
+    background-color: var(--hover);
+  }
+  .cf-tools .cf-panel [role=alert], .cf-presets [role=alert], .cf-tools .cf-warning { color: var(--red) }
+  .cf-tools .cf-active button:not(.cf-text):hover, .cf-presets-list button:hover:not(:disabled) { background: #25493e }
+  .cf-presets-list button[aria-label]:hover { background: var(--red-soft); color: var(--red) }
+  .cf-tools .cf-products button[aria-pressed=true], .cf-tools .cf-products select[data-active=true],
+  .cf-tools .cf-dates .cf-link[aria-pressed=true] {
+    background-color: var(--green-soft);
+    color: var(--green);
+    box-shadow: inset 0 0 0 1px var(--crm-edge);
+  }
+  .cf-products button[aria-pressed=true] b { color: inherit }
+  .cf-block-choices .blocks-edit:hover { color: var(--green); background: var(--green-soft) }
+
+  /* Keep the board lane colors subdued behind high-contrast cards. */
+  .fn-board, .fn-root .kb-board .fn-column[data-filled=true], .rv-list {
+    scrollbar-color: #47515f transparent;
+  }
+  .fn-root .fn-column, .fn-root .kb-board .fn-column[data-filled=true], .fn-board.unfilled .fn-column {
+    background: #171b22;
+  }
+  .fn-column h3 { color: var(--ink) }
+  .fn-column h3 b { background: var(--hover) }
+  .fn-root .kb-board .fn-column[data-outcome], .kb-picker[data-outcome] {
+    --tone: var(--muted);
+    --accent: #c1c9d6;
+    --tint: #1a1d24;
+    background: var(--tint);
+
+    &:is([data-outcome=accepted],[data-outcome=done]) {
+      --tone: var(--green);
+      --accent: var(--green);
+      --tint: #162923;
+    }
+    &[data-outcome=lots] {
+      --tone: var(--blue);
+      --accent: var(--blue);
+      --tint: #172439;
+    }
+    &:is([data-outcome=queued],[data-outcome=active]) {
+      --tone: #bba1f3;
+      --accent: #d2baff;
+      --tint: #252033;
+    }
+    &[data-outcome=callback] {
+      --tone: var(--amber);
+      --accent: var(--amber);
+      --tint: #2b231b;
+    }
+    &[data-outcome=blocked] {
+      --tone: var(--red);
+      --accent: var(--red);
+      --tint: #302027;
+    }
+  }
+  .fn-root .kb-board .fn-column[data-outcome] h3 b, .kb-picker[data-outcome] label b {
+    background: color-mix(in srgb, var(--tone) 12%, transparent);
+    color: var(--accent);
+  }
+  .fn-root .kb-board .fn-column[data-over=true] {
+    box-shadow: inset 0 0 0 2px var(--green);
+    background: var(--green-soft);
+  }
+  .fn-card, .fn-root .kb-card {
+    background: var(--raised);
+    border-color: var(--line);
+    color: var(--ink);
+    box-shadow: 0 2px 6px #05080d30;
+  }
+  .kb-card[data-focus=true], .kb-picker label:focus-within, .kb-links :is(button,a,summary):focus-visible,
+  .kb-top .kb-queue:focus-visible { outline-color: var(--green) }
+  .kb-top, .kb-top .kb-toggle, .kb-help, .kb-empty, .kb-person svg, .kb-meta, .kb-quote span,
+  .kb-quote .kb-plain-price[data-empty=true], .kb-card .kb-quote small, .kb-plan, .kb-stage, .kb-links a,
+  .kb-card .kb-empty-result, .fn-root .kb-card .kb-links .kb-talk,
+  .kb-card[data-archive=true] .kb-person .fn-id strong { color: var(--muted) }
+  .kb-top .kb-queue span, .kb-empty, .kb-card .kb-quote + .kb-quote, .kb-links, .fn-board.unfilled .fn-lane-empty {
+    border-color: var(--line);
+  }
+  .kb-top .kb-queue b, .kb-quote b, .kb-plan strong { color: var(--ink) }
+  .kb-plan strong, .kb-switch, .kb-lanes button { background: var(--soft) }
+  .kb-switch button, .kb-lanes button { color: var(--muted) }
+  .kb-switch [aria-pressed=true] { background: var(--hover); color: var(--ink); box-shadow: 0 1px 3px #0003 }
+  .kb-top .kb-pan button, .kb-actions button, .kb-picker:not([data-outcome]) :is(button,label), .kb-top .kb-queue {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .kb-picker:not([data-outcome]) { background: var(--paper) }
+  .kb-actions button:hover, .kb-picker button:hover, .kb-top .kb-pan button:not(:disabled):hover, .kb-top .kb-queue:hover {
+    background: var(--hover);
+    border-color: var(--crm-edge);
+  }
+  .kb-message, .kb-quote button, .kb-inspect, .kb-lanes button[data-outcome=accepted],
+  .kb-picker label b, .kb-plan[data-status=waiting] strong {
+    background: var(--green-soft);
+    color: var(--green);
+    border-color: var(--crm-edge);
+  }
+  .kb-lanes button[data-outcome=lots] { background: var(--blue-soft); color: var(--blue) }
+  .kb-card .kb-accepted, .kb-card .kb-quote[data-saved=true] :is(b,button), .kb-lots details summary,
+  .fn-root .kb-card .fn-link, .fn-root .kb-links .kb-inspect, .fn-root .kb-top :is(a,button):hover,
+  .kb-top .kb-queue span, .fn-root .kb-links a:hover { color: var(--green) }
+  .fn-root .kb-links .kb-inspect { background: transparent }
+  .kb-quote button[data-check=true] { background: var(--amber-soft); color: var(--amber) }
+  .kb-plan[data-status=blocked] strong { background: var(--red-soft); color: var(--red) }
+  .kb-plan[data-status=paused] time { color: var(--amber) }
+
+  /* Conversation inbox and the selected card. */
+  .rv-list, .rv-detail, .rv-row { background: var(--surface); color: var(--ink) }
+  .rv-row:hover, .rv-modes button:hover, .rv-turn button:not(:disabled):hover { background: var(--hover) }
+  .rv-modes button, .rv-turn, .rv-turn button, .rv-row > span, .rv-row > svg, .rv-row small,
+  .rv-row time, .rv-status span { color: var(--muted) }
+  .rv-row[aria-current] { background: var(--crm-selected) }
+  .rv-modes button[aria-pressed=true] { color: var(--green); background: var(--green-soft) }
+  .rv-outside { background: var(--amber-soft); color: var(--amber) }
+  .rv-outside button, .rv-row small[data-check=true] { color: var(--amber) }
+  .rv-status { color: var(--green) }
+  .rv-status[data-error=true] { color: var(--red) }
+  .fn-root .fn-inspect[aria-expanded=true], .fn-root .pos-review .fn-inspect:not([aria-expanded=true]),
+  .fn-root .pos-review .fn-pencil { color: var(--green); border-color: var(--crm-edge) }
+  .fn-root .pos-review:has(.fn-inspect[aria-expanded=true]) { border-color: var(--crm-edge) }
+  .fn-root .fn-inspect[aria-expanded=true], .fn-root .pos-review .fn-pencil:hover,
+  .fn-root .pos-review .pos-audio:not(.pos-history .pos-audio) { background: var(--green-soft); color: var(--green) }
+  .fn-root .pos-review .pos-audio:hover { background: var(--crm-selected); color: var(--green) }
+  .fn-root .pos-review .pos-tasks .pos-trace > svg { color: var(--green) }
+
+  /* Position table, attached excerpts and exceptions. */
+  .pos-wrap, .pos-review {
+    --warm: var(--amber);
+    --p-line: var(--rule);
+    --p-muted: var(--muted);
+  }
+  .pos-wrap thead th, .pos-table > thead > tr > th {
+    background: var(--soft);
+    color: #c6ced9;
+    box-shadow: 0 1px var(--line);
+  }
+  .pos-expand button, .pos-overview .pos-index, .pos-tasks .pos-source .fn-pencil { background: var(--soft) }
+  .pos-table .pos-overview .pos-expand button { background: transparent; color: var(--muted) }
+  .pos-table .pos-overview:is(:hover,.pos-selected) .pos-expand button,
+  .pos-overview .pos-expand button[aria-expanded=true] { background: var(--green-soft); color: var(--green) }
+  .pos-wrap .pos-value, .pos-table .pos-more strong, .pos-all > summary, .pos-all .pos-number,
+  .pos-tasks > h4, .pos-tasks .pos-indicator.pos-empty th { color: var(--ink) }
+  .pos-trace > svg, .pos-review .fn-tags, .pos-wrap .pos-value.pos-empty,
+  .pos-tasks .pos-indicator .pos-value.pos-empty, .pos-table .pos-overview .pos-value.pos-empty,
+  .pos-audio, .pos-table .pos-overview .pos-audio { color: var(--muted) }
+  .pos-why, .pos-number { border-color: var(--rule); color: var(--muted) }
+  .pos-value.pos-check::before, .pos-indicator.pos-check .pos-status span::before { background: var(--amber) }
+  .pos-table .pos-overview .pos-value.pos-check, .pos-unattached small { color: var(--amber) }
+  .pos-unattached, .pos-price-review, .pos-tasks > h4 > span, .fn-root .pos-review .pos-tasks > summary span {
+    color: var(--amber);
+    background: var(--amber-soft);
+  }
+  .pos-unattached p { color: var(--ink) }
+  .pos-unattached button { border-color: #58442d }
+  .pos-price-review:hover { background: #483621 }
+  .pos-accepted, .pos-table .pos-overview [data-role=price][data-amount=false] .pos-value.pos-saved,
+  .pos-wrap .pos-trace:hover .pos-value, .pos-wrap .pos-trace[aria-expanded=true] .pos-value,
+  .pos-wrap .pos-audio:hover, .pos-table .pos-overview .pos-audio:hover { color: var(--green) }
+  .pos-wrap .pos-overview.pos-selected, .pos-wrap .pos-more { background: var(--crm-tint) }
+  .pos-tasks h5, .fn-root .pos-review .pos-tasks h5, .pos-history {
+    background: var(--soft);
+    color: var(--ink);
+  }
+  .pos-table .pos-overview[data-continuation=true] > *, .pos-table .pos-overview:not(:first-child) {
+    border-color: var(--line);
+  }
+  .pos-table .pos-overview:not(.pos-selected)[data-continuation=true]:not(:hover) { background: var(--surface) }
+  .pos-overview:hover, .pos-indicator:hover, .pos-indicator.pos-selected, .pos-all > summary:hover,
+  .fn-root .pos-review .pos-tasks > summary:hover { background: var(--hover) }
+  .fn-root .pos-table .pos-overview[data-picked=true],
+  .fn-root .pos-table .pos-overview[data-picked=true] > :is(td,th) { background: var(--crm-selected) }
+
+  /* Compare pinned rows, including mobile paging. */
+  .crm-pick {
+    color: var(--ink);
+    background: var(--green-soft);
+    box-shadow: inset 0 0 0 1px var(--crm-edge), 0 3px 12px #0002;
+  }
+  .crm-pick .iconbtn { color: var(--green) }
+  .crm-pick .btn.primary { color: #0f211b; background: var(--green) }
+  .crm-pick .btn.primary:hover { background: #93e6c4 }
+  .compare-offers { --compare-line: var(--line); --compare-green: var(--green) }
+  .compare-caption, .compare-window th, .compare-window small, .compare-absent { color: var(--muted) }
+  .compare-window thead { background: var(--soft) }
+  .compare-window tr[data-price=true] { background: var(--crm-tint) }
+  .compare-window tbody tr:hover, .compare-heading button:hover { background: var(--hover) }
+  .compare-offers .compare-accepted { color: var(--green) }
+  .compare-offers .compare-check { color: var(--amber); background: var(--amber-soft) }
+  .compare-scroll { color: var(--ink) }
+
+  .offer-summary { --offer-border: var(--rule); --offer-muted: var(--muted); color: var(--ink) }
+  .offer-heading h4 { color: var(--ink) }
+  .offer-heading > span, .offer-crop > svg { color: var(--green) }
+  .offer-clip .offer-time { color: var(--green); background: var(--green-soft) }
+  .offer-clip:is(:hover,:focus-visible) .offer-time { color: var(--green); background: #25493e }
+  .offer-clip[data-check=true] .offer-time { color: var(--amber); background: var(--amber-soft) }
+  .offer-lot small { color: var(--amber) }
+  .offer-note > div { background: var(--soft) }
+  .offer-note button { background: var(--surface); color: var(--ink) }
+  .offer-note button:hover { border-color: var(--muted) }
+
+  .work-queue {
+    --wq-green: var(--green);
+    --wq-mint: var(--green-soft);
+    --wq-line: var(--rule);
+    background: var(--surface);
+  }
+  .wq-head button { color: var(--ink) }
+  .wq-head .wq-first { color: var(--green) }
+  .wq-groups button, .wq-task > svg, .wq-reason { color: var(--muted) }
+  .wq-groups button:is(:hover,[aria-pressed=true]) { color: var(--green); background: var(--green-soft) }
+  .wq-head button:hover, .wq-task:hover, .wq-hidden:hover { background: var(--hover) }
+  .wq-urgent { color: var(--amber); background: var(--amber-soft) }
+  .wq-list [data-kind=conflict] .wq-reason { color: var(--amber) }
+}

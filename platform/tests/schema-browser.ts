@@ -20,7 +20,9 @@ export async function exerciseSchemaPreview(port: number, call: Call, campaign: 
   })
   try {
     for (const [section, width] of [['fields', 1366], ['fields', 390], ['rules', 390]] as const) {
-      const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' })
+      const context = await browser.newContext({
+        viewport: { width, height: 900 }, serviceWorkers: 'block', colorScheme: 'light', reducedMotion: 'reduce'
+      })
       const errors: string[] = []
       let requests = 0
       await context.route('**/*', (route: any) => {
@@ -43,6 +45,15 @@ export async function exerciseSchemaPreview(port: number, call: Call, campaign: 
       await page.goto(base + '#campaigns/' + section)
       const preview = page.locator('details.schema-preview')
       await preview.waitFor()
+      const theme = page.getByRole('switch', { name: 'Тёмная тема' })
+      assert.equal(await theme.getAttribute('aria-checked'), 'false')
+      await theme.click()
+      await page.locator('html[data-theme=dark]').waitFor()
+      assert.equal(await page.locator('html.changing-theme').count(), 0)
+      await page.reload()
+      await preview.waitFor()
+      assert.equal(await theme.getAttribute('aria-checked'), 'true')
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark')
       if (section === 'fields') {
         // Recreate a field using the archived definition, without fabricating
         // a question or answer. All edits stay in this browser context.
@@ -103,6 +114,11 @@ export async function exerciseSchemaPreview(port: number, call: Call, campaign: 
         return rect.left >= -1 && rect.right <= innerWidth + 1 &&
           document.documentElement.scrollWidth <= innerWidth + 1
       }), 'Результат не помещается на экране при ширине ' + width)
+      // Recoloring a draft must preserve both the preview and unsaved edits.
+      await theme.click()
+      await page.locator('html[data-theme=light]').waitFor()
+      assert.ok(await output.isVisible())
+      assert.equal(requests, 1)
       // Changing the draft must hide any stale results without re-submission.
       if (section === 'fields') {
         await page.locator('.field-edit').last().getByRole('checkbox').click()

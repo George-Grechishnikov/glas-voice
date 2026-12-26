@@ -1,0 +1,124 @@
+:root[data-theme="dark"] {
+  color-scheme:dark;
+  --ink:#eff1f4;
+  --muted:#a9b1bd;
+  --paper:#121419;
+  --surface:#1c2027;
+  --soft:#242931;
+  --raised:#222730;
+  --hover:#2c323c;
+  --line:#373d47;
+  --rule:#30353f;
+  --dark:#f0f2f5;
+  --accent:#ff8457;
+  --orange:#ff8457;
+  --green:#72d8ae;
+  --green-soft:#19362e;
+  --amber:#f4be76;
+  --amber-soft:#372b1e;
+  --red:#ff9795;
+  --red-soft:#3e242a;
+  --blue:#91bcff;
+  --blue-soft:#1e304c;
+  background:var(--paper);
+  color:var(--ink);
+}
+:root[data-theme="dark"] body { background:var(--paper); color:var(--ink) }
+:root[data-theme="dark"] .app-rail { background:#16191f }
+:root[data-theme="dark"] :is(input:not([type=checkbox],[type=radio],[type=range]),textarea,select) {
+  color:var(--ink);
+  background-color:#15191f;
+  border-color:#424956;
+  box-shadow:none;
+}
+:root[data-theme="dark"] :is(input, textarea, select):focus { border-color:#e99471; box-shadow:0 0 0 3px #ff8c5520 }
+:root[data-theme="dark"] :is(input, textarea)::placeholder { color:#939cab }
+:root[data-theme="dark"] select {
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+}
+:root[data-theme="dark"] :is(.btn, .modal, .tabs .active, .panel) { background:var(--surface); color:var(--ink); border-color:var(--line) }
+:root[data-theme="dark"] .btn.primary { background:var(--dark); color:#121419; border-color:transparent }
+:root[data-theme="dark"] .tabs { background:#101318; color:var(--muted) }
+:root[data-theme="dark"] .tabs .active { background:var(--hover); color:var(--ink) }
+
+/* Shared controls and navigation, including native form widgets. */
+:root[data-theme="dark"] {
+  ::selection { background:#693b29; color:#fff7ef }
+  :focus-visible { outline-color:#ff9567 }
+  :is(a, button, summary):focus-visible { outline-color:#ff9567 }
+  :is(input[type=radio],input[type=checkbox],progress) { accent-color:var(--orange) }
+  :is(input:not([type=checkbox],[type=radio],[type=range]),textarea,select):hover { border-color:#656f80 }
+  :is(input:not([type=checkbox],[type=radio],[type=range]),textarea,select):focus { border-color:#ee966f }
+  :is(.btn, .iconbtn):not(:disabled):hover { color:var(--ink); background:var(--hover); border-color:#596473 }
+  .btn.primary:not(:disabled):hover { background:#fff; color:#14171b; border-color:transparent }
+  :is(.btn.call-btn, .round-call) { color:#1e1411; background:var(--orange); border-color:transparent }
+  :is(.btn.call-btn,.round-call):not(:disabled):hover { background:#ff9c76; color:#141414 }
+  .project-actions .stop-next { color:#15171c; background:var(--dark) }
+  :is(.notice, .hint, .workspace .analysis-notice) { background:var(--amber-soft); color:var(--amber) }
+  :is(.notice.error, .btn.danger, .iconbtn.remove:not(:disabled):hover) { color:var(--red); background:var(--red-soft); border-color:#6b383b }
+  .btn.danger:not(:disabled):hover { color:#ffb4ae; background:#54282c; border-color:#905051 }
+  .iconbtn, .tabs button, .draft-state, .undo, .campaign-parent, .back-to-list, .history-scope { color:var(--muted) }
+  .tabs button:is(.active,:hover) { color:var(--ink) }
+  .tabs button.active { background:var(--hover); box-shadow:inset 0 0 0 1px #ffffff09,0 1px 3px #08090d57 }
+  .empty { background:var(--surface); color:var(--muted); border-color:var(--line) }
+  .subcard { border-color:var(--line); background:var(--raised) }
+  .draft-dock, .toast { background:#222730f5; color:var(--ink); border:1px solid #424956; box-shadow:0 8px 32px #0006 }
+  .draft-dock .undo:hover { color:var(--ink); background:var(--hover) }
+  .draft-dock .btn.primary:not(:disabled):hover { background:var(--accent); border-color:var(--accent) }
+  .modal { box-shadow:0 20px 90px #0009,0 0 0 1px #ffffff17 }
+  .modal::backdrop { background:#030509ab }
+  .menu-items button span,.menu-items svg,.commands small,.simple-menu svg { color:var(--muted) }
+  .simple-menu button:hover { color:var(--accent) }
+  .commands button:is([aria-selected=true],:hover), .pick-list button:hover, kbd { background:var(--hover); color:var(--ink); border-color:var(--line) }
+  .brand { color:var(--ink) }
+  .app-rail .current-campaign { color:var(--ink); border-color:var(--line) }
+  .current-campaign svg, .app-tabs a, .rail-foot button { color:var(--muted) }
+  .app-rail .server-mark { background:var(--green-soft); color:var(--green) }
+  .app-tabs a:hover,.rail-foot button:hover,.app-rail .current-campaign:hover { background:var(--soft); color:var(--ink) }
+  .app-tabs a[aria-current] { background:var(--hover); box-shadow:inset 0 0 0 1px #ffffff0a; color:var(--ink) }
+  .app-tabs a[aria-current] svg { color:var(--orange) }
+  .workspace .campaign-parent:hover, .back-to-list:hover { color:var(--accent) }
+  .line-indicator .dot { background:var(--green) }
+  .line-indicator .dot.off { background:#808c9b }
+  .workspace .analysis-notice svg { color:var(--amber) }
+  @media(max-width:800px) {
+    .app-rail, .app-rail .current-campaign:hover { background:transparent }
+    .app-tabs { background:#181b21 }
+    .app-tabs a[aria-current] { box-shadow:none; color:var(--orange); background:none }
+  }
+}
+
+/* Campaign directory and overview. Keep the warm accent on the handset. */
+:root[data-theme="dark"] {
+  .current-project, .dir-card, .draft-overview { background:var(--surface); box-shadow:0 4px 18px #090c111e }
+  .current-project:not(.plain-project) {
+    background:radial-gradient(ellipse 55% 88% at 84% 22%,#3e2c2a 0%,transparent 85%),var(--surface);
+  }
+  .project-stats { background:transparent }
+  .project-stats span,.project-info p,.project-status,.context-more,
+  .recent-calls>div button,.recent-entry,.overview .recent-entry span:first-of-type { color:var(--muted) }
+  .context-more:hover { background:#ffffff10; color:var(--ink) }
+  .overview-links button { border-color:var(--line) }
+  .overview-links button:hover,.recent-calls button:hover,.recent-entry:hover b,.recent-entry:hover svg { color:var(--accent) }
+  .overview-links button:hover { border-color:var(--orange) }
+  .project-status i[data-mode=running],.dir-badge[data-status=live] i { background:var(--green) }
+  .project-status i[data-mode=paused],.dir-badge:is([data-status=paused],[data-status=draft]) i { background:var(--amber) }
+  .draft-heading span, .dir-actions .dir-review { color:var(--amber) }
+  .draft-progress svg,.draft-progress button,.overview-task>svg,.dir-summary button { color:var(--green) }
+  .draft-progress b,.dir-actions button:first-child { background:var(--hover); color:var(--ink) }
+  .draft-overview button.draft-next { border-color:var(--rule) }
+  .draft-next span,.draft-ready span,.overview .overview-task small,
+  .dir-star,.dir-badge,.dir-quick button,.dir-review .dir-reason { color:var(--muted); border-color:var(--line) }
+  .draft-next:hover strong,.draft-next:hover svg { color:var(--green) }
+  .overview .overview-task,.dir-quick button:is(:hover,[aria-pressed=true]),.dir-actions button.dir-resume {
+    color:var(--green); background:var(--green-soft); border-color:#295542;
+  }
+  .dir-actions .dir-review:not(:hover):not([data-urgent=true]) { color:var(--green) }
+  .overview .overview-task[data-urgent=true],.dir-actions .dir-review[data-urgent=true] {
+    color:var(--amber); background:var(--amber-soft); border-color:#614528;
+  }
+  .overview .overview-task[data-urgent=true] svg { color:var(--amber) }
+  .dir-stats button:is(:hover,:focus-visible) { background:var(--green-soft); box-shadow:0 0 0 5px var(--green-soft); color:var(--green) }
+  .dir-star:is(:hover,[aria-pressed=true]) { background:var(--amber-soft); color:var(--orange) }
+  .dir-card:focus-within { border-color:#577266 }
+}

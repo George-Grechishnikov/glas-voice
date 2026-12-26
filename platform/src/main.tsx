@@ -1,9 +1,10 @@
-import { StudioHeader, StudioOverview } from './Studio.tsx'
 import { preference, setPreference } from './preferences.ts'
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, CheckCircle2, ArrowRight, UploadCloud, AlertCircle, Radio, ChevronRight, ChevronLeft, X, Undo2, Save } from 'lucide-react'
 import { Switcher, targets, type Jump } from './Switcher.tsx'
+import { ThemeSwitch, ThemePreference } from './ThemeSwitch.tsx'
+import { StudioHeader, StudioOverview } from './Studio.tsx'
 import { WorkspaceGuide } from './WorkspaceGuide.tsx'
 import { workspaceHash, campaignFromHash } from './workspace-link.ts'
 import type { CampaignTarget } from './CampaignDirectory.tsx'
@@ -29,6 +30,10 @@ import './journal.css'
 import './main.css'
 import './workspace.css'
 import './crm-space.css'
+import './theme.css'
+import './theme-studio.css'
+import './theme-crm.css'
+import './theme-calls.css'
 
 const pages = [['campaigns', 'Кампании'], ['phone', 'Телефония'], ['results', 'CRM'], ['history', 'Журнал звонков']] as const
 type Page = typeof pages[number][0]
@@ -340,6 +345,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
           e.preventDefault(); close(); setFocusCall(0); navigate(key)
         }}><Icon size={20} /><span>{key === 'history' ? 'Журнал' : title}</span></a>
       })}</nav>
+      <ThemeSwitch/>
       <div className="rail-foot">
         <button className="line-indicator" onClick={() => navigate('phone')}><i className={'dot ' + (s.phone.registered && s.phone.online ? '' : 'off')} />{phoneText}</button>
         <button onClick={() => show('help')}><CircleHelp size={17} />Как работать</button>
@@ -441,7 +447,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
           <button onClick={() => { close(); navigate('campaigns', 'all') }}>Список кампаний <ChevronRight /></button>
           <button onClick={() => show('pick')}>Быстрый переход {mobile ? <ChevronRight /> : <kbd>⌘ K</kbd>}</button>
           <button onClick={() => duplicate(c.id)}>Создать копию <Plus /></button>
-          <button onClick={() => show('config')}>Настройки кампании <ChevronRight /></button>
+          <button onClick={() => show('config')}>Сводка кампании <ChevronRight /></button>
           <button onClick={versions}>История версий <span>{c.version ? 'Версия ' + c.version : 'Черновик'}</span></button>
         </div>
         <div className="menu-items">
@@ -449,6 +455,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
           {page === 'campaigns' && !editing && !compact && <button onClick={pauseMotion}>{paused ? 'Включить анимацию' : 'Приостановить анимацию'}</button>}
           <button onClick={() => show('help')}>Как работать <ArrowUpRight /></button>
         </div>
+        <ThemePreference/>
       </div>
     </Dialog>}
     {modal === 'config' && <StudioOverview campaign={c} draft={d} issues={problems}
@@ -502,6 +509,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
       onStarted={id => launchMode ? navigate('campaigns', 'overview') : openCall(id)}
     />}
     {modal === 'help' && <Dialog title={page === 'results' ? 'Как работать в CRM' : 'Как работать в Гласе'} onClose={close}>
+      <ThemePreference/>
       <WorkspaceGuide crm={page === 'results'} hasContacts={!!contacts.length}
         board={() => { close(); navigate('results') }} table={() => { close(); navigate('results','table') }}
         review={() => { close(); navigate('results','review') }} tasks={() => { close(); navigate('results','tasks') }}

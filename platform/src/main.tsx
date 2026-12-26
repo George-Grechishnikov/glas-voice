@@ -4,6 +4,8 @@ import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, History, Chec
 import { Switcher, targets, type Jump } from './Switcher.tsx'
 import { workspaceHash, campaignFromHash } from './workspace-link.ts'
 import type { CampaignTarget } from './CampaignDirectory.tsx'
+import { publicationIssues } from './campaign-review.ts'
+import { Changes, PublicationChecks, VersionHistory } from './CampaignReview.tsx'
 import { CampaignWizard, type Creation } from './CampaignWizard.tsx'
 import { Overview } from './Overview.tsx'
 import { CallLaunchDialog } from './CallLaunchDialog.tsx'
@@ -118,6 +120,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     publishing.edits !== edits || !!edits && revision !== c.updated
   const d = edits ?? c.draft
   const dirty = !!edits || c.dirty
+  const problems = modal === 'publish' ? publicationIssues(d) : []
   const calls = s.calls.filter(a => a.campaignId === c.id)
   const contacts = s.contacts.filter(a => a.campaignId === c.id)
   const active = s.calls.find(a => a.id === s.active)
@@ -181,7 +184,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     try { await fn() } catch (e) { warn(err(e)) } finally { working(false) }
   }
   async function save(publish: boolean) {
-    if (publish && stalePublish) return
+    if (publish && (stalePublish || problems.length)) return
     await busyAction(async () => {
       const submitted = edits
       // Keep old drafts editable without assigning a replacement voice.
@@ -422,16 +425,22 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     </Dialog>}
     {modal === 'new' && <CampaignWizard campaigns={s.campaigns} source={copyId}
       busy={busy} info={info} create={create} close={close} />}
-    {modal === 'history' && <Dialog title="История версий" onClose={close}>
-      <p className="muted">Восстановление переносит настройки в редактор. Действующая версия останется прежней до публикации.</p>
-      {busy ? <Spin /> : !versionList.length ? <div className="empty">Опубликованных версий пока нет</div> : <div className="pick-list">{versionList.map(v => <button key={v.number} onClick={() => { if (!edits || confirm('Заменить изменения в редакторе?')) void busyAction(async () => { change(await api('campaigns/' + c.id + '/versions/' + v.number)); close(); jump('script') }) }}><History size={18} /><span><b>Версия {v.number}{v.number === c.version ? ' · действующая' : ''}</b><small>{pretty(v.published)}</small></span><small>В редактор</small><ChevronRight size={16} /></button>)}</div>}{info}</Dialog>}
-    {modal === 'publish' && <Dialog title="Опубликовать изменения?" onClose={close} locked={busy}>
+    {modal === 'history' && <VersionHistory key={c.id} versions={versionList} campaign={c} draft={d} busy={busy}
+      close={close} info={info} restore={config => {
+        if (edits && !confirm('Заменить несохранённые изменения в редакторе?')) return
+        change(config); jump('script')
+      }} />}
+    {modal === 'publish' && <Dialog title={problems.length ? "Проверка черновика" : "Опубликовать изменения?"} onClose={close} locked={busy}>
+      {problems.length ? <PublicationChecks issues={problems} jump={jump}/> : <>
       <p>Следующие звонки будут использовать версию {c.version + 1}. Текущие разговоры сохранят прежние настройки. Автоповторы прошлой версии встанут на паузу.</p>
       {draftHint && <p className="muted">{draftHint}</p>}
-      <div className="subcard stack"><b>{d.name}</b><span>Полей — {d.fields.length} · Этапов — {d.stages.length} · Правил — {d.rules.length}</span><span>Справочников — {d.knowledge.length} · Включённых API — {d.tools.filter(t => t.enabled).length}</span></div>{info}
+      <div className="subcard stack"><b>{d.name}</b><span>Полей — {d.fields.length} · Этапов — {d.stages.length} · Правил — {d.rules.length}</span><span>Справочников — {d.knowledge.length} · Включённых API — {d.tools.filter(t => t.enabled).length}</span></div>
+      {c.version > 0 && <Changes before={c.config} after={d}/>}
+      </>}{info}
       {stalePublish && <p role="alert">Настройки изменились. Закройте окно и проверьте актуальный черновик перед публикацией.</p>}
       <div className="end"><button className="btn" onClick={close} disabled={busy}>Отмена</button>
-        {hasDraftVoice ? <button className="btn primary" disabled={busy || stalePublish} onClick={() => save(true)}>{busy ? <Spin /> : <UploadCloud />}Опубликовать</button> :
+        {problems.length ? <button className="btn primary" onClick={() => jump(problems[0].area)}>Исправить</button>
+          : hasDraftVoice ? <button className="btn primary" disabled={busy || stalePublish} onClick={() => save(true)}>{busy ? <Spin /> : <UploadCloud />}Опубликовать</button> :
           <button className="btn primary" onClick={() => jump('phone')}>Выбрать голос</button>}</div></Dialog>}
     {modal === 'resume' && !t2 && <Dialog title="Возобновить перезвоны?" onClose={close} locked={busy}>
       <p>Кампания «{c.config.name}» снова сможет звонить на внутреннюю SIP-линию по ранее разрешённому расписанию. Расходы API возобновятся при звонке. Внешние номера отключены.</p>

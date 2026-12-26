@@ -29,6 +29,7 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
   const [basis, setBasis] = useState(source ?? campaigns[0]?.id)
   const [draft, setDraft] = useState(false)
   const [input, setInput] = useState<Creation>()
+  const [previous, keep] = useState<Creation>()
   const [summary, setSummary] = useState('')
   const [counts, setCounts] = useState({ tools: 0, docs: 0 })
   const [name, rename] = useState('')
@@ -47,8 +48,14 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
   const config = usePublished ? from?.config : from?.draft
   const taken = new Set(campaigns.flatMap(c => [normalize(c.config.name), normalize(c.draft.name)]))
   const invalid = !!name.trim() && taken.has(normalize(name))
-  const format = (f: number, s: number, r: number) => [f + ' полей', s + ' этапов', r + ' правил'].join(' · ')
+  const format = (f: number, s: number, r: number) => ['Полей ' + f, 'Этапов ' + s, 'Правил ' + r].join(' · ')
   function next() {
+    if (previous && previous.template === selected &&
+      (selected !== 'copy' || previous.copyFrom === basis && previous.sourceUpdated === from?.updated &&
+        previous.sourceVersion === (usePublished ? from?.version : undefined))) {
+      setInput(previous)
+      return
+    }
     if (selected === 'copy' && from && config) {
       setInput({ name, template: selected, manager: config.manager, goal: config.goal, copyFrom: from.id,
         sourceVersion: usePublished ? from.version : undefined, sourceUpdated: from.updated,
@@ -63,9 +70,9 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
       setSummary(preset.name)
     }
   }
-  const back = () => setInput(undefined)
+  const back = () => { keep(input); setInput(undefined) }
   const closeDraft = () => {
-    if (!name.trim() && !input || confirm('Закрыть окно? Кампания ещё не создана.')) close()
+    if ((!name.trim() && !input && !previous) || confirm('Закрыть окно? Кампания ещё не создана.')) close()
   }
   return <Dialog title="Новая кампания" onClose={closeDraft} locked={busy}>
     <div className="campaign-wizard">

@@ -21,7 +21,7 @@ export function copyTestServer(target: string) {
   const root = resolve(target, '..')
   copySources(join(project, 'server'), join(target, 'server'))
   copySources(join(project, 'language'), join(target, 'language'))
-  for (const file of ['package.json', 'shared.ts', 'field-roles.ts', 'field-rules.ts', 'voice-statistics.ts',
+  for (const file of ['package.json', 'shared.ts', 'work-plan.ts', 'contact-state.ts', 'field-roles.ts', 'field-rules.ts', 'voice-statistics.ts',
     'server/procurement.json', 'server/procurement-style.json', 'server/giga-style.json']) {
     copyFileSync(join(project, file), join(target, file))
   }

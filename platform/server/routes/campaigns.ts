@@ -1,10 +1,11 @@
 import { createDraft, creationInput, templateCatalog } from '../campaign-creation.ts'
 import { z } from 'zod'
-import { pool, one, write, put, version, snapshot } from '../store.ts'
+import { pool, one, write, put, version, snapshot, readState } from '../store.ts'
 import { ensure, ensureVoice, Problem, validate, knowledgeSchema } from '../domain.ts'
 import { voiceStatus } from '../telephony.ts'
 import { searchKB, validateTools } from '../tools.ts'
 import { type Config } from '../../shared.ts'
+import { blockedNumbers, workPlan } from '../../work-plan.ts'
 import { ident } from './http.ts'
 import type { FastifyInstance } from 'fastify'
 
@@ -14,6 +15,26 @@ function safeTools(c: Config) {
 }
 
 export function registerCampaigns(app: FastifyInstance) {
+  app.get('/api/campaigns/:id/work-plan', async req => {
+    const { id } = ident.parse(req.params)
+    // Compute the global stop list and this campaign's plan from one committed
+    // snapshot. No queue mutation, line probe or external request on reads.
+    const state = await readState()
+    const campaign = state.campaigns.find(c => c.id === id)
+    ensure(campaign, 'Кампания не найдена', 404)
+    const bans = blockedNumbers(state.contacts, state.calls)
+    const contacts = state.contacts.filter(c => c.campaignId === id)
+    const calls = state.calls.filter(c => c.campaignId === id)
+    const now = Date.now()
+    // Do not spread internal objects into this automation contract. The reason
+    // is a plan label, never a transcript, CRM note or raw conversation result.
+    const items = workPlan(campaign, contacts, calls, bans, now).map(item => ({
+      id: item.id, kind: item.kind, owner: item.owner, contactId: item.contactId,
+      callId: item.callId, dueAt: item.dueAt, reason: item.reason, priority: item.priority
+    }))
+    return { schemaVersion: 1, campaignId: id, version: campaign.version, generatedAt: new Date(now).toISOString(), items }
+  })
+
   app.get('/api/campaigns/:id/versions', async req => {
     const { id } = ident.parse(req.params)
     return (await pool.query('select number,published from versions where campaign=$1 order by number desc', [id])).rows

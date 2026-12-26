@@ -40,6 +40,7 @@ const files = ['platform/src', 'platform/language', 'platform/server', 'sip-lab/
   .flatMap(folder => readdirSync(join(root, folder), { recursive: true, encoding: 'utf8' })
     .filter(name => /(?<!\.test)\.tsx?$/.test(name))
     .map(name => join(root, folder, name)))
+files.push(join(root, 'platform/work-plan.ts'), join(root, 'platform/contact-state.ts'))
 files.push(join(root, 'platform/field-roles.ts'), join(root, 'platform/field-rules.ts'), join(root, 'platform/shared.ts'), join(root, 'platform/voice-statistics.ts'))
 
 const graph = new Map(files.map(file => [label(file), dependencies(file).map(specifier =>

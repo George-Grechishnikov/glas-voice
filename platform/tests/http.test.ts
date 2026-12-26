@@ -59,7 +59,7 @@ async function freePort(){
 function client(port:number,live:()=>void){
   return async function api<T>(path:string,body?:unknown,expected=200):Promise<T>{
     assert.notEqual(port,4343)
-    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|campaigns|campaign-templates|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/(?:plan|note)|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
+    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|campaigns|campaign-templates|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/(?:plan|note)|campaigns\/[\w-]+\/(?:save|pause|work-plan|versions(?:\/\d+)?))$/)
     live()
     const result=await new Promise<{status?:number,body:string}>((ok,fail)=>{
       const req=request({
@@ -80,6 +80,29 @@ function client(port:number,live:()=>void){
   }
 }
 type Client=ReturnType<typeof client>
+
+async function readPlan(api: Client, campaign: Campaign) {
+  type Plan = {
+    schemaVersion: number, campaignId: string, version: number, generatedAt: string,
+    items: Record<string, unknown>[]
+  }
+  const plan = await api<Plan>('/api/campaigns/' + campaign.id + '/work-plan')
+  assert.deepEqual(Object.keys(plan).sort(), ['campaignId', 'generatedAt', 'items', 'schemaVersion', 'version'])
+  assert.equal(plan.schemaVersion, 1)
+  assert.equal(plan.campaignId, campaign.id)
+  assert.equal(plan.version, campaign.version)
+  assert.equal(new Date(plan.generatedAt).toISOString(), plan.generatedAt)
+  assert.ok(Array.isArray(plan.items))
+  const allowed = new Set(['id', 'kind', 'owner', 'contactId', 'callId', 'dueAt', 'reason', 'priority'])
+  for (const item of plan.items) {
+    assert.ok(Object.keys(item).every(key => allowed.has(key)))
+    assert.ok(['id', 'kind', 'reason'].every(key => typeof item[key] === 'string' && item[key].length > 0))
+    assert.ok(['manager', 'system', 'closed', 'pending'].includes(String(item.owner)))
+    assert.ok(Number.isFinite(item.priority))
+    if ('dueAt' in item) assert.ok(typeof item.dueAt === 'string' && Number.isFinite(Date.parse(item.dueAt)))
+  }
+  return plan
+}
 
 async function withServer(root:string,env:NodeJS.ProcessEnv,check:(api:Client,port:number)=>Promise<void>){
   const copy=join(root,'platform')
@@ -193,6 +216,13 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
       assert.equal(latency.current.p90Within1500,null)
       const c=await onlyCampaign(api)
       const route='/api/campaigns/'+c.id
+      await t.test('План работы · версия контракта, пустая кампания, неизвестный и ошибочный ID', async () => {
+        const plan = await readPlan(api, c)
+        assert.ok(plan.items.every(item => !('contactId' in item) && !('callId' in item)))
+        await api('/api/campaigns/' + id() + '/work-plan', undefined, 404)
+        await api(route + '_/work-plan', undefined, 400)
+        assert.deepEqual(await onlyCampaign(api), c)
+      })
       assert.deepEqual(c.config,originalConfig)
       assert.deepEqual(c.draft,c.config)
       assert.equal(c.dirty,false)
@@ -336,6 +366,15 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
         const draft={campaignId:campaign.id,fields,stages,rules}
         const checksum=()=>sql("SELECT md5(string_agg(doc::text,'|' ORDER BY doc::text)) FROM (SELECT doc FROM campaigns UNION ALL SELECT doc FROM calls UNION ALL SELECT doc FROM contacts UNION ALL SELECT doc FROM versions) archive")
         const beforePreview=checksum()
+        const plan = await readPlan(api, campaign)
+        assert.equal(Date.parse(plan.generatedAt), Date.parse(call.ended!))
+        assert.ok(plan.items.some(item => item.contactId === candidate.id))
+        assert.ok(plan.items.every(item => (!item.contactId || item.contactId === candidate.id) &&
+          (!item.callId || item.callId === call.id)))
+        const payload = JSON.stringify(plan)
+        const privateValues = [candidate.phone, candidate.company, ...call.transcript.map(line => line.text).filter(text => text.length > 24)]
+        assert.ok(privateValues.every(value => !value || !payload.includes(JSON.stringify(value).slice(1, -1))))
+        assert.equal(checksum(), beforePreview)
         await api(preview,{...draft,campaignId:call.id},409)
         await api(preview,{...draft,transcript:call.transcript},400)
         await api(preview,{...draft,fields:[]},400)
@@ -391,6 +430,8 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
         await api(note,{previous:final.managerNote ?? '',text:''},409)
         const stored = (await api<State>('/api/state')).contacts.find(c=>c.id===final.id)
         assert.deepEqual(stored,{...final,managerNote:text})
+        const plan = await readPlan(api, campaign)
+        assert.ok(!JSON.stringify(plan).includes(JSON.stringify(text).slice(1, -1)))
         await api(note,{previous:text,text:final.managerNote ?? ''})
         assert.deepEqual((await api<State>('/api/state')).contacts.find(c=>c.id===final.id),final)
         assert.equal(stageId(final),'offer')

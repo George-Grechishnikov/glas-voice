@@ -1,11 +1,9 @@
 import type {Campaign,Contact,PhoneStatus} from '../shared.ts'
 import {permitted} from './activity.ts'
 
-export function localTime(zone:string, time:number){
- const parts=new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(time)
- const p=Object.fromEntries(parts.map(part=>[part.type,part.value]))
- return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute
-}
+import {localTime,workingAt} from '../contact-state.ts'
+export {localTime,workingAt} from '../contact-state.ts'
+
 // Resolve a campaign wall time independently of the browser location. On a
 // daylight saving transition, never silently move a time or choose a fold.
 export function instant(zone:string,value:string){
@@ -21,11 +19,6 @@ export function instant(zone:string,value:string){
  const ms=[...candidates][0]
  if(ms<=Date.now())throw Error('Выберите время в будущем')
  return new Date(ms).toISOString()
-}
-
-export function workingAt(zone:string,start:string,end:string,at:number){
- const value=localTime(zone,at).slice(-5)
- return start>=end?value>=start||value<end:value>=start&&value<end
 }
 
 type PlanState={label:string,reason?:string,mode:'blocked'|'waiting'|'dialing'|'paused'|'idle'}

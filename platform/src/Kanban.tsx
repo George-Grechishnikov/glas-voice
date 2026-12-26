@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type DragEvent} from 'react'
-import {ArrowUpRight,CalendarClock,ChevronDown,ChevronLeft,ChevronRight,GripVertical,SquarePen,PhoneOff,ListOrdered} from 'lucide-react'
+import {ArrowUpRight,CalendarClock,ChevronDown,ChevronLeft,ChevronRight,GripVertical,Headphones,SquarePen,PhoneOff,ListOrdered} from 'lucide-react'
 import type {Campaign,Contact,PhoneStatus} from '../shared.ts'
 import {type Card,manualStage,stageId,needsReview} from './activity.ts'
 import {stepLabel} from './position-export.ts'
@@ -17,10 +17,17 @@ type Props={
  focusId?:string, searching:boolean
 }
 type Selection={p:Contact,move?:{to:string|null}}
+// Return to the same lane after checking a recording. A contact link
+// takes precedence over the lane previously selected for this campaign.
+const previousLane=new Map<string,string>()
 const laneKey=(id:string|null)=>id??''
 export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,refresh,focusId,searching}:Props){
  const {stages,phone:settings}=campaign.config
- const [filter,select]=useState<string>()
+ const [filter,setFilter]=useState<string|undefined>(()=>focusId?undefined:previousLane.get(campaign.id))
+ function select(id:string){
+   previousLane.set(campaign.id,id)
+   setFilter(id)
+ }
  const [hideEmpty,setHideEmpty]=useState(!contacts.length)
  const [edit,setEdit]=useState<Selection>()
  const [message,tell]=useState('')
@@ -41,11 +48,33 @@ export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,r
  const vacant=lanes.filter(l=>!l.group.length)
  const compact=hideEmpty&&!empty
  const displayed=compact?populated:lanes
- const choices=compact?populated:[...populated,...vacant]
+ const choices=compact||searching?populated:[...populated,...vacant]
  const focused=lanes.find(l=>l.group.some(k=>k.contact?.id===focusId&&focusId))
  const current=choices.find(l=>l.id===filter)??focused??choices[0]
  const shift=(by:number)=>select(choices[(choices.indexOf(current)+by+choices.length)%choices.length].id)
  const scheduled=contacts.filter(p=>p.scheduled&&!bans.has(p.phone))
+ const laneLayout=displayed.map(l=>l.group.length?'1':'0').join('')
+ const [edges,setEdges]=useState({left:false,right:false})
+ useEffect(()=>{
+   const root=board.current
+   if(!root)return
+   const measure=()=>{
+     const left=root.scrollLeft>1
+     const right=root.scrollLeft+root.clientWidth<root.scrollWidth-1
+     setEdges(prev=>prev.left===left&&prev.right===right?prev:{left,right})
+   }
+   const observer=new ResizeObserver(measure)
+   observer.observe(root)
+   root.addEventListener('scroll',measure)
+   measure()
+   return ()=>{observer.disconnect();root.removeEventListener('scroll',measure)}
+ },[empty,compact,searching,laneLayout])
+ function pan(by:number){
+   const root=board.current
+   if(!root)return
+   const left=Math.max(180,Math.floor(root.clientWidth*.7))*by
+   root.scrollBy({left,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+ }
  const armed=scheduled.filter(p=>queueState(campaign,p,false,phone).mode==='waiting')
  const first=populated[0]?.id
  useEffect(()=>{
@@ -100,6 +129,18 @@ export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,r
    const schema=c.call?.schema?.fields??campaign.config.fields
    const terms=r?offerSummary(r,schema):[]
    const names=r?.items.map(i=>positionTitle(i,schema)).filter(Boolean).join(', ')
+   const reviewDetails=review&&!blocked&&r?.action==='manager_review'&&r.reason
+   const quote=(it:typeof terms[number])=>{
+     const ms=it.price?.ms
+     const price=it.price?.provisional?'Сверить цену':it.price?.text
+     const call=c.call
+     return <div className="kb-quote" key={it.id}>
+       <span>{it.name}{it.weight&&!it.weight.provisional?' · '+it.weight.text:''}</span>
+       {price&&(call&&ms!=null?<button type="button" onClick={()=>openCall(call.id,ms)}
+         aria-label={'К цене · '+it.name+' · '+price} data-check={it.price?.provisional}><Headphones size={13}/>{price}</button>:<span>{price}</span>)}
+       {it.tax&&!it.tax.provisional&&<small>{it.tax.text}</small>}
+     </div>
+   }
    const action=blocked?'Набор запрещён':analysis?'Идёт анализ':active?'Идёт вызов':
     plan?.mode==='waiting'?(p?.retryJob?'Повтор':plan.label):review?'На проверку':stepLabel(c)
    return <article className="fn-card kb-card" key={c.key} data-focus={!!focusId&&p?.id===focusId}
@@ -119,30 +160,28 @@ export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,r
       {p&&<ManagerNote key={p.id} contact={p} refresh={refresh}/>}
       {!!r?.items.length&&<div className="kb-lots"><b>Позиций · {r.items.length}</b>
         {terms.length?<>
-          {terms.slice(0,3).map(it=><div className="kb-quote" key={it.id}>
-            <span>{it.name}{it.weight&&!it.weight.provisional?' · '+it.weight.text:''}</span>
-            {it.price&&<span data-check={it.price.provisional}>{it.price.provisional?'Сверить цену':it.price.text}</span>}
-          </div>)}
-          {terms.length>3&&<span>Ещё {terms.length-3}</span>}
+          {terms.slice(0,3).map(quote)}
+          {terms.length>3&&<details><summary>Ещё позиций · {terms.length-3}</summary>{terms.slice(3).map(quote)}</details>}
         </>:names&&<span>{names}</span>}
       </div>}
-      <div className="kb-plan" data-status={blocked?'blocked':plan?.mode}>
-       <strong>{blocked&&<PhoneOff size={13}/>}{action}</strong>
+      <div className="kb-plan" data-status={blocked?'blocked':plan?.mode} data-review={review&&!blocked&&!analysis&&!active}>
+       <div className="kb-state"><strong>{blocked&&<PhoneOff size={13}/>}{action}</strong></div>
        {analysis&&r&&<span>Показаны данные до анализа</span>}
        {manual&&<span>Этап выбрал менеджер</span>}
        {when&&!blocked&&<time dateTime={when}>{plan?.mode==='paused'?'План на паузе · ':''}{pretty(when,settings.timezone)}</time>}
        {plan?.reason&&<span>{plan.reason}</span>}
        {p&&!plan?.reason&&!when&&!blocked&&!active&&<span>{p?.status==='queued'?'Ожидает запуска':'Перезвон не назначен'}</span>}
        {review&&plan?.mode==='waiting'&&<span>Условия на проверке</span>}
-       {review&&!blocked&&r?.action==='manager_review'&&r.reason&&<details className="kb-why">
-         <summary>Что проверить</summary><p>{r.reason}</p>
+       {reviewDetails&&<details className="kb-why">
+         <summary>Что проверить <ChevronDown size={14}/></summary><p>{reviewDetails}</p>
        </details>}
        {request&&request!==when&&!blocked&&<span>Просьба · {pretty(request,settings.timezone)}</span>}
       </div>
       {writable&&<div className="kb-actions">
-        <button type="button" className="kb-schedule" onClick={()=>setEdit({p})}><CalendarClock size={15}/>{when?'Изменить время':'Назначить'}</button>
+        <button type="button" className="kb-schedule"
+         aria-label={(when?'Изменить время перезвона':'Назначить перезвон')+' · '+(c.company||c.phone)} onClick={()=>setEdit({p})}><CalendarClock size={15}/>{when?'Время':'Перезвон'}</button>
         <button type="button" className="kb-change" onClick={()=>setEdit({p,move:{to:stageId(p,r)}})}
-         aria-label={'Изменить этап · '+(c.company||c.phone)} title="Изменить этап"><SquarePen size={15}/></button>
+         aria-label={'Изменить этап · '+(c.company||c.phone)} title="Изменить этап"><SquarePen size={15}/>Этап</button>
       </div>}
       <div className="kb-links">
         {c.call&&<button className="fn-link" onClick={()=>openCall(c.call!.id,manual?undefined:r?.evidence?.stage?.ms)}>К разговору <ArrowUpRight size={13}/></button>}
@@ -156,20 +195,25 @@ export function Kanban({campaign,cards,contacts,phone,bans,openCall,editStages,r
      <a href="#phone/contacts"><ListOrdered size={16}/>Очередь <b>{contacts.length}</b>
        <span>К набору · {armed.length}</span><ArrowUpRight size={14}/></a>
      <div>
-       {!!vacant.length&&!empty&&<button type="button" className="kb-toggle" aria-pressed={hideEmpty}
+       {(edges.left||edges.right)&&!empty&&<div className="kb-pan">
+         <button type="button" aria-label="Прокрутить этапы влево" disabled={!edges.left} onClick={()=>pan(-1)}><ChevronLeft size={17}/></button>
+         <button type="button" aria-label="Прокрутить этапы вправо" disabled={!edges.right} onClick={()=>pan(1)}><ChevronRight size={17}/></button>
+       </div>}
+       {!!vacant.length&&!empty&&<button type="button" className="kb-toggle" data-searching={searching} aria-pressed={hideEmpty}
          onClick={()=>setHideEmpty(!hideEmpty)}>{hideEmpty?'Показать':'Скрыть'} пустые этапы · {vacant.length}</button>}
        <button className="journal-link" onClick={editStages}>Настроить этапы <ArrowUpRight size={15}/></button>
      </div>
    </div>
    {message&&<div className="kb-message" role="status">{message}</div>}
    {!empty&&current&&<div className="kb-picker">
-     <button aria-label="Предыдущий этап" onClick={()=>shift(-1)}><ChevronLeft size={17}/></button>
-     <label><select aria-label="Этап канбана" value={current.id} onChange={e=>select(e.target.value)}>
+     <button aria-label="Предыдущий этап" disabled={choices.length<2} onClick={()=>shift(-1)}><ChevronLeft size={17}/></button>
+     <label><span aria-hidden="true">{current.label}</span><b aria-hidden="true">{current.group.length}</b>
+       <select aria-label="Этап канбана" value={current.id} onChange={e=>select(e.target.value)}>
        {choices.map(l=><option key={l.id} value={l.id}>{l.label} · {l.group.length}</option>)}
      </select><ChevronDown size={16}/></label>
-     <button aria-label="Следующий этап" onClick={()=>shift(1)}><ChevronRight size={17}/></button>
+     <button aria-label="Следующий этап" disabled={choices.length<2} onClick={()=>shift(1)}><ChevronRight size={17}/></button>
    </div>}
-   {empty&&<p className="kb-help">{searching?'По вашему запросу ничего не найдено.':!campaign.version?'Опубликуйте настройки кампании.':'После первого звонка здесь появится карточка контакта.'}</p>}
+   {empty&&<p className="kb-help" role="status">{searching?'По вашему запросу ничего не найдено.':!campaign.version?'Опубликуйте настройки кампании.':'После первого звонка здесь появится карточка контакта.'}</p>}
    {(!searching||!empty)&&<div ref={board} className="fn-board kb-board" data-empty={empty}
      role="region" aria-label="Этапы воронки" tabIndex={0} style={{gridTemplateColumns:displayed.map(l=>l.group.length?'minmax(240px,1.35fr)':'minmax(156px,1fr)').join(' ')}}>
      {displayed.map(l=><section className="fn-column" key={l.id} data-stage={l.id} data-selected={current===l}

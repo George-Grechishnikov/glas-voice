@@ -23,6 +23,16 @@ function needsAttention(row: Indicator, item: Item | null, fields: Field[]) {
   return role === 'price' && !item.amount && !itemFact(item, fields, 'delivered_price')?.value
 }
 
+// Surface pricing discrepancies before descriptive fields. Preserve the
+// campaign's order among fields with the same priority.
+function priority(row: Indicator) {
+  if (row.basis) return 0
+  const role = row.field && fieldRole(row.field)
+  if (role === 'price' || role === 'delivered_price') return 0
+  if (role === 'vat' || role === 'delivered_vat') return 1
+  return role === 'volume' ? 2 : 3
+}
+
 // Show contact-wide issues only once. Editing and evidence remain tied to
 // the original item and version even when the campaign has since changed.
 export function ReviewFields({ card, result, schema, openCall, edit }: Props) {
@@ -31,22 +41,34 @@ export function ReviewFields({ card, result, schema, openCall, edit }: Props) {
     const scope = item ? 'item' : 'contact'
     const rows = indicators(card.originalResult ?? result, call, item, schema).filter(row => !row.field || row.field.scope === scope)
     if (!rows.length) return []
-    const issues = rows.filter(row => needsAttention(row, item, schema))
+    const issues = rows.filter(row => needsAttention(row, item, schema)).sort((a, b) => priority(a) - priority(b))
+    const missing = issues.filter(row => row.kind === 'empty' && !row.clips.length)
+    const disputed = issues.filter(row => row.kind !== 'empty' || row.clips.length)
     const ordinal = item && card.originalResult ? card.originalResult.items.indexOf(item) : index
-    const title = item ? positionTitle(item, schema) || 'Позиция ' + (ordinal + 1) : 'По контакту'
-    return [{ key: item?.itemId ?? 'contact', title, item, rows, issues }]
+    const name = item && positionTitle(item, schema)
+    const several = (card.originalResult ?? result).items.length > 1
+    const title = !item ? 'По контакту' : !name ? 'Позиция ' + (ordinal + 1) :
+      several ? name + ' · № ' + (ordinal + 1) : name
+    return [{ key: item?.itemId ?? 'contact', title, item, rows, disputed, missing }]
   })
-  const total = groups.reduce((count, g) => count + g.issues.length, 0)
   const actions = { card, openCall, edit }
+  function tasks(kind: 'disputed' | 'missing') {
+    const targeted = groups.filter(g => g[kind].length)
+    const total = targeted.reduce((sum, g) => sum + g[kind].length, 0)
+    if (!total) return null
+    const label = kind === 'disputed' ? 'Сверить по разговору' : 'Не хватает данных'
+    return <details className="pos-tasks" open={kind === 'disputed' || !groups.some(g => g.disputed.length)}>
+      <summary>{label} <span>{total}</span><ChevronDown size={16}/></summary>
+      {targeted.map(g => <section key={g.key}>
+        {groups.length > 1 && <h5>{g.title}</h5>}
+        <IndicatorList {...actions} item={g.item} rows={g[kind]} />
+      </section>)}
+    </details>
+  }
   return <div className="pos-wrap pos-work">
     <OfferSummary fields={schema} result={result} seek={call ? ms => openCall(call.id, ms) : undefined} />
-    {total > 0 && <div className="pos-tasks">
-      <h4>Нужно уточнить <span>{total}</span></h4>
-      {groups.filter(g => g.issues.length).map(g => <section key={g.key}>
-        {groups.length > 1 && <h5>{g.title}</h5>}
-        <IndicatorList {...actions} item={g.item} rows={g.issues} />
-      </section>)}
-    </div>}
+    {tasks('disputed')}
+    {tasks('missing')}
     {groups.length > 0 && <details className="pos-all">
       <summary>Все показатели и цитаты <ChevronDown size={16} /></summary>
       {groups.map(g => <section key={g.key}>

@@ -37,7 +37,7 @@
 .offer-blank {color:var(--offer-muted);font-weight:420;font-size:13px}
 .offer-crop {flex-wrap:wrap;gap:3px 11px;letter-spacing:-.025em}
 .offer-crop strong {font-weight:570}
-.offer-crop span {font-weight:450;color:var(--offer-muted)}
+.offer-crop>span {font-weight:450;color:var(--offer-muted)}
 .offer-clip {
   padding:0;
   flex-wrap:wrap;
@@ -53,7 +53,16 @@
 .offer-price {font-weight:600}
 .offer-price .offer-clip {font-weight:inherit;font-size:16px;letter-spacing:-.03em}
 .offer-time {gap:4px;color:var(--offer-muted);font-size:12px;letter-spacing:0;font-weight:440;white-space:nowrap}
-.offer-clip:hover .offer-time,.offer-clip:focus-visible .offer-time {color:#ae3d06}
+.offer-clip .offer-time {
+  background:#edf5ef;
+  color:#285e43;
+  border-radius:7px;
+  padding:5px 8px;
+  font-size:12px;
+  line-height:1.4;
+}
+.offer-clip:hover .offer-time,.offer-clip:focus-visible .offer-time {background:#d8ebdf;color:#145839}
+.offer-clip[data-check=true] .offer-time{background:#fff1e2;color:#814910}
 .offer-clip:focus-visible {outline-offset:3px;border-radius:4px}
 .offer-lot small {font-size:12px;font-weight:480;margin-left:6px;color:#924410;letter-spacing:0}
 .jr-finding .offer-grid,.jr-finding .offer-heading {padding-inline:0}
@@ -91,11 +100,13 @@
   .offer-head {display:none}
   .offer-lot {grid-template-columns: minmax(0,.96fr) minmax(0,1.04fr);gap:7px 12px;padding-block:12px;align-items:start}
   .offer-crop {grid-column:1/-1;font-size:16px}
-  .offer-crop span {font-size:14px}
+  .offer-crop>span {font-size:14px}
   .offer-label {display:block}
   .offer-clip {display:grid;align-content:start;gap:3px;min-height:44px;padding-top:1px}
   .offer-price .offer-clip {font-size:15px}
   .offer-clip>span {min-width:0;overflow-wrap:anywhere}
+  .offer-crop .offer-clip{display:flex;gap:7px}
+  .offer-time {width:fit-content}
 }
 @container (max-width:310px) {
   .offer-heading,.offer-grid,.offer-note {padding-inline:12px}

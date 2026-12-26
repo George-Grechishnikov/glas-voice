@@ -14,7 +14,7 @@ function Term({ value, label, seek }: { value: Reading, label: string, seek: Pro
   if (!seek || ms == null) return content
   const time = [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60].map(n => String(n).padStart(2, '0')).join(':')
   const action = [label, text, provisional && 'сверить', 'к записи', time].filter(Boolean).join(' · ')
-  return <button type="button" className="offer-clip" onClick={() => seek(ms)} aria-label={action} title={action}>
+  return <button type="button" className="offer-clip" data-check={provisional} onClick={() => seek(ms)} aria-label={action} title={action}>
     {content}<span className="offer-time"><Headphones size={13} />{time}</span>
   </button>
 }
@@ -48,7 +48,7 @@ function ManagerNote({ text }: { text: string }) {
 
 export function OfferSummary({ result, fields, seek }: Props) {
   const items = offerSummary(result, fields)
-  if (!items.some(it => it.price || it.tax)) return null
+  if (!items.some(it => it.price || it.tax || it.weight)) return null
   const accepted = items.filter(it => it.accepted).length
   const text = managerSummary(result, fields)
   return <section className="offer-summary" aria-label="Объём, цена и НДС">
@@ -62,7 +62,8 @@ export function OfferSummary({ result, fields, seek }: Props) {
     </div>
     {items.map(it => <div key={it.id} className="offer-grid offer-lot">
       <div className="offer-crop">
-        <strong>{it.name}</strong>{it.weight && <span>{it.weight.text}</span>}
+        <strong>{it.name}</strong>
+        {it.weight && <Term value={it.weight} label={it.name + ' · Объём'} seek={seek} />}
         {accepted > 0 && accepted < items.length && it.accepted &&
           <CircleCheck size={15} aria-label="Сохранено автоматически" />}
       </div>

@@ -379,6 +379,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           contacts={contacts}
           calls={calls}
           editStages={() => jump('rules')}
+          editFields={() => jump('fields')}
           openCall={openCall}
           refresh={refresh}
         />}
@@ -428,7 +429,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     {modal === 'history' && <VersionHistory key={c.id} versions={versionList} campaign={c} draft={d} busy={busy}
       close={close} info={info} restore={config => {
         if (edits && !confirm('Заменить несохранённые изменения в редакторе?')) return
-        change(config); jump('script')
+        change({ ...config, crmBlocks: config.crmBlocks }); jump('script')
       }} />}
     {modal === 'publish' && <Dialog title={problems.length ? "Проверка черновика" : "Опубликовать изменения?"} onClose={close} locked={busy}>
       {problems.length ? <PublicationChecks issues={problems} jump={jump}/> : <>

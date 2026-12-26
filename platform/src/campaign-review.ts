@@ -82,6 +82,8 @@ export function changes(before: Config, after: Config) {
     ].filter(Boolean).join(' · ')
     if (detail) result.push({ title: groups[key], detail })
   }
+  if (!equal(before.crmBlocks ?? [], after.crmBlocks ?? []))
+    result.push({ title: 'Блоки CRM', detail: after.crmBlocks?.map(b => b.title).join(' · ') || 'Удалены' })
   if (!equal(before.phone, after.phone)) result.push({ title: 'Настройки линии', detail: 'Изменены' })
   return result
 }

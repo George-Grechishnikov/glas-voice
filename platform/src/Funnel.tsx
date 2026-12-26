@@ -9,6 +9,7 @@ import {Positions,defaultColumns,positionLabel,type Edit} from './Positions.tsx'
 import {ReviewFields} from './ReviewFields.tsx'
 import {isPrice,unassigned as unassignedMentions} from './position-data.ts'
 import {fieldRole} from '../field-roles.ts'
+import {BlockSwitcher} from './CrmBlocks.tsx'
 import {CrmFilters} from './CrmFilters.tsx'
 import {callLabels as statusText,filterCards,filterCount,initialFilters,type Filters} from './crm-filters.ts'
 import {columnKey,tableFields} from './position-fields.ts'
@@ -17,7 +18,7 @@ type Props = {
   phoneStatus:PhoneStatus,bans:ReadonlySet<string>,focusId?:string,
   view:View,setView:(v:View)=>void,
   campaign:Campaign, contacts:Contact[], calls:Call[],
-  openCall:(id:string,ms?:number)=>void, refresh:()=>void,editStages:()=>void
+  openCall:(id:string,ms?:number)=>void, refresh:()=>void,editStages:()=>void,editFields?:()=>void
 }
 type View = 'board'|'table'|'review'|'refusals'
 
@@ -173,7 +174,7 @@ function Editor({edit,live,close,success,refresh,openCall}:{
   </dialog>
 }
 
-export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,contacts,calls,openCall,refresh,editStages}:Props){
+export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,contacts,calls,openCall,refresh,editStages,editFields}:Props){
   const [preferences,setPreferences]=useState(()=>!focusId&&views.get(campaign.id)||{filters:initialFilters,columns:undefined})
   const {filters,columns}=preferences
   function remember(next:typeof preferences){
@@ -250,6 +251,8 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
     {(all.length>0||blocked.length>0||searching)&&<CrmFilters value={filters} change={next=>remember({...preferences,filters:next})}
       campaign={campaign} fields={available} count={count} total={total}
       columns={view==='table'&&available.length?shown:undefined} setColumns={next=>remember({...preferences,columns:next})}/>}
+    {view==='table'&&<BlockSwitcher config={campaign.config} columns={picked??[]} edit={editFields}
+      setColumns={next=>remember({...preferences,columns:next})}/>}
     {view==='board'&&<Kanban campaign={campaign} cards={cards} contacts={contacts} phone={phoneStatus}
       editStages={editStages} openCall={openCall} refresh={refresh} bans={bans} focusId={focusId} searching={searching}/>}
     {view==='table' && <div className="panel fn-list">{visible.length>0&&

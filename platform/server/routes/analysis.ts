@@ -42,7 +42,7 @@ export function registerAnalysis(app: FastifyInstance, analyzing: ReviewJobs) {
     // Recordings can outlive a retired SIP voice. Reuse the call's clock
     // and delivery window. This endpoint neither synthesizes nor dials.
     const phone = { ...original.phone, voice: defaultVoice }
-    const config = validate({ ...original, phone, tools: [], knowledge: [], fields, stages, rules })
+    const config = validate({ ...original, crmBlocks: undefined, phone, tools: [], knowledge: [], fields, stages, rules })
     const schema = { fields: config.fields, stages: config.stages, timezone: config.phone.timezone }
     const draft = reviewAfterCall(config, { ...call, schema, tools: [], result: null, analysis: undefined })
     ensure(draft.analysis.status === 'completed', 'Локальный разбор не завершился.', 422)

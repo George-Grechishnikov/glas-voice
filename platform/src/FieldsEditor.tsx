@@ -6,6 +6,7 @@ import { changeFieldType, fieldWarnings } from './field-settings.ts'
 import { copyField, editorLimits, fieldIssue, fieldTypes, normalized, replaced, ruleIssue, swapped } from './editor-model.ts'
 import { EditorControls, focusEditor, type EditorProps } from './EditorControls.tsx'
 import { FieldSettings } from './FieldSettings.tsx'
+import { CrmBlocksEditor } from './CrmBlocks.tsx'
 import { FieldOptions } from './FieldOptions.tsx'
 import { uid } from './ui.tsx'
 
@@ -82,8 +83,11 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
   function remove(f: Field) {
     const count = linked(f).length
     const warning = count ? ' Связанные правила тоже будут удалены (' + count + ').' : ''
-    if (!confirm('Удалить поле из черновика?' + warning)) return
-    change({ fields: fields.filter(x => x.id !== f.id), rules: rules.filter(r => r.field !== f.id) })
+    const linkedBlocks = config.crmBlocks?.filter(b => b.fields.includes(f.id)) ?? []
+    const blocksWarning = linkedBlocks.length ? ' Поле исчезнет из блоков (' + linkedBlocks.length + '). Пустые блоки будут удалены.' : ''
+    if (!confirm('Удалить поле из черновика?' + warning + blocksWarning)) return
+    const crmBlocks = config.crmBlocks?.map(b => ({ ...b, fields: b.fields.filter(id => id !== f.id) })).filter(b => b.fields.length)
+    change({ crmBlocks, fields: fields.filter(x => x.id !== f.id), rules: rules.filter(r => r.field !== f.id) })
   }
 
   return <div className="stack fields-editor">
@@ -92,6 +96,7 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
       <button className="btn small" disabled={limit} onClick={() => append()}><Plus />Поле</button></div>
     {limit && <p className="hint">Достигнут лимит в {editorLimits.fields} полей на кампанию.</p>}
     {conflict && <p role="alert" className="editor-issue">{conflict}</p>}
+    <CrmBlocksEditor config={config} change={change} />
     <div className="fields-toolbar">
       <div className="tabs">{(['item', 'contact'] as const).map(x =>
         <button key={x} className={x === scope ? 'active' : ''} aria-pressed={x === scope} onClick={() => reset(x)}>

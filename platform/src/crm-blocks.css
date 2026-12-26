@@ -1,0 +1,17 @@
+.crm-blocks-editor{display:grid;gap:9px;min-width:0;grid-template-columns:minmax(0,1fr);padding-block:12px;border-block:1px solid var(--rule)}
+.crm-blocks-editor p,.crm-block-choices small,.crm-block-heading>span{font-size:13px;color:var(--muted)}
+.crm-block-heading,.crm-block-heading b,.crm-block-chips,.crm-block-chips button,.crm-block-choices label{display:flex;align-items:center;gap:8px}
+.crm-block-heading{justify-content:space-between;flex-wrap:wrap}
+.crm-block-heading b{font-weight:600;font-size:14px}
+.crm-block-heading button:only-child{margin-left:auto}
+.crm-block-chips{flex-wrap:wrap;gap:6px}
+.crm-block-chips button{border-radius:9px;background:white;min-height:35px;max-width:100%;border:1px solid var(--rule);font-size:13px;font-weight:530;padding:6px 12px;overflow-wrap:anywhere}
+.crm-block-chips .blocks-edit{border:0;background:none;color:#525852}
+.crm-block-chips button:hover,.crm-block-chips button[aria-pressed=true]{color:#15583d;background:#edf6f1;border-color:#bfd9cb}
+.crm-block-choices{max-height:36dvh;overflow:auto;overscroll-behavior:contain}
+.crm-block-choices label{cursor:pointer;min-height:41px;padding:6px;border-bottom:1px solid var(--rule)}
+.crm-block-choices label:hover{background:var(--paper)}
+.crm-block-choices small{margin-left:auto;white-space:nowrap}
+.crm-block-choices input[type=checkbox]{margin:0;accent-color:#196544}
+.crm-block-choices label span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:640px){.crm-block-chips button{min-height:39px}.crm-block-heading .btn{font-size:13px;padding:9px 12px}}

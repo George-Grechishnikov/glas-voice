@@ -59,7 +59,7 @@ async function freePort(){
 function client(port:number,live:()=>void){
   return async function api<T>(path:string,body?:unknown,expected=200):Promise<T>{
     assert.notEqual(port,4343)
-    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/(?:plan|note)|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
+    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|campaigns|campaign-templates|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/(?:plan|note)|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
     live()
     const result=await new Promise<{status?:number,body:string}>((ok,fail)=>{
       const req=request({
@@ -268,6 +268,28 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
     })
     assert.equal(sql('SELECT (SELECT count(*) FROM calls),(SELECT count(*) FROM contacts),(SELECT count(*) FROM requests),(SELECT count(*) FROM voice_tool_operations)'),'0|0|0|0')
     t.diagnostic('Состояние паузы проверено после двух перезапусков HTTP-сервера. Контактов, звонков, запросов на звонок и операций инструментов — 0.')
+    await t.test('Создание из опубликованной версии и хранение блоков CRM', async () => {
+      await withServer(root,env,async api=>{
+        const source=await onlyCampaign(api)
+        const presets=await api<{template:string,fields:number}[]>('/api/campaign-templates')
+        assert.equal(presets.find(p=>p.template==='agro')?.fields,originalConfig.fields.length)
+        const payload={template:'copy',copyFrom:source.id,name:source.config.name+' · копия',includeKnowledge:false}
+        await api('/api/campaigns',{...payload,sourceVersion:source.version+1},409)
+        const copy=await api<Campaign>('/api/campaigns',{...payload,sourceVersion:source.version})
+        assert.equal(copy.version,0)
+        assert.deepEqual(copy.draft.knowledge,[])
+        const block={id:id(),title:source.config.name,fields:copy.draft.fields.slice(0,2).map(f=>f.id).reverse()}
+        const route='/api/campaigns/'+copy.id
+        const saved=await api<Campaign>(route+'/save',{updated:copy.updated,publish:false,config:{...copy.draft,crmBlocks:[block]}})
+        assert.deepEqual(saved.draft.crmBlocks,[block])
+        await api(route+'/save',{updated:saved.updated,publish:true,config:saved.draft})
+        assert.deepEqual((await api<Config>(route+'/versions/1')).crmBlocks,[block])
+        const state=await api<State>('/api/state')
+        assert.equal(state.campaigns.length,2)
+        assert.deepEqual(state.campaigns.find(c=>c.id===source.id),source)
+        assert.deepEqual([state.contacts.length,state.calls.length,state.active],[0,0,null])
+      })
+    })
     if(process.env.GLAS_TEST_LOCAL_OFFERS==='1')await t.test('Изолированные HTTP и БД · канбан и очередь на разговоре с точным временем',async()=>{
       const res=await fetch('http://127.0.0.1:4343/api/state',{redirect:'error',signal:AbortSignal.timeout(6000)})
       assert.ok(res.ok)

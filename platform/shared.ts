@@ -51,7 +51,9 @@ export function voiceNotice(voice?:string,server=false){
  const intro=voice==='eva'?(server?'Для пробы на сервере':'Для локальной пробы')+' выбран голос '+voiceName(voice)+'. ':''
  return intro+'Робот скажет «Меня зовут '+spokenVoiceName(voice)+'». Образец голоса остаётся '+(server?'на сервере':'на Mac')+'. Перед набором номера OmniVoice прогревает модель. Это может занять около минуты.'
 }
+export type CrmBlock = { id: string, title: string, fields: string[] }
 export type Config={
+ crmBlocks?:CrmBlock[],
  name:string,manager:string,instructions:string,goal:string,fields:Field[],stages:Stage[],rules:Rule[],
  knowledge:Knowledge[],tools:RestTool[],phone:{adapter:'sip-lab',voice?:CampaignVoice,callerId:string,timezone:string,start:string,end:string,
  attempts:number,interval:number,evening:string}

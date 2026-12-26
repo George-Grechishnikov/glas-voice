@@ -80,6 +80,9 @@ function configSchema(publish:boolean) {
  const toolName=publish ? z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/) : z.string().max(64)
  return z.object({
   name:text(100),manager:text(150),goal:text(2000),instructions:text(12000),
+  crmBlocks:z.array(z.object({
+    id:ident,title:z.string().trim().min(1).max(80),fields:z.array(key).min(1).max(6)
+  })).max(20).optional(),
   fields:z.array(z.object({
    id:key,label:text(200),role:key.optional(),question:z.string().trim().max(160).optional(),type:z.enum(['text','number','date','datetime','boolean','enum']),
    options:z.array(text(200)).max(50).optional(),scope:z.enum(['item','contact']),required:z.boolean()
@@ -111,7 +114,15 @@ export function validate(data:unknown,publish=true):Config {
  const res=(publish?schema:draftSchema).safeParse(data)
  if(!res.success) throw new Problem('Проверьте заполнение полей. Ошибка в разделе '+res.error.issues[0].path.join(' → '))
  const c=res.data
- for(const list of [c.fields,c.stages,c.tools,c.rules,c.knowledge])ensure(new Set(list.map(x=>x.id)).size===list.length,'Повторяется идентификатор')
+ for(const list of [c.fields,c.stages,c.tools,c.rules,c.knowledge,c.crmBlocks??[]])ensure(new Set(list.map(x=>x.id)).size===list.length,'Повторяется идентификатор')
+ const blockNames=new Set(['основные'])
+ for(const block of c.crmBlocks??[]){
+  const title=block.title.normalize('NFKC').trim().toLowerCase().replaceAll('ё','е').replace(/\s+/gu,' ')
+  ensure(!blockNames.has(title),'Повторяется название блока CRM.')
+  blockNames.add(title)
+  ensure(new Set(block.fields).size===block.fields.length,'Поле повторяется в блоке CRM.')
+  ensure(block.fields.every(id=>c.fields.some(f=>f.id===id)),'В блоке CRM есть удалённое поле.')
+ }
  for(const f of [...c.fields,...c.stages])ensure(!Object.hasOwn(Object.prototype,f.id),'Зарезервированный идентификатор')
  try{Intl.DateTimeFormat('ru',{timeZone:c.phone.timezone})}catch{throw new Problem('Неизвестный часовой пояс')}
  ensure(c.phone.callerId==='robot','Доступен только подтверждённый Caller ID стенда')

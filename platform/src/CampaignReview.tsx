@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight, History } from 'lucide-react'
 import type { Campaign, Config } from '../shared.ts'
 import { api, Dialog, err, pretty, Spin } from './ui.tsx'
-import { changes, firstDifference, sections, type publicationIssues, type Area } from './campaign-review.ts'
+import { changes, changeDetails, firstDifference, sections, type publicationIssues, type Area } from './campaign-review.ts'
 import './campaign-review.css'
 
 export function PublicationChecks({ issues, jump }: {
@@ -38,8 +38,14 @@ function Difference({ detail, previous }: { detail: string, previous?: string })
 export function Changes({ before, after }: { before: Config, after: Config }) {
   const list = changes(before, after)
   if (!list.length) return <p className="muted">Настройки совпадают.</p>
+  const labels = changeDetails(before, after)
   return <dl className="changes">{list.map(({ title, detail, previous }) =>
-    <div key={title}><dt>{title}</dt><dd><Difference detail={detail} previous={previous}/></dd></div>)}</dl>
+    <div key={title}><dt>{title}</dt><dd>
+      {labels.has(title) ? <details>
+        <summary>{detail}</summary>
+        <ul>{labels.get(title)?.map((line, i) => <li key={i}>{line}</li>)}</ul>
+      </details> : <Difference detail={detail} previous={previous}/>}
+    </dd></div>)}</dl>
 }
 
 type Props = {

@@ -1,61 +1,61 @@
+import "./script-editor.css"
 import { useState, type ClipboardEvent } from 'react'
-import { ArrowRight, ChevronRight, FileText, Plus, Scissors, Undo2 } from 'lucide-react'
+import { ArrowRight, ChevronDown, ChevronRight, Combine, FileText, Plus, Redo2, Scissors, Search, Undo2 } from 'lucide-react'
 import { fieldRole } from '../field-roles.ts'
 import { editorLimits, replaced } from './editor-model.ts'
-import { insertBlock, moveBlock, parseBlocks, removeBlock, serializeBlocks, type ScriptBlock } from './script-blocks.ts'
+import { insertBlock, joinBlocks, moveBlock, parseBlocks, removeBlock, serializeBlocks, splitBlock, type ScriptBlock } from './script-blocks.ts'
+import { recordScript, startScript, stepScript, type ScriptHistory } from './script-history.ts'
 import { EditorControls, focusEditor, type EditorProps } from './EditorControls.tsx'
+import { ScriptSearch } from './ScriptSearch.tsx'
 import { uid } from './ui.tsx'
 
 const max = editorLimits.instructions
 const blockKey = (id: string) => 'script-block-' + id
+type Session = { session?: ScriptHistory, remember: (history: ScriptHistory) => void }
 
-function Instructions({ value, change }: { value: string, change: (text: string) => void }) {
+function Instructions({ value, change, session, remember }: Session & { value: string, change: (text: string) => void }) {
   const [plain, setPlain] = useState(false)
-  const [selected, select] = useState<string | null>('part-0')
+  const [search, setSearch] = useState(false)
   const [message, warn] = useState('')
-  const [draft, setDraft] = useState<{ blocks: ScriptBlock[], previous?: ScriptBlock[] }>()
-  // Keep ids and caret stable while typing, but honour an external version restore.
-  const local = draft && serializeBlocks(draft.blocks) === value ? draft : undefined
-  const blocks = local?.blocks ?? parseBlocks(value)
+  const history = session && serializeBlocks(session.current.blocks) === value ? session : startScript(value)
+  const { blocks, selected } = history.current
 
+  function select(id: string | null) {
+    remember({ ...history, current: { blocks, selected: id }, typing: undefined })
+  }
   function error(text: string) {
     warn(text)
     requestAnimationFrame(() => document.getElementById('script-alert')?.scrollIntoView({ block: 'nearest' }))
   }
-  function write(next: ScriptBlock[], focus?: string, previous?: ScriptBlock[]) {
-    const text = serializeBlocks(next)
+  function apply(next: ScriptHistory, focus = true) {
+    const text = serializeBlocks(next.current.blocks)
     if (text.length > max) {
       error('Для этого изменения нужно сократить текст на ' + (text.length - max) + ' знаков.')
       return
     }
     warn('')
-    setDraft({ blocks: next, previous })
+    remember(next)
     change(text)
-    if (focus) {
-      select(focus)
-      focusEditor(blockKey(focus))
-    }
+    if (focus && next.current.selected) focusEditor(plain ? 'full-script' : blockKey(next.current.selected))
+  }
+  function write(next: ScriptBlock[], id: string, typing?: string) {
+    apply(recordScript(history, { blocks: next, selected: id }, typing), !typing)
   }
   function insert(after: number, text = '') {
     const id = uid('part')
-    write(insertBlock(blocks, after, id, text), id, blocks)
+    write(insertBlock(blocks, after, id, text), id)
   }
   function split(index: number) {
-    const block = blocks[index]
-    const editor = document.getElementById(blockKey(block.id))?.querySelector('textarea')
-    const offset = editor?.selectionStart ?? 0
-    if (!editor || offset <= 0 || offset >= editor.value.length) {
-      error('Поставьте курсор в тексте перед началом нового блока.')
-      return
-    }
+    const editor = document.getElementById(blockKey(blocks[index].id))?.querySelector('textarea')
     const id = uid('part')
-    const next = replaced(blocks, block.id, { text: editor.value.slice(0, offset) })
-    write(insertBlock(next, index, id, editor.value.slice(offset)), id, blocks)
+    const next = splitBlock(blocks, index, editor?.selectionStart ?? 0, id)
+    if (next === blocks) return error('Поставьте курсор в тексте перед началом нового блока.')
+    write(next, id)
   }
   function remove(index: number) {
     if (blocks[index].text.trim() && !confirm('Удалить блок ' + (index + 1) + ' из сценария?')) return
     const next = removeBlock(blocks, index)
-    write(next, next[Math.min(index, next.length - 1)].id, blocks)
+    write(next, next[Math.min(index, next.length - 1)].id)
   }
   function checkPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const { selectionStart, selectionEnd } = event.currentTarget
@@ -67,8 +67,13 @@ function Instructions({ value, change }: { value: string, change: (text: string)
   function mode(raw: boolean) {
     if (plain === raw) return
     setPlain(raw)
-    if (!raw) select('part-0')
-    setDraft(undefined)
+    // A blank line entered inside a block is a real paragraph in the stored script.
+    const next = parseBlocks(value)
+    const index = Math.max(0, blocks.findIndex(b => b.id === selected))
+    const active = !raw && next.length !== blocks.length
+      ? { blocks: next, selected: next[Math.min(index, next.length - 1)].id }
+      : { blocks, selected: selected ?? blocks[0].id }
+    remember({ ...history, current: active, typing: undefined })
     warn('')
   }
   return <section className="instructions" aria-label="Инструкции для диалога">
@@ -77,10 +82,18 @@ function Instructions({ value, change }: { value: string, change: (text: string)
         <button type="button" className={plain ? '' : 'active'} aria-pressed={!plain} onClick={() => mode(false)}>Блоки</button>
         <button type="button" className={plain ? 'active' : ''} aria-pressed={plain} onClick={() => mode(true)}>Весь текст</button>
       </div>
-      <small>{value.length.toLocaleString('ru-RU')} / 12 000</small>
+      <div className="script-actions">
+        <button type="button" aria-label="Отменить" title="Отменить правку сценария" disabled={!history.past.length}
+          onClick={() => apply(stepScript(history, 'past'))}><Undo2 size={17}/></button>
+        <button type="button" aria-label="Повторить" title="Повторить правку сценария" disabled={!history.future.length}
+          onClick={() => apply(stepScript(history, 'future'))}><Redo2 size={17}/></button>
+        <button type="button" aria-label="Найти в сценарии" title="Найти в сценарии" id="find-script" aria-expanded={search}
+          onClick={() => setSearch(!search)}><Search size={17}/></button>
+      </div>
     </div>
-    <p className="editor-note">{plain ? 'Пустая строка разделяет блоки сценария.' :
-      'Каждый блок — отдельный шаг. Весь текст сохраняется по порядку.'}</p>
+    {search && <ScriptSearch key={String(plain)} blocks={plain ? [{ id: 'full-script', before: '', text: value }] : blocks}
+      show={hit => { if (!plain) select(hit.id) }}
+      close={() => { setSearch(false); document.getElementById('find-script')?.focus() }}/>}
     {!plain && blocks.length > 5 && <select aria-label="Перейти к блоку" value=""
       onChange={event => {
         select(event.target.value)
@@ -90,9 +103,12 @@ function Instructions({ value, change }: { value: string, change: (text: string)
       {blocks.map((b, i) => <option key={b.id} value={b.id}>{i + 1}. {b.text.trim().split('\n')[0].slice(0, 90) || 'Новый блок'}</option>)}
     </select>}
     {message && <p role="alert" id="script-alert" className="editor-issue">{message}</p>}
-    {plain ? <textarea id="voice-instructions" aria-label="Инструкции для диалога" rows={11} value={value}
-      maxLength={max} onPaste={checkPaste} placeholder="Как начать разговор, что уточнить и когда остановиться?"
-      onChange={e => { warn(''); change(e.target.value) }} /> :
+    {plain ? <div id="full-script">
+      <p className="editor-note">Пустая строка разделяет блоки сценария.</p>
+      <textarea id="voice-instructions" aria-label="Инструкции для диалога" rows={11} value={value}
+        maxLength={max} onPaste={checkPaste} placeholder="Как начать разговор, что уточнить и когда остановиться?"
+        onChange={e => write(parseBlocks(e.target.value), 'part-0', 'full')} />
+    </div> :
       blocks.map((block, i) => {
         const open = selected === block.id
         const title = block.text.trim().split(/\r?\n/u)[0]
@@ -103,11 +119,11 @@ function Instructions({ value, change }: { value: string, change: (text: string)
               if (!open) focusEditor(blockKey(block.id))
             }}>
               <span className="draft-index">{i + 1}</span>
-              <span title={title}>{open && title.length > 55 ? 'Текст блока' : title || 'Новый блок'}</span>
+              <span title={title}>{open && title.length > 55 ? 'Инструкция' : title || 'Новый блок'}</span>
               <ChevronRight size={16} />
             </button>
             <EditorControls kind="блок" index={i} count={blocks.length} last={blocks.length === 1}
-              move={step => write(moveBlock(blocks, i, i + step), block.id, blocks)}
+              move={step => write(moveBlock(blocks, i, i + step), block.id)}
               copy={() => insert(i, block.text)} remove={() => remove(i)} />
           </div>
           {open && <div className="script-block-body">
@@ -120,40 +136,52 @@ function Instructions({ value, change }: { value: string, change: (text: string)
               }}
               maxLength={max - value.length + block.text.length} value={block.text}
               placeholder="Что важно выяснить на этом шаге разговора?"
-              onChange={e => write(replaced(blocks, block.id, { text: e.target.value }))} />
+              onChange={e => write(replaced(blocks, block.id, { text: e.target.value }), block.id, block.id)} />
             <div className="block-links">
               <button type="button" onClick={() => split(i)} disabled={block.text.length < 2}><Scissors size={14} />Разделить у курсора</button>
-              <button type="button" onClick={() => insert(i)}><Plus size={14} />Вставить ниже</button>
+              {i < blocks.length - 1 && <>
+                <button type="button" onClick={() => write(joinBlocks(blocks, i), block.id)}><Combine size={14}/>Объединить со следующим</button>
+                <button type="button" onClick={() => insert(i)}><Plus size={14} />Вставить ниже</button>
+              </>}
             </div>
           </div>}
         </div>
       })}
-    {!plain && <div className="script-toolbar">
-      <button type="button" className="btn small" onClick={() => insert(blocks.length - 1)}><Plus />Добавить блок</button>
-      {local?.previous && <button type="button" className="draft-link" onClick={() => {
-        const previous = local.previous!
-        write(previous, previous.find(b => b.id === selected)?.id ?? previous[0].id)
-      }}><Undo2 size={15} />Отменить</button>}
-    </div>}
+    <div className="script-toolbar">
+      {!plain && <button type="button" className="btn small" onClick={() => insert(blocks.length - 1)}><Plus />Добавить блок</button>}
+      <small>{value.length.toLocaleString('ru-RU')} / {max.toLocaleString('ru-RU')}</small>
+    </div>
   </section>
 }
 
-export function ScriptEditor({ config: c, change, next }: EditorProps & { next: () => void }) {
+export function ScriptEditor({ config: c, change, next, ...session }: Session & EditorProps & { next: () => void }) {
   const standard = c.manager.includes('Агроцентр') || c.fields.some(f => fieldRole(f) === 'buyer_quote_request')
+  const [expanded, expand] = useState(() => !c.manager.trim() || !c.goal.trim() || !c.name.trim())
+  const missing = !c.manager.trim() || !c.goal.trim() || !c.name.trim()
   return <div className="stack script-pane">
     <div className="block-head"><h2>Сценарий разговора</h2></div>
-    <div className="form-grid">
-      <label className="field"><span>Название кампании</span>
-        <input value={c.name} maxLength={100} onChange={e => change({ name: e.target.value })} /></label>
-      <label className="field"><span>Роль менеджера</span>
-        <input value={c.manager} maxLength={150} onChange={e => change({ manager: e.target.value })} /></label>
-    </div>
-    <label className="field"><span>Цель звонка</span>
-      <textarea rows={2} maxLength={2000} value={c.goal} placeholder="Какой результат нужно получить?"
-        onChange={e => change({ goal: e.target.value })} /></label>
+    <section className="script-basics">
+      <button type="button" aria-expanded={expanded} aria-controls="script-info" onClick={() => expand(!expanded)}>
+        <span><b>{expanded ? 'Название, роль и цель' : c.manager.trim() || 'Укажите роль менеджера'}</b>
+          {!expanded && <small>{!c.name.trim() ? 'Укажите название кампании' : c.goal.trim() || 'Укажите цель звонка'}</small>}
+        </span>
+        <span>{expanded ? 'Свернуть' : missing ? 'Заполнить' : 'Изменить'}<ChevronDown size={16}/></span>
+      </button>
+      <div className="stack" id="script-info" hidden={!expanded}>
+        <div className="form-grid">
+          <label className="field"><span>Название кампании</span>
+            <input value={c.name} maxLength={100} onChange={e => change({ name: e.target.value })} /></label>
+          <label className="field"><span>Роль менеджера</span>
+            <input value={c.manager} maxLength={150} onChange={e => change({ manager: e.target.value })} /></label>
+        </div>
+        <label className="field"><span>Цель звонка</span>
+          <textarea rows={2} maxLength={2000} value={c.goal} placeholder="Какой результат нужно получить?"
+            onChange={e => change({ goal: e.target.value })} /></label>
+      </div>
+    </section>
     {standard && <div className="script-compatibility"><FileText size={16} />
       <p>Чтобы сохранить проверку адресата и подбор примеров стандартного сценария «Агроцентр», оставьте исходный текст и назначения основных полей.</p></div>}
-    <Instructions value={c.instructions} change={instructions => change({ instructions })} />
+    <Instructions {...session} value={c.instructions} change={instructions => change({ instructions })} />
     <div className="end"><button className="btn small" onClick={next}>Настроить поля <ArrowRight size={15} /></button></div>
   </div>
 }

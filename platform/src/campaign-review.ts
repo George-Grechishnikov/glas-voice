@@ -1,7 +1,8 @@
 import type { Config } from '../shared.ts'
 import { toolIssues } from './resource-model.ts'
 import { roleProblem } from '../field-roles.ts'
-import { fieldIssue, ruleIssue } from './editor-model.ts'
+import { actionLabel, conditionLabel } from './rule-routing.ts'
+import { fieldIssue, fieldTypes, ruleIssue } from './editor-model.ts'
 
 export const sections = {
   script: 'Сценарий', fields: 'Поля CRM', rules: 'Этапы и правила',
@@ -110,5 +111,51 @@ export function changes(before: Config, after: Config) {
   if (!equal(before.crmBlocks ?? [], after.crmBlocks ?? []))
     result.push({ title: 'Блоки CRM', detail: after.crmBlocks?.map(b => b.title).join(' · ') || 'Удалены' })
   if (!equal(before.phone, after.phone)) result.push({ title: 'Настройки линии', detail: 'Изменены' })
+  return result
+}
+
+// Details are deliberately projected from the draft. Documents, credentials,
+// tool arguments and URLs must not end up in the version comparison.
+export function changeDetails(before: Config, after: Config) {
+  const result = new Map<string, string[]>()
+  for (const key of Object.keys(groups) as Group[]) {
+    const old = new Map(before[key].map((row, index) => [row.id, { row, index }]))
+    const current = new Map(after[key].map((row, index) => [row.id, { row, index }]))
+    const describe = (c: Config, index: number) => {
+      if (key === 'rules') {
+        const rule = c.rules[index]
+        const field = c.fields.find(f => f.id === rule.field)
+        const stage = c.stages.find(s => s.id === rule.stageId)
+        return conditionLabel(field, rule) + ' → ' + [stage?.label, actionLabel(rule)].filter(Boolean).join(' · ')
+      }
+      if (key === 'fields') {
+        const f = c.fields[index]
+        return [f.label || 'Без названия', f.scope === 'item' ? 'Позиция' : 'Контакт',
+          fieldTypes[f.type], f.required ? 'Обязательное' : 'Необязательное'].join(' · ')
+      }
+      if (key === 'tools') {
+        const t = c.tools[index]
+        return (t.name || 'Без названия') + (t.enabled ? ' · Включён' : ' · Выключен')
+      }
+      return key === 'stages' ? c.stages[index].label || 'Без названия' : c.knowledge[index].name
+    }
+    const lines: string[] = []
+    for (const [id, { row, index }] of current) {
+      const was = old.get(id)
+      if (!was) lines.push('Добавлено · ' + describe(after, index))
+      else if (!equal(was.row, row)) {
+        const left = describe(before, was.index), right = describe(after, index)
+        lines.push('Изменено · ' + (left === right ? left : left + ' → ' + right))
+      }
+    }
+    for (const [id, { index }] of old) if (!current.has(id)) lines.push('Удалено · ' + describe(before, index))
+    const shared = [...old.keys()].filter(id => current.has(id))
+    const moved = [...current.keys()].filter(id => old.has(id))
+    if (!equal(shared, moved)) {
+      lines.push('Новый порядок')
+      for (const { index } of current.values()) lines.push((index + 1) + '. ' + describe(after, index))
+    }
+    if (lines.length) result.set(groups[key], lines)
+  }
   return result
 }

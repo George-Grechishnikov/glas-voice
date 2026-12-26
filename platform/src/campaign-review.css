@@ -20,3 +20,6 @@
 .changes p { overscroll-behavior:contain; background:var(--soft); padding:10px; border-radius:10px }
 .revision-warning { padding:12px; border-radius:12px; color:#743f22; background:#fff5e9; font-size:14px }
 .revision-warning .btn { margin-top:8px }
+.changes ul { list-style:none; padding:0; margin:5px 0 0; font-weight:440; line-height:1.45 }
+.changes li { padding-block:5px; overflow-wrap:anywhere }
+.changes li + li { border-top:1px solid var(--rule) }

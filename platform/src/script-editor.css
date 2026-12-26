@@ -1,0 +1,43 @@
+.builder .script-pane { gap:16px }
+.builder .script-pane .block-head { margin-bottom:0 }
+.script-basics { min-width:0; padding:0 16px; background:#efefea; border-radius:13px }
+.script-basics > button { display:flex; align-items:center; justify-content:space-between; text-align:left; padding:13px 0; width:100%; gap:12px }
+.script-basics > button span:first-child { min-width:0; overflow-wrap:anywhere; font-size:15px }
+.script-basics > button b { font-weight:590 }
+.script-basics > button small {
+  color:#585a54;
+  font-size:14px;
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  margin-top:4px;
+  line-height:1.45;
+  overflow:hidden;
+}
+.script-basics > button span:last-child { display:flex; align-items:center; gap:5px; flex:none; color:#245f46; font-size:13px; font-weight:550 }
+.script-basics > button[aria-expanded=true] svg { transform:rotate(180deg) }
+#script-info { padding-block:6px 16px; gap:16px }
+#script-info[hidden] { display:none }
+#script-info textarea { min-height:74px; max-height:42vh }
+#full-script textarea { margin-top:10px; min-height:275px; max-height:58vh }
+.builder .script-block-body textarea { font-size:16px; line-height:1.58; min-height:152px }
+.script-actions { display:flex; align-items:center; gap:3px }
+.script-search { display:grid; grid-template-columns:minmax(0, 1fr) auto repeat(3, 36px); align-items:center }
+.script-search input { min-width:0; height:42px }
+.script-search span { color:var(--muted); font-size:12px; padding-inline:6px; white-space:nowrap }
+.builder :is(.script-actions,.script-search) button { display:grid; place-items:center; color:#47544a; width:36px; height:36px; border-radius:9px }
+.builder :is(.script-actions,.script-search) button:disabled { opacity:.38 }
+.builder :is(.script-actions,.script-search) button:not(:disabled):is(:hover,[aria-expanded=true]) { color:#20573e; background:#e3eee6 }
+.builder .script-toolbar small { margin-left:auto; font-variant-numeric:tabular-nums }
+@container draft (max-width:520px) {
+  .builder .script-pane { gap:13px }
+  .builder .script-pane h2 { font-size:23px }
+  .script-basics { padding-inline:12px }
+  .script-basics > button { gap:8px; padding-block:11px }
+  .script-basics > button small { font-size:13px }
+  .script-basics > button span:last-child { gap:2px; font-size:12px }
+  .builder .script-block-body textarea { min-height:194px }
+  .builder .block-links button { min-height:38px }
+  .builder .script-toolbar { gap:4px }
+  .script-actions { gap:0 }
+}

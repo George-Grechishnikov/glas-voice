@@ -1,7 +1,8 @@
+import { StudioHeader, StudioOverview } from './Studio.tsx'
 import { preference, setPreference } from './preferences.ts'
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, History, CheckCircle2, ArrowRight, UploadCloud, AlertCircle, Radio, ChevronRight, ChevronLeft, X, Undo2, Save } from 'lucide-react'
+import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, CheckCircle2, ArrowRight, UploadCloud, AlertCircle, Radio, ChevronRight, ChevronLeft, X, Undo2, Save } from 'lucide-react'
 import { Switcher, targets, type Jump } from './Switcher.tsx'
 import { WorkspaceGuide } from './WorkspaceGuide.tsx'
 import { workspaceHash, campaignFromHash } from './workspace-link.ts'
@@ -126,7 +127,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
     publishing.edits !== edits || outdated
   const d = edits ?? c.draft
   const dirty = !!edits || c.dirty
-  const problems = modal === 'publish' ? publicationIssues(d) : []
+  const problems = React.useMemo(() => publicationIssues(d), [d])
   const calls = s.calls.filter(a => a.campaignId === c.id)
   const contacts = s.contacts.filter(a => a.campaignId === c.id)
   const active = s.calls.find(a => a.id === s.active)
@@ -319,9 +320,6 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
     if (target === 'phone' || target === 'results' || target === 'history') { navigate(target); return }
     setSection(target); navigate('campaigns', target)
   }
-  const controls = <div className="savebar">
-    <button className="state-text" aria-label="История версий" title="Открыть историю версий" onClick={versions}><History size={16} />История версий</button>
-  </div>
   const draftBar = dirty && (editing || page === 'phone' || edits) ? <div className="draft-dock" role="region" aria-label="Действия с черновиком">
     <span className="draft-state"><i className={'dot ' + (edits ? 'warm' : '')} />{outdated ? 'Есть новая версия' : edits ? 'Есть изменения' : 'Черновик сохранён'}</span>
     {edits && <button className="undo" aria-label="Отменить несохранённые изменения" disabled={busy} title="Отменить изменения" onClick={() => show('discard')}><Undo2 size={16} /></button>}
@@ -379,8 +377,8 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
           phone={() => navigate('phone', contacts.length ? 'contacts' : 'import')}
           results={view => navigate('results', view)} history={filter => navigate('history', filter)} openCall={openCall} />}
       {page === 'campaigns' && editing && <section className="editor-page">
-          <div className="editing-head"><button onClick={() => navigate('campaigns', 'overview')}><ChevronLeft size={17} />К кампании</button>
-            {mobile ? <button onClick={() => show('config')}>Разделы <ChevronDown size={16} /></button> : controls}</div>
+          <StudioHeader name={d.name} version={c.version} dirty={dirty} attention={!!problems.length || !hasDraftVoice}
+            back={() => navigate('campaigns', 'overview')} overview={() => show('config')} versions={versions}/>
           <Builder key={c.id} config={d} change={change} section={section} setSection={jump}
             actions={section === 'fields' || section === 'rules'
               ? <SchemaPreview campaignId={c.id} config={d} calls={calls} /> : null} />
@@ -453,11 +451,8 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
         </div>
       </div>
     </Dialog>}
-    {modal === 'config' && <Dialog title="Настройки кампании" onClose={close}>
-      <div className="simple-menu"><div className="menu-items">{targets.slice(0, 5).map(([key, title]) =>
-        <button onClick={() => jump(key)} key={key}>{title}<ChevronRight /></button>)}
-        <button onClick={versions}>История версий <History /></button></div></div>
-    </Dialog>}
+    {modal === 'config' && <StudioOverview campaign={c} draft={d} issues={problems}
+      missingVoice={!hasDraftVoice} dirty={dirty} jump={jump} close={close}/>}
     {modal === 'pick' && <Switcher campaigns={s.campaigns} id={c.id} choose={choose} create={newCampaign} jump={jump} close={close} />}
     {modal === 'merge' && baseline && edits && <DraftMerge key={c.id + ':' + c.updated}
       base={baseline.draft} local={edits} server={c.draft} apply={applyMerge} close={close}/>}

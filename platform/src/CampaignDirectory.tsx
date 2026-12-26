@@ -1,11 +1,12 @@
 import { preference, setPreference } from './preferences.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Copy, FileClock, Search, SlidersHorizontal, Star, X } from 'lucide-react'
+import { ChevronRight, Copy, FileClock, ListChecks, Search, SlidersHorizontal, Star, X } from 'lucide-react'
 import type { State } from '../shared.ts'
 import { campaignIndex, directoryRows, initialDirectory, orders, scopes, type DirectoryFilter } from './campaign-directory.ts'
+import { pretty } from './ui.tsx'
 import './campaign-directory.css'
 
-export type CampaignTarget = 'script' | 'fields' | 'rules' | 'phone' | 'knowledge' | 'tools' | 'results' | 'history' | 'review' | 'tasks' | 'table' | 'answered' | 'contacts'
+export type CampaignTarget = 'summary' | 'script' | 'fields' | 'rules' | 'phone' | 'knowledge' | 'tools' | 'results' | 'history' | 'review' | 'tasks' | 'table' | 'answered' | 'contacts'
 export type DirectoryActions = {
   activate: (id: string, target?: CampaignTarget) => void, duplicate: (id: string) => void
 }
@@ -34,6 +35,7 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
   const rows = useMemo(() => campaignIndex(state), [state])
   const visible = directoryRows(rows, filters, favorites)
   const filtered = filters.search.trim() || filters.scope !== 'all'
+  const favoriteCount = rows.filter(row => favorites.has(row.id)).length
   const attention = rows.filter(r => r.tasks > 0)
   const urgent = attention.filter(r => r.urgent).length
   const drafts = rows.filter(r => r.dirty).length
@@ -68,9 +70,13 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
     setPreference(favoriteKey, JSON.stringify([...next]))
   }
   return <section ref={list} className="directory" aria-label="Список кампаний">
-    {(attention.length > 0 || drafts > 0 || filters.scope === 'attention' || filters.scope === 'draft') &&
+    {(attention.length > 0 || drafts > 0 || favoriteCount > 0 || ['attention', 'draft', 'favorites'].includes(filters.scope)) &&
     <div className="dir-quick" role="group" aria-label="Быстрый отбор кампаний">
       <button aria-pressed={filters.scope === 'all'} onClick={() => change({ scope: 'all' })}>Все <b>{rows.length}</b></button>
+      {(favoriteCount > 0 || filters.scope === 'favorites') &&
+        <button aria-pressed={filters.scope === 'favorites'} onClick={() => change({ scope: 'favorites' })}>
+          <Star size={14}/>Избранные <b>{favoriteCount}</b>
+        </button>}
       {(attention.length > 0 || filters.scope === 'attention') && <button className="dir-attention"
         aria-pressed={filters.scope === 'attention'} data-urgent={!!urgent}
         title={urgent ? 'Кампаний со срочными задачами · ' + urgent : 'Кампании с задачами менеджера'}
@@ -95,6 +101,7 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
       ? 'Отметьте нужные кампании звёздочкой, чтобы быстро вернуться к ним.' : 'По этим условиям кампаний нет.'}</div>}
     {visible.map(row => {
       const pinned = favorites.has(row.id)
+      const longest = Math.max(1, ...row.durations)
       const star = pinned ? 'Убрать из избранного' : 'В избранное'
       return <article className="dir-card" data-id={row.id} aria-label={row.name} key={row.id}>
         <div className="dir-id">
@@ -104,8 +111,14 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
             <strong>{row.name}<ChevronRight size={17}/></strong>
             <span className="dir-badge" data-status={row.status}><i/>{row.label}</span>
             {!!row.version && row.dirty && <small>Есть черновик</small>}
+            {row.lastCall && <time dateTime={row.lastCall}>Последний звонок · {pretty(row.lastCall, row.zone)}</time>}
           </button>
         </div>
+        {row.lastCall && <button type="button" className="dir-trail"
+          title={'Длительность последних звонков · ' + row.durations.length}
+          aria-label={'Открыть активность кампании «' + row.name + '»'} onClick={() => activate(row.id)}>
+          {row.durations.map((ms, i) => <i key={i} aria-hidden="true" style={{height: Math.max(3, Math.round(34 * ms / longest))}} />)}
+        </button>}
         <div className="dir-stats">
           {row.version ? <>
             {row.callCounts ? <button title="История звонков" onClick={() => activate(row.id, 'history')}>
@@ -136,8 +149,10 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
             <span className="dir-reason">{row.next}</span>
           </button> : row.results > 0 && <button className="dir-review" onClick={() => activate(row.id, 'review')}>Разборы · {row.results}</button>}
           {!!row.version && <button aria-label="Журнал" title="Журнал" onClick={() => activate(row.id, 'history')}><FileClock size={16}/><span>Журнал</span></button>}
-          {!!row.version && <button aria-label="Настройки" title="Настройки" onClick={() => activate(row.id, row.steps[0]?.area ?? 'script')}><SlidersHorizontal size={16}/><span>{row.dirty ? 'Черновик' : 'Настройки'}</span></button>}
-          <button aria-label="Создать копию" title="Создать копию" onClick={() => duplicate(row.id)}><Copy size={16}/></button>
+          <button type="button" aria-label="Сводка кампании" aria-haspopup="dialog" title="Сводка кампании"
+            onClick={() => activate(row.id, 'summary')}><ListChecks size={16}/><span>Сводка</span></button>
+          {!!row.version && <button aria-label={row.dirty ? "Черновик · настройки" : "Студия · настройки"} title="Открыть Студию" onClick={() => activate(row.id, row.steps[0]?.area ?? 'script')}><SlidersHorizontal size={16}/><span>{row.dirty ? 'Черновик' : 'Студия'}</span></button>}
+          <button aria-label="Создать копию" title="Создать копию" onClick={() => duplicate(row.id)}><Copy size={16}/><span>Копия</span></button>
         </div>
       </article>
     })}

@@ -1,25 +1,24 @@
+import { CampaignActivity } from './CampaignActivity.tsx'
 import { draftSteps } from './campaign-directory.ts'
 import { blockedNumbers, workPlan } from '../work-plan.ts'
 import './campaign-overview.css'
 import { CampaignDirectory, type DirectoryActions } from './CampaignDirectory.tsx'
-import {CheckCircle2,ListChecks,UploadCloud,ChevronLeft,ChevronRight,Pause,Play,Plus,SlidersHorizontal,ArrowUpRight,Ellipsis,PhoneOutgoing,ArrowRight,UsersRound,ChartNoAxesColumn} from 'lucide-react'
-import type {State,Campaign,Call,Config} from '../shared.ts'
-import {profileName,voiceName,voiceProblem} from '../shared.ts'
+import {CheckCircle2,ListChecks,UploadCloud,ChevronLeft,ChevronRight,Pause,Play,Plus,SlidersHorizontal,ArrowUpRight,Ellipsis,ArrowRight,UsersRound,ChartNoAxesColumn} from 'lucide-react'
+import type {State,Campaign,Config} from '../shared.ts'
+import {voiceName,voiceProblem} from '../shared.ts'
 import {Handset} from './Handset.tsx'
 import {activity,blockedLine,cardsFor} from './activity.ts'
-import {phases,pretty} from './ui.tsx'
+import {pretty} from './ui.tsx'
 
 type Props=DirectoryActions & {
  campaign:Campaign,state:State,dirty:boolean,busy:boolean,pausedMotion:boolean,compact:boolean,
- edit:()=>void,create:()=>void,more:()=>void,launch:()=>void,
+ edit:()=>void,create:()=>void,more:()=>void,summary:()=>void,launch:()=>void,
  pause:()=>void,resume:()=>void,phone:()=>void,results:(view?:'table'|'review')=>void,history:(filter?:'answered')=>void,
  draft?:Config,reviewDraft?:()=>void,
  list:boolean,all:()=>void,
  openCall:(id:string)=>void
 }
 const plural=(n:number,s:string,f:string,m:string)=>n+' '+(n%100>=11&&n%100<=14?m:n%10===1?s:n%10>=2&&n%10<=4?f:m)
-const duration=(ms:number)=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
-function logName(a:Call){return a.company|| (a.source==='sip-lab'?profileName(a.profile):a.phone)}
 function DraftOverview({ view }: { view: Props }) {
  const { campaign, activate } = view
  const config = view.draft ?? campaign.draft
@@ -27,7 +26,7 @@ function DraftOverview({ view }: { view: Props }) {
  const published = !!campaign.version
  return <section className="draft-overview" aria-label="Подготовка к публикации">
   {!published && <div className="draft-heading">
-    <div><span>Черновик</span><h2>{config.name?.trim() || 'Новая кампания'}</h2></div>
+    <div><span>Черновик</span><h1>{config.name?.trim() || 'Новая кампания'}</h1></div>
     <button onClick={view.more} aria-label="Действия с кампанией"><Ellipsis size={20}/></button>
   </div>}
   <div className="draft-progress">
@@ -75,15 +74,22 @@ export function Overview(p:Props){
  const runningHere=!t2&&running&&!c.paused
  const launchLabel=runningHere?'Пауза':!c.version?'Настроить':live?.analysisProgress?'Идёт анализ':c.paused&&anyScheduled?'Продолжить':live?'Идёт звонок':t2?'Тестовый звонок':tried?'Новый запуск':'Запустить'
  return <section className="overview">
-  <div className="page-title"><h1>Кампании</h1>
-   <button className="btn primary create-campaign" onClick={p.create}><Plus/><span>Создать<span className="full-label"> кампанию</span></span></button>
+  <div className={p.list ? 'page-title' : 'campaign-toolbar'}>
+   {p.list ? <h1>Кампании</h1> :
+    <button className="back-to-list" type="button" onClick={p.all}>
+      <ChevronLeft size={16}/><span>Все кампании</span>
+    </button>}
+   {!p.list && <button type="button" className="btn campaign-summary" aria-haspopup="dialog"
+     onClick={p.summary}><ListChecks size={16}/>Сводка</button>}
+   <button className="btn primary create-campaign" onClick={p.create} aria-label="Создать кампанию">
+     <Plus/><span>Создать<span className="full-label"> кампанию</span></span>
+   </button>
   </div>
   {p.list?<CampaignDirectory state={listState} activate={p.activate} duplicate={p.duplicate}/>:<>
-  {s.campaigns.length>1&&<button className="back-to-list" onClick={p.all}><ChevronLeft size={16}/>Все кампании</button>}
   {!c.version?<DraftOverview view={p}/>:<section key={c.id} className={'current-project'+(p.compact?' plain-project':'')} aria-label={config.name}>
    <div className="project-info">
     <div className="project-status"><i data-mode={c.paused?'paused':(running||live)?'running':'idle'}/>{label}{p.dirty&&!!c.version&&<span>Есть черновик</span>}</div>
-    <h2>{config.name||'Новая кампания'}</h2>
+    <h1>{config.name||'Новая кампания'}</h1>
     <p>{config.manager&&config.manager+' · '}{voiceName(config.phone.voice)}</p>
    </div>
    {!p.compact&&<Handset paused={p.pausedMotion}/>}
@@ -120,12 +126,8 @@ export function Overview(p:Props){
    <button onClick={p.phone}><UsersRound/><span>{contacts.length?'Очередь контактов':'Добавить контакты'}</span>{contacts.length?<small>{plural(contacts.length,'контакт','контакта','контактов')}</small>:<small className="overview-import">XLSX, CSV</small>}<ChevronRight/></button>
    {(c.version>0||calls.length>0)&&<button onClick={()=>p.results(results?'review':undefined)}><ChartNoAxesColumn/><span>Результаты CRM</span>{results>0&&<small>Разборы · {results}</small>}<ChevronRight/></button>}
   </div>
-  {calls.length>0&&<section className="recent-calls">
-    <div><h2>{!regular.length?'Проверки связи':'Последние звонки'}</h2><button onClick={()=>p.history()}>Весь журнал <ArrowUpRight size={15}/></button></div>
-    {recent.slice(0,3).map(a=><button className="recent-entry" key={a.id} onClick={()=>p.openCall(a.id)}>
-      <PhoneOutgoing size={16}/><b>{logName(a)||'Без названия'}</b><span>{a.source==='sip-lab'?'SIP-стенд':a.analysisProgress?'Идёт анализ':phases[a.status]}</span><time>{pretty(a.started,config.phone.timezone)}</time><span>{a.durationMs?duration(a.durationMs):'—'}</span><ChevronRight size={16}/>
-    </button>)}
-  </section>}
+  {recent.length > 0 && <CampaignActivity key={c.id} calls={recent} zone={config.phone.timezone}
+    history={p.history} openCall={p.openCall} />}
   </>}
  </section>
 }

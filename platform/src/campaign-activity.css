@@ -1,0 +1,173 @@
+.campaign-activity {
+  display:grid;
+  grid-template-columns:minmax(0, 2fr) minmax(0, 3fr);
+  gap:18px;
+  margin-top:22px;
+  font-variant-numeric:tabular-nums;
+}
+.campaign-activity > section {
+  background:var(--surface);
+  box-shadow:var(--key-shadow);
+  padding:16px 20px 12px;
+  border:1px solid var(--rule);
+  border-radius:18px;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  container-type:inline-size;
+}
+.campaign-activity header, .period-control, .period-pager, .day-legend,
+.day-legend span, .campaign-activity header button, .period-pager button, .day-legend button {
+  display:flex;
+  align-items:center;
+}
+.campaign-activity header { justify-content:space-between; gap:4px; min-height:34px }
+.campaign-activity h2 { font-size:18px; letter-spacing:-.034em; font-weight:605 }
+.campaign-activity header button, .period-pager button, .day-legend button {
+  min-height:33px;
+  min-width:31px;
+  justify-content:center;
+  gap:4px;
+  font-weight:510;
+  border-radius:8px;
+  color:var(--muted);
+  font-size:13px;
+}
+.period-control { gap:3px; font-size:13px; white-space:nowrap }
+.period-control button:disabled, .period-pager button:disabled { opacity:.36 }
+.period-control span { text-align:center }
+.campaign-activity :is(header, .period-pager, .day-legend) button:not(:disabled):hover { color:var(--ink); background:var(--quiet) }
+.call-columns {
+  flex:1;
+  display:grid;
+  grid-template-columns:repeat(7,minmax(0,1fr));
+  padding:22px 0 0;
+  margin:6px 0 2px;
+  min-height:154px;
+}
+.call-columns button {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-end;
+  gap:7px;
+  padding-bottom:6px;
+  font-size:12px;
+  color:var(--muted);
+  border-radius:7px;
+}
+.call-columns button:disabled { opacity:1; cursor:default }
+.column-height {
+  flex:1;
+  width:100%;
+  display:flex;
+  align-items:flex-end;
+  justify-content:center;
+  background:repeating-linear-gradient(to top,var(--rule) 0 1px, transparent 1px 33.333%);
+}
+.column-total {
+  display:flex;
+  align-items:flex-end;
+  justify-content:center;
+  width:min(62%,32px);
+  position:relative;
+  border-radius:5px 5px 0 0;
+  background:var(--quiet-hover);
+}
+.column-total b {
+  font-weight:570;
+  position:absolute;
+  line-height:1;
+  bottom:calc(100% + 6px);
+  color:var(--ink);
+}
+.column-total i {
+  display:block;
+  width:100%;
+  background:var(--signal);
+  border-radius:5px 5px 0 0;
+  transform-origin:center bottom;
+}
+.call-columns button:not(:disabled) .column-total, .column-total i { min-height:3px }
+.call-columns button:not(:disabled):is(:hover, [aria-pressed=true], :focus-visible) {
+  color:var(--signal-ink);
+  background:var(--signal-wash);
+  font-weight:630;
+}
+.call-columns button:is(:hover,[aria-pressed=true]) b { color:var(--signal-ink) }
+.call-columns:has([aria-pressed=true]) button[aria-pressed=false] i { opacity:.45 }
+.day-legend { min-height:40px; gap:12px; font-size:13px; color:var(--muted); flex-wrap:wrap }
+.day-legend b { color:var(--ink); font-weight:590 }
+.day-legend span { gap:5px }
+.day-legend span:before { content:""; height:9px; width:9px; border-radius:3px; background:var(--quiet-hover); border:1px solid var(--line) }
+.day-legend span:nth-child(2):before { border-color:var(--signal); background:var(--signal) }
+.day-legend :is(button,small) { margin-left:auto; font-size:12px }
+.day-legend button { color:var(--signal-ink) }
+.period-calls > header { margin-bottom:6px }
+.activity-entry {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto auto 16px;
+  width:100%;
+  align-items:center;
+  gap:12px;
+  padding:8px 0;
+  min-height:59px;
+  text-align:left;
+  font-size:13px;
+}
+.activity-entry + .activity-entry { border-top:1px solid var(--rule) }
+.entry-mark {
+  background:var(--quiet);
+  border-radius:11px;
+  width:34px;
+  height:34px;
+  display:grid;
+  place-items:center;
+}
+.entry-mark[data-missed=true] { background:var(--amber-soft,#fff3e4); color:var(--amber,#874410) }
+.entry-ident { min-width:0 }
+.entry-ident b, .entry-ident small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.entry-ident b { font-weight:565; font-size:14px }
+.entry-ident small { color:var(--muted); font-size:12px }
+.activity-entry > svg, .entry-status { color:var(--muted) }
+.entry-duration { min-width:42px; text-align:right }
+.activity-entry:is(:hover,:focus-visible) .entry-mark { background:var(--signal-wash); color:var(--signal-ink) }
+.activity-entry:is(:hover,:focus-visible) :is(b, svg) { color:var(--signal-ink) }
+.period-pager { justify-content:flex-end; gap:5px; color:var(--muted); font-size:12px; margin-top:auto; padding-top:4px }
+.period-pager span { margin-right:auto }
+.period-pager button { border:1px solid var(--line) }
+@container (max-width:425px) {
+  .activity-entry { grid-template-columns:32px minmax(0,1fr) auto; row-gap:0; column-gap:8px }
+  .entry-mark { grid-row:1/3; width:30px; height:30px }
+  .entry-ident { grid-row:1/3 }
+  .entry-status { grid-column:3; grid-row:2; text-align:right; font-size:12px }
+  .entry-duration { grid-column:3; grid-row:1 }
+  .activity-entry > svg { display:none }
+}
+@container (max-width:316px) {
+  .campaign-activity h2 { font-size:16px }
+  .period-control { font-size:12px; gap:0 }
+  .day-legend { gap:7px; font-size:12px }
+}
+@container (max-width:267px) {
+  .activity-entry { grid-template-columns:minmax(0,1fr) auto }
+  .entry-mark { display:none }
+  .entry-status,.entry-duration { grid-column:2 }
+  .campaign-activity header button { font-size:12px }
+  .day-legend span:before { display:none }
+}
+@media (min-width:801px) and (max-width:1130px), (max-width:755px) {
+  .campaign-activity { grid-template-columns:minmax(0,1fr); gap:12px; margin-top:16px }
+  .call-columns { min-height:135px }
+}
+@media(max-width:620px) {
+  .campaign-activity > section { padding:12px 14px 8px; border-radius:15px }
+  .period-pager button,.period-control button { min-height:38px; min-width:34px }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .column-total i { animation:show-day .35s cubic-bezier(.22,.68,.24,1); transition:opacity .16s }
+  .call-columns button,.entry-mark { transition:background-color .15s }
+  .activity-entry > svg { transition:transform .16s }
+  .activity-entry:hover > svg { transform:translateX(2px) }
+}
+@keyframes show-day { from { transform:scaleY(0) } }

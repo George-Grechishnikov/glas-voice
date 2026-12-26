@@ -120,11 +120,10 @@
     background:radial-gradient(ellipse 55% 88% at 84% 22%,#3e2c2a 0%,transparent 85%),var(--surface);
   }
   .project-stats { background:transparent }
-  .project-stats span,.project-info p,.project-status,.context-more,
-  .recent-calls>div button,.recent-entry,.overview .recent-entry span:first-of-type { color:var(--muted) }
+  .project-stats span,.project-info p,.project-status,.context-more { color:var(--muted) }
   .context-more:hover { background:#ffffff10; color:var(--ink) }
   .overview-links button { border-color:var(--line) }
-  .overview-links button:hover,.recent-calls button:hover,.recent-entry:hover b,.recent-entry:hover svg { color:var(--accent) }
+  .overview-links button:hover { color:var(--accent) }
   .overview-links button:hover { border-color:var(--orange) }
   .project-status i[data-mode=running],.dir-badge[data-status=live] i { background:var(--green) }
   .project-status i[data-mode=paused],.dir-badge:is([data-status=paused],[data-status=draft]) i { background:var(--amber) }

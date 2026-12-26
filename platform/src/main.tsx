@@ -232,6 +232,10 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
     if (busy) return
     if (id !== c.id && edits && !confirm('Перейти без сохранения текущих изменений?')) return
     if (id !== c.id) { setFocusCall(0); setEdits(null); setCid(id); setPreference('glas.campaign', id); selectCall({ id: '' }); setSection('script') }
+    if (target === 'summary') {
+      show('config')
+      return true
+    }
     if (target === 'script' || target === 'fields' || target === 'rules' || target === 'tools' || target === 'knowledge') {
       setSection(target); navigate('campaigns', target, id)
     } else if (target === 'history' || target === 'answered') {
@@ -378,7 +382,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
       {!modal && issue && !outdated && <div className="notice error save-error" role="alert">{issue}<button className="iconbtn" aria-label="Закрыть сообщение об ошибке" onClick={() => warn('')}><X size={15} /></button></div>}
       {page === 'campaigns' && !editing &&
         <Overview draft={d} reviewDraft={() => show('publish')} list={list} all={() => navigate('campaigns', 'all')} campaign={c} state={s} busy={busy} dirty={dirty} compact={compact} pausedMotion={paused}
-          activate={choose} duplicate={duplicate} edit={() => jump('script')} create={newCampaign} more={() => show('menu')}
+          activate={choose} duplicate={duplicate} edit={() => jump('script')} create={newCampaign} more={() => show('menu')} summary={() => show('config')}
           launch={() => test(true)} pause={() => setPause(true)} resume={() => { show('resume') }}
           phone={() => navigate('phone', contacts.length ? 'contacts' : 'import')}
           results={view => navigate('results', view)} history={filter => navigate('history', filter)} openCall={openCall} />}
@@ -458,7 +462,8 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
         <ThemePreference/>
       </div>
     </Dialog>}
-    {modal === 'config' && <StudioOverview campaign={c} draft={d} issues={problems}
+    {modal === 'config' && <StudioOverview campaign={c} draft={d} issues={problems} contacts={s.contacts} onVersions={versions} onReview={() => show('publish')}
+      onContacts={() => { close(); navigate('phone', contacts.length ? 'contacts' : 'import') }}
       missingVoice={!hasDraftVoice} dirty={dirty} jump={jump} close={close}/>}
     {modal === 'pick' && <Switcher campaigns={s.campaigns} id={c.id} choose={choose} create={newCampaign} jump={jump} close={close} />}
     {modal === 'merge' && baseline && edits && <DraftMerge key={c.id + ':' + c.updated}

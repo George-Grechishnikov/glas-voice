@@ -17,16 +17,183 @@
 .studio-title span { background:var(--quiet); padding:4px 9px; color:var(--muted); font-size:12px; border-radius:7px; font-weight:520 }
 .studio-head .studio-summary { padding:0 14px; border:1px solid var(--line); border-radius:10px; box-shadow:var(--key-shadow); background:var(--surface); font-weight:550; color:var(--ink) }
 .studio-head .studio-summary:hover { border-color:var(--muted); background:var(--quiet) }
-.studio-status { overflow-wrap:anywhere }
-.studio-status p { font-size:14px; color:var(--muted); margin-top:4px }
-.studio-map { display:grid; grid-template-columns:minmax(0,1fr); border-block:1px solid var(--line) }
-.studio-map button { display:flex; text-align:left; align-items:center; justify-content:space-between; gap:10px; padding:10px 5px; font-weight:550; font-size:15px; overflow-wrap:anywhere }
-.studio-map button + button { border-top:1px solid var(--line) }
-.studio-map button:hover { background:var(--quiet) }
-.studio-map svg { color:var(--muted); flex:none }
-.studio-map small { display:block; color:var(--muted); font-size:13px; line-height:1.4; font-weight:430; margin-top:3px }
-.studio-map [data-incomplete=true] :is(small, svg) { color:#9c4319 }
-.studio-diff > summary { font-size:15px; cursor:pointer; padding-block:8px; font-weight:550 }
+/* Campaign summary is shared by the editor and the workspace menu. */
+.modal.wide:has(.studio-overview) { width:min(780px,100%); scroll-padding-top:68px }
+.modal .dialog-body:has(> .studio-overview) {
+  padding:0 26px 22px;
+  gap:0;
+  --brief-muted:color-mix(in srgb, var(--muted) 78%, var(--ink));
+}
+.modal .dialog-body:has(> .studio-overview) > .block-head:first-child {
+  position:sticky;
+  top:0;
+  z-index:2;
+  background:var(--surface);
+  padding:15px 0 12px;
+  margin:0 -5px 0 0;
+}
+.modal .dialog-body:has(> .studio-overview) > .block-head:first-child h2 {
+  font-weight:570;
+  font-size:16px;
+  letter-spacing:-.022em;
+}
+.studio-overview { min-width:0; font-variant-numeric:tabular-nums }
+.studio-overview :is(button, summary):focus-visible { outline:2px solid var(--signal-ink); outline-offset:2px }
+.studio-brief {
+  position:relative;
+  isolation:isolate;
+  padding:14px 22px 21px;
+  border-radius:18px;
+  background:linear-gradient(106deg,var(--quiet) 32%,var(--signal-wash));
+  overflow:hidden;
+}
+.overview-ribbon {
+  position:absolute;
+  right:-4%;
+  width:34%;
+  top:50%;
+  transform:translateY(-49%);
+  z-index:-1;
+  color:var(--signal);
+  mask-image:linear-gradient(90deg,transparent,#000 37%);
+}
+.brief-version, .brief-version > *, .brief-agent, .brief-agent span,
+.studio-check, .studio-check span, .studio-diff > summary {
+  display:flex;
+  align-items:center;
+  gap:7px;
+}
+.brief-version { flex-wrap:wrap; gap:0 13px; font-size:13px; font-weight:540 }
+.brief-version span { color:var(--signal-ink) }
+.brief-version span[data-published=true] { color:var(--good) }
+.brief-version span::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor }
+.brief-version button {
+  gap:5px;
+  color:var(--brief-muted);
+  border-radius:6px;
+  min-height:34px;
+  font-size:inherit;
+}
+.brief-version button:hover { color:var(--ink); text-decoration:underline; text-underline-offset:3px }
+.studio-brief h3 { font-size:27px; font-weight:630; letter-spacing:-.042em; margin:4px 0 7px; line-height:1.16 }
+.studio-brief > :not(svg) { max-width:72% }
+.studio-brief p, .brief-goal summary span {
+  margin:0;
+  font-size:14px;
+  line-height:1.48;
+  color:color-mix(in srgb, var(--ink) 84%, transparent);
+  white-space:pre-line;
+}
+.brief-goal summary { cursor:pointer; list-style:none }
+.brief-goal summary::-webkit-details-marker { display:none }
+.brief-goal summary b { color:var(--signal-ink); font-size:13px; font-weight:550; display:inline-block; padding:5px 0 }
+.brief-goal summary span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.brief-goal[open] summary span { display:none }
+.brief-goal[open] summary svg { transform:rotate(90deg) }
+.studio-brief .brief-goal[open] { max-width:100% }
+.studio-brief:has(.brief-goal[open]) .overview-ribbon { display:none }
+.brief-agent { gap:4px 17px; flex-wrap:wrap; margin-top:15px; color:var(--brief-muted); font-size:13px; line-height:1.35 }
+.brief-agent span { min-width:0 }
+.studio-audience {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:18px 5px;
+  border-bottom:1px solid var(--rule);
+}
+.studio-settings + .studio-audience { border-top:1px solid var(--rule); border-bottom:0; margin-top:11px; padding-bottom:0 }
+.studio-audience > div { min-width:0; margin-right:auto }
+.studio-audience strong, .studio-map > * { font-size:15px; font-weight:580 }
+.studio-audience small, .studio-map small {
+  display:block;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:430;
+  line-height:1.4;
+  margin-top:2px;
+}
+.studio-audience button.btn { flex:none; min-height:39px; padding-inline:14px }
+.studio-check { justify-content:space-between; margin:18px 0 7px; flex-wrap:wrap }
+.studio-check h3 { font-size:18px; font-weight:610 }
+.studio-check span { color:var(--good); font-size:13px; font-weight:530; gap:5px }
+.studio-check:has(button) { margin:12px 0 7px }
+.studio-check button, .studio-check button.btn { display:inline-flex; align-items:center; gap:7px; min-height:40px }
+.studio-check [data-warning] { color:var(--amber,#8d4618); font-size:14px; font-weight:550 }
+.studio-check [data-warning]:hover { text-decoration:underline; text-underline-offset:3px }
+.studio-map {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:4px 20px;
+}
+.studio-map > * {
+  display:flex;
+  align-items:center;
+  gap:13px;
+  text-align:left;
+  padding:12px 9px;
+  border-radius:12px;
+  line-height:1.35;
+  min-width:0;
+}
+.studio-map > * > span { flex:1; min-width:0 }
+.studio-map svg { color:var(--brief-muted); flex:none }
+.studio-map button svg:last-child { color:var(--muted) }
+.studio-map button:is(:hover,:focus-visible) { background:var(--quiet) }
+.studio-map button:is(:hover,:focus-visible) > svg { color:var(--signal-ink) }
+.studio-map button[data-incomplete=true] { background:var(--amber-soft,#fff5e8) }
+.studio-map button[data-incomplete=true] > svg, .studio-map em { color:var(--amber,#8d4618) }
+.studio-map em { display:block; margin-top:4px; font-size:13px; line-height:1.4; font-weight:500; font-style:normal }
+.studio-diff { border-bottom:1px solid var(--rule) }
+.studio-diff > summary { cursor:pointer; list-style:none; min-height:49px; font-weight:550; gap:9px }
+.studio-diff > summary::-webkit-details-marker { display:none }
+.studio-diff > summary b { background:var(--quiet); padding:1px 6px; border-radius:5px; font-weight:570; font-size:12px }
+.studio-diff > summary svg:first-child { color:var(--signal-ink) }
+.studio-diff > summary svg:last-child { margin-left:auto }
+.studio-diff[open] > summary svg:last-child { transform:rotate(90deg) }
+.studio-diff > summary:hover { color:var(--signal-ink) }
+.studio-diff .changes { border-bottom:0 }
+@media (prefers-reduced-motion:no-preference) {
+  .studio-map button svg:last-child { transition:transform .17s ease }
+  .studio-map button:hover svg:last-child { transform:translateX(3px) }
+  .studio-diff > summary svg:last-child { transition:transform .17s ease }
+  .overview-ribbon path { animation:draw-ribbon .52s cubic-bezier(.17,.71,.28,1) both }
+  @keyframes draw-ribbon {
+    from { opacity:0; transform:translateX(18px) }
+    to { opacity:1; transform:translateX(0) }
+  }
+}
+@media (max-width:710px) {
+  .modal .dialog-body:has(> .studio-overview) { padding:0 18px max(16px,env(safe-area-inset-bottom)) }
+  .modal .dialog-body:has(> .studio-overview) > .block-head:first-child { padding:10px 0 7px }
+  .studio-brief { padding:9px 15px 15px; border-radius:15px }
+  .studio-brief > :not(svg) { max-width:none }
+  .overview-ribbon { width:91px; top:0; right:-14px; transform:translateY(-2px) }
+  .studio-brief > .brief-version { max-width:calc(100% - 58px); font-size:12px; gap:0 9px }
+  .brief-version button { min-height:40px }
+  .studio-brief h3 { font-size:22px; margin-top:3px }
+  .brief-agent { font-size:12px; margin-top:11px; gap:5px 13px }
+  .studio-audience { padding:13px 0; gap:9px }
+  .studio-audience > svg { display:none }
+  .studio-audience strong { font-size:14px }
+  .studio-audience small { font-size:12px }
+  .studio-audience button.btn { min-height:42px; font-size:13px; padding-inline:11px }
+  .studio-check { margin:14px 0 5px }
+  .studio-check h3 { font-size:17px }
+  .studio-check span { font-size:12px }
+  .studio-map { grid-template-columns:minmax(0,1fr); gap:2px }
+  .studio-map > * { padding:7px 4px; gap:12px; font-size:14px }
+  .studio-map button[data-incomplete=true] { padding-inline:9px }
+  .studio-map small { margin-top:1px }
+  .studio-diff > summary { font-size:13px }
+}
+@media (max-width:365px) {
+  .overview-ribbon { display:none }
+  .studio-brief > .brief-version { max-width:none }
+  .studio-audience { flex-wrap:wrap }
+  .studio-audience > svg { display:block }
+  .studio-audience button.btn { width:100% }
+}
+
 .editor-page .builder .section-tabs {
   display:flex;
   align-items:stretch;

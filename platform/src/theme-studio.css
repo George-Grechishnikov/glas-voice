@@ -1,9 +1,5 @@
 :root[data-theme="dark"] {
   .studio-head .studio-summary .lucide-circle-alert { stroke:var(--amber) }
-  .studio-map [data-incomplete=true] :is(small, svg) { color: var(--amber) }
-  .studio-map button:hover { background: var(--soft) }
-  .studio-map button:hover span { color: var(--ink) }
-  .studio-map [data-incomplete=true]:hover svg { color: var(--amber) }
 
   .builder {
     .editor-controls .remove:not(:disabled):hover { background: var(--red-soft); color: var(--red) }

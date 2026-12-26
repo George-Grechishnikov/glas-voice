@@ -98,3 +98,37 @@
  .dir-quick b{font-size:11px}
  .dir-quick i{display:none}
 }
+
+.dir-title time { display:block; margin-top:3px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+.dir-trail { display:none }
+.dir-stats b { font-variant-numeric:tabular-nums }
+.dir-card .dir-actions button:not([data-urgent=true]):hover { color:var(--signal-ink); background:var(--quiet) }
+@container directory (min-width:855px) {
+  .dir-card:has(.dir-trail) { grid-template-columns:minmax(0,1fr) minmax(92px,13%) minmax(295px,34%); column-gap:3.5% }
+  .dir-trail { display:flex; align-items:center; justify-content:center; gap:3px; min-height:52px; border-radius:10px; padding:5px }
+  .dir-trail i { border-radius:3px; background:var(--signal); max-width:5px; flex:1; min-width:2px; transform-origin:center }
+  .dir-trail:is(:hover,:focus-visible) { background:var(--signal-wash) }
+  .dir-stats b { font-size:23px }
+}
+@container directory (max-width:550px) {
+  .dir-actions button:not(.dir-review) span { display:none }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .dir-trail i { transition:transform .15s }
+  .dir-trail:hover i { transform:scaleY(1.15) }
+}
+
+.dir-actions button[aria-label="Создать копию"] span { display:none }
+@container directory (max-width:500px) {
+  .dir-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px 3px; padding-top:9px }
+  .dir-actions:has(.dir-resume) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .dir-actions .dir-resume { width:100%; grid-column:1/-1 }
+  .dir-actions > button:first-child:not(.dir-resume) { grid-column:span 2 }
+  .dir-actions .dir-review { grid-column:span 2; background:var(--quiet) }
+  .dir-actions button[aria-label] { flex-direction:column; gap:5px; font-size:12px; padding:6px 0; min-height:51px; margin:0 }
+  .dir-actions button[aria-label] span, .dir-actions button[aria-label="Создать копию"] span { display:block }
+  .dir-actions button[aria-label="Журнал"] { grid-column:1 }
+  .dir-actions button[aria-label="Журнал"]:last-child { grid-column:3/-1 }
+  .dir-actions:has(.dir-review) button[aria-label="Журнал"]:last-child { grid-column:1/-1 }
+  .dir-actions:not(:has(.dir-review,.dir-resume)):has(button[aria-label="Журнал"]:not(:last-child)) > button:first-child { grid-column:1/-1 }
+}

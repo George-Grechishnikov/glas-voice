@@ -36,9 +36,13 @@ export function campaignIndex(s: Omit<State, 'phone'> & { phone: Pick<State['pho
     const name = (c.version ? c.config.name : c.draft.name)?.trim() || 'Без названия'
     const dirty = (!c.version || c.dirty)
     const steps = dirty ? draftSteps(c.draft) : []
-    const updated = records.reduce((stamp, call) => Math.max(stamp, Date.parse(call.started)), Date.parse(c.updated))
+    const recent = records.toSorted((a, b) => Date.parse(b.started) - Date.parse(a.started)).slice(0, 18)
+    const updated = Math.max(Date.parse(c.updated), recent.length ? Date.parse(recent[0].started) : -Infinity)
+    const zone = (c.version ? c.config : c.draft).phone.timezone
     const status = !c.version ? 'draft' : c.paused ? 'paused' : stats.live || stats.running ? 'live' : 'idle'
     return {
+      lastCall: recent[0]?.started, zone,
+      durations: recent.reverse().map(call => call.durationMs),
       id: c.id, name, status, updated, created: Date.parse(c.created), version: c.version,
       label: stats.label, dirty, steps,
       count: contacts.length, tried: stats.tried, review: stats.review,

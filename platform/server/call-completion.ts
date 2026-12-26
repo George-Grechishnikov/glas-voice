@@ -2,7 +2,7 @@ import { assessOffer } from './offer-acceptance.ts'
 import { one, write, put, pool, pauseNumber } from './store.ts'
 import { now, nextContact } from './domain.ts'
 import { recover, checkedResult } from './transcript.ts'
-import { analyze, recipientRefusal, withConversationDecline } from './analysis.ts'
+import { analyze, recipientRefusal, verifyResult, withConversationDecline } from './analysis.ts'
 import { analyzeYandex } from './yandex-analysis.ts'
 import { withCallback, planCallback, clearPlan } from './follow-up.ts'
 import { reviewRecording, reviewAfterCall } from './local-review.ts'
@@ -12,16 +12,20 @@ import { audioPath, analysisKey } from './call-files.ts'
 import { withWhisper } from './asr-worker.ts'
 import type { ReportProgress } from './review-jobs.ts'
 
-// A missing cloud response must not erase statements already in the
-// transcript. Never re-send audio, authorize a webhook or retry a call here.
-function backupCandidate(call: Call) {
+function emptyReview(call: Call) {
   const prior = call.result
-  if (call.giga || call.gigaSpeechkit || call.edited || !call.ended || !call.recording ||
+  if (call.edited || !call.ended || !call.recording ||
       call.status !== 'answered' || call.analysis?.status === 'completed' || call.analysis?.localBackup ||
       !prior || prior.refusal !== 'active' || prior.conversationDeclined || prior.action !== 'manager_review' ||
       prior.items.length || prior.stageId || prior.callbackAt || Object.values(prior.fields).some(f => f.value != null) ||
       !call.transcript.some(t => t.speaker === 'user' && t.source !== 'local' && t.text.trim())) return
   return prior
+}
+
+// A missing cloud response must not erase statements already in the
+// transcript. Never re-send audio, authorize a webhook or retry a call here.
+function backupCandidate(call: Call) {
+  if (!call.giga && !call.gigaSpeechkit) return emptyReview(call)
 }
 
 export function localBackup(config: Config, call: Call, replay?: ReturnType<typeof reviewAfterCall>) {
@@ -104,7 +108,33 @@ export async function analyzeRecording(call: Call, config: Config, endedAt: stri
   }
 }
 
+// The session can end before the extractor returns a receipt, including
+// on the local GigaChat route. Preserve only evidence from the final text.
+// A cancelled session can retain its facts but never an accepted deal.
+export function restoreMissingReview(config: Config, call: Call, cancelled: boolean) {
+  if (call.analysis || call.source !== 'platform') return
+  const prior = emptyReview(call)
+  if (!prior || prior.acceptance || prior.evidence || Object.values(prior.fields).some(f => f.draftRubles != null)) return
+  try {
+    const draft = reviewAfterCall(config, call)
+    if (draft.analysis.status !== 'completed') return
+    const checked = verifyResult(config, { ...call, analysis: draft.analysis }, draft.result)
+    if (checked.refusal !== 'active' || checked.conversationDeclined || checked.callbackAt ||
+        !checked.items.length && !Object.values(checked.fields).some(f => f.value != null)) return
+    call.result = { ...checked, action: 'manager_review', callbackAt: null,
+      reason: [prior.reason, 'Данные восстановлены из расшифровки без автоматического принятия условий.'].filter(Boolean).join(' ') }
+    delete call.result.acceptance
+    call.analysis = { ...draft.analysis, localBackup: true,
+      status: cancelled || call.metrics.sessionInterrupted || call.error ? 'failed' : 'completed' }
+    call.analysisAt = now()
+  } catch {
+    // An invalid transcript must not prevent the original failure from being saved.
+    return
+  }
+}
+
 export async function completeCall(call: Call, config: Config, person: Contact, signal: AbortSignal) {
+  restoreMissingReview(config, call, signal.aborted)
   const textOnly = !!(call.giga || call.yandexOnly)
   if (call.result) {
     // Check the final transcript even when the generation, recording or

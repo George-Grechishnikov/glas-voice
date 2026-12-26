@@ -59,7 +59,7 @@ async function freePort(){
 function client(port:number,live:()=>void){
   return async function api<T>(path:string,body?:unknown,expected=200):Promise<T>{
     assert.notEqual(port,4343)
-    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/plan|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
+    assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/(?:plan|note)|campaigns\/[\w-]+\/(?:save|pause|versions(?:\/\d+)?))$/)
     live()
     const result=await new Promise<{status?:number,body:string}>((ok,fail)=>{
       const req=request({
@@ -363,6 +363,14 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
       await withServer(root,serverEnv,async api=>{
         const state=await api<State>('/api/state')
         const final=state.contacts.find(c=>c.id===owner.id)!
+        const note = '/api/contacts/'+final.id+'/note'
+        const text = originalConfig.goal
+        await api(note,{previous:final.managerNote ?? '',text})
+        await api(note,{previous:final.managerNote ?? '',text:''},409)
+        const stored = (await api<State>('/api/state')).contacts.find(c=>c.id===final.id)
+        assert.deepEqual(stored,{...final,managerNote:text})
+        await api(note,{previous:text,text:final.managerNote ?? ''})
+        assert.deepEqual((await api<State>('/api/state')).contacts.find(c=>c.id===final.id),final)
         assert.equal(stageId(final),'offer')
         assert.ok(!final.scheduled&&final.paused&&!final.authorizedVersion)
         assert.deepEqual(state.calls.find(c=>c.id===call.id)?.result,call.result)

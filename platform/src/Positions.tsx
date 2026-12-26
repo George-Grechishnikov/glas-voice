@@ -2,7 +2,7 @@ import {Fragment,useState} from 'react'
 import {ArrowUpRight,ChevronDown,Headphones,Pencil} from 'lucide-react'
 import type {ReactNode} from 'react'
 import type {Call,Field,Item,Fact} from '../shared.ts'
-import type {Card} from './activity.ts'
+import type {ProjectedCard as Card} from './position-export.ts'
 import {fieldRole} from '../field-roles.ts'
 import {cell,indicators,isPrice,itemAmount,positionTitle,type Indicator} from './position-data.ts'
 import {columnKey,itemFact} from './position-fields.ts'
@@ -11,7 +11,7 @@ import './positions.css'
 export type Edit={call:Call,itemId:string|null,field:Field,fact:Fact}
 type Options={openCall:(id:string,ms?:number)=>void,edit:(v:Edit)=>void}
 type ListProps=Options&{
-  fields:Field[],cards:Card[],caption:(c:Card)=>string,details:(c:Card)=>ReactNode
+  fields:Field[],visible:Field[],cards:Card[],caption:(c:Card)=>string,details:(c:Card)=>ReactNode
 }
 const stamp=(ms:number)=>[Math.floor(ms/60000),Math.floor((ms%60000)/1000)].map(n=>String(n).padStart(2,'0')).join(':')
 
@@ -22,7 +22,7 @@ export function positionLabel(item:Item,index:number,fields?:Field[]){
 
 export function IndicatorList({card,item,rows,openCall,edit}:{card:Card,item:Item|null,rows:Indicator[]}&Options){
   const {call,contact}=card
-  const canEdit=call&&(!contact||contact.lastCallId===call.id)
+  const canEdit=call&&contact?.lastCallId===call.id
   const [unfolded,toggle]=useState<string>()
   const open=(ms:number)=>call&&openCall(call.id,ms)
   if(!rows.length)return null
@@ -85,9 +85,8 @@ function Preview({row,extra}:{row?:Indicator,extra?:Indicator}){
     {row.basis&&<small className="pos-stated pos-amount-label">{row.label}</small>}
     <span className={'pos-value pos-'+row.kind} title={row.text}>{row.text}</span>
     {row.basis&&<small className={row.basis==='unclear'?undefined:'pos-stated'}>{row.note}</small>}
-    {row.kind==='saved'&&row.field&&(isPrice(row.field)||fieldRole(row.field)==='vat')&&<small className="pos-stated">{row.note}</small>}
-    {row.kind==='check'&&<small>Черновик · {row.note}</small>}
-    {extra&&<small>{extra.label} {extra.text} · черновик</small>}
+    {row.kind==='check'&&<small title={row.note}>Сверить</small>}
+    {extra&&<small title={extra.note}>{extra.text.startsWith(extra.label)?extra.text:extra.label+' · '+extra.text}</small>}
   </div>
 }
 
@@ -100,32 +99,35 @@ function qualityPreview(rows:Indicator[],visible:Set<string>){
   })
 }
 
-export function Positions({fields,cards,caption,details,openCall,edit}:ListProps){
+export function defaultColumns(fields:Field[]){
+  const primary=['item_anchor','culture','volume','price','vat','quality','shipping'].flatMap(id=>fields.filter(f=>fieldRole(f)===id))
+  return [...primary,...fields.filter(f=>!primary.includes(f))].slice(0,6).map(columnKey)
+}
+
+export function Positions({fields,visible,cards,caption,details,openCall,edit}:ListProps){
   const [opened,setOpen]=useState<string>()
   const withAmounts=cards.some(c=>c.result?.items.some(it=>itemAmount(c.call,it,c.call?.schema?.fields??fields)))
-  const primary=['item_anchor','culture','volume','price','vat','quality','shipping'].flatMap(id=>fields.filter(f=>fieldRole(f)===id))
-  const visible=[...primary,...fields.filter(f=>!primary.includes(f))].slice(0,6)
   const visibleKeys=new Set(visible.map(columnKey))
   const labels:Record<string,string>={price:withAmounts?'Цена и сумма':'Цена',volume:'Объём',vat:'НДС',quality:'Качество',shipping:'Отгрузка'}
   return <div className="pos-wrap">
-    <table className={'pos-table'+(visible.length===6?' pos-wide':'')} aria-label="Позиции из разговоров">
-      <colgroup><col className="pos-contact-col"/>{visible.map(f=><col key={f.id} className={'pos-col-'+(fieldRole(f)??'custom')}/>)}<col className="pos-expand-col"/></colgroup>
+    <table className={'pos-table'+(visible.length===6?' pos-wide':visible.length<4?' pos-narrow':'')} aria-label="Позиции из разговоров">
+      <colgroup><col className="pos-contact-col"/>{visible.map(f=><col key={columnKey(f)} className={'pos-col-'+(fieldRole(f)??'custom')}/>)}<col className="pos-expand-col"/></colgroup>
       <thead><tr><th>Контакт</th>
-        {visible.map(f=><th key={f.id} title={f.label}>{fieldRole(f)===f.id?labels[f.id]??f.label:f.label}</th>)}
+        {visible.map(f=><th key={columnKey(f)} title={f.label}>{fieldRole(f)===f.id?labels[f.id]??f.label:f.label}</th>)}
         <th aria-label="Все показатели"/></tr></thead>
       <tbody>{cards.map(card=>{
         const {result:r,call}=card
         const batch=r?.items.length?r.items:[null]
         return batch.map((item,index)=>{
           const schema=call?.schema?.fields??fields
-          const rows=indicators(r,call,item,schema)
+          const rows=indicators(card.originalResult??r,call,item,schema)
           const byColumn=new Map<string,Indicator>()
           for(const row of rows)if(row.field)byColumn.set(columnKey(row.field),row)
           const key=card.key+'-'+(item?.itemId??'contact')
           const expanded=opened===key
           const termsSaved=item&&r?.acceptance?.terms.includes(item.itemId)
           const displayName=card.company||card.phone||'Без названия'
-          const tag=batch.length>1?' · № '+(index+1):''
+          const tag=card.originalResult&&item?' · № '+(card.originalResult.items.indexOf(item)+1):batch.length>1?' · № '+(index+1):''
           const toggle=()=>setOpen(expanded?undefined:key)
           return <Fragment key={key}>
             <tr className={'pos-overview'+(expanded?' pos-selected':'')}>
@@ -146,7 +148,7 @@ export function Positions({fields,cards,caption,details,openCall,edit}:ListProps
                 const jump=call&&shown?.kind!=='empty'&&(isPrice(f)||role==='vat')?shown?.ms:undefined
                 const optional=role==='quality'||role==='shipping'
                 const style=optional?'is-'+role+(!extra&&(!shown||shown.kind==='empty')?' is-empty':''):jump!=null?'pos-rate':''
-                return <td key={f.id} className={style}>
+                return <td key={columnKey(f)} className={style}>
                   <button type="button" className="pos-preview" aria-expanded={expanded} onClick={toggle}>
                     <span className="pos-name">{amount?.label??(role===f.id?labels[role]:undefined)??row?.label??f.label}</span>
                     {shown&&shown!==row&&!amount&&shown.field&&fieldRole(shown.field)!=='wheat_class'&&<small>{shown.label}</small>}

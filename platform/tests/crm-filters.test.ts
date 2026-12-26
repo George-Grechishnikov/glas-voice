@@ -1,0 +1,95 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { parse } from 'csv-parse/sync'
+import { provisionalFact, type Item, type State } from '../shared.ts'
+import { cardsFor, stageId } from '../src/activity.ts'
+import { conditionProblem, filterCards, filterCount, initialFilters, type Condition } from '../src/crm-filters.ts'
+import { dayInZone, normalize, recentDates } from '../src/filter-utils.ts'
+import { columnKey } from '../src/position-fields.ts'
+import { serializeCards } from '../src/position-export.ts'
+
+test('Даты CRM считаются в календаре кампании, включая обе границы', () => {
+  const zone = 'Europe/Moscow'
+  const midnight = Date.parse('2026-12-31T21:00:00Z')
+  assert.equal(dayInZone(zone)(midnight - 1), '2026-12-31')
+  assert.deepEqual(recentDates(zone, 1, midnight), { from: '2027-01-01', to: '2027-01-01' })
+  assert.deepEqual(recentDates(zone, 7, midnight), { from: '2026-12-26', to: '2027-01-01' })
+  assert.equal(dayInZone(zone)(NaN), '')
+})
+
+test('Фильтры распознают десятичную запятую и пробелы, ошибки не расширяют выборку', () => {
+  const range: Condition = { field: '', mode: 'range', value: '0', upper: '1 000,5' }
+  assert.equal(conditionProblem(range), '')
+  assert.ok(conditionProblem({ ...range, value: range.upper, upper: range.value }))
+  assert.ok(conditionProblem({ ...range, value: '1,2,3' }))
+  assert.ok(conditionProblem({ ...range, value: 'Infinity' }))
+  assert.equal(filterCount({ ...initialFilters, from: '2026-12-31', to: '2027-01-01', conditions: [range] }), 2)
+  assert.equal(normalize(' Ё '), 'е')
+  assert.equal(normalize('1 000'), normalize(1000))
+})
+
+// Optional, read-only. Pass a private /api/state snapshot, never commit it.
+const snapshot = process.env.GLAS_CRM_STATE
+test('Архив · выборка на одной позиции, заявленные цены, экспорт и сохранность оригинала', {
+  skip: !snapshot && 'Для интеграционной проверки нужен GLAS_CRM_STATE'
+}, async t => {
+  const state: State = JSON.parse(await readFile(snapshot!, 'utf8'))
+  let total = 0, splits = 0, comparisons = 0
+  const before = JSON.stringify(state)
+  for (const campaign of state.campaigns) {
+    const all = cardsFor(state.contacts.filter(c => c.campaignId === campaign.id),
+      state.calls.filter(c => c.campaignId === campaign.id))
+    total += all.length
+    const day = dayInZone(campaign.config.phone.timezone)
+    const byDate = filterCards(all, campaign, { ...initialFilters, sort: 'earliest' })
+    const times = byDate.map(c => Date.parse(c.attempt?.started ?? c.call?.started ?? '')).filter(Number.isFinite)
+    assert.deepEqual(times, times.toSorted((a, b) => a - b))
+    for (const card of all) {
+      const { result, call, attempt, contact } = card
+      const date = day(Date.parse(attempt?.started ?? call?.started ?? ''))
+      const stage = campaign.config.stages.find(s => s.id === stageId(contact, result))?.id ?? ':missing'
+      const status = contact?.status ?? attempt?.status ?? call?.status ?? ''
+      const selected = filterCards([card], campaign, { ...initialFilters, stage, status, from: date, to: date })
+      assert.ok(selected.length === 1 && selected[0] === card)
+      if (!result || result.items.length < 2) continue
+      const schema = call?.schema?.fields ?? campaign.config.fields
+      for (const field of schema.filter(f => f.scope === 'item' && f.type === 'number')) {
+        for (const item of result.items) {
+          const fact = item.fields[field.id]
+          if (!fact || typeof fact.value !== 'number' || provisionalFact(fact)) continue
+          const value = String(fact.value)
+          const range: Condition = { mode: 'range', field: columnKey(field), value, upper: value }
+          const filtered = filterCards([card], campaign, { ...initialFilters, conditions: [range] })
+          const expected: Item[] = result.items.filter(i => i.fields[field.id]?.value === fact.value && !provisionalFact(i.fields[field.id]))
+          const ids: string[] = expected.map(i => i.itemId)
+          assert.deepEqual(filtered[0]?.result?.items.map(i => i.itemId), ids)
+          if (expected.length === result.items.length) continue
+          splits++
+          assert.ok(filtered[0].originalResult === result && filtered[0].call === call)
+          const [record] = JSON.parse(serializeCards(filtered, campaign, 'json')).records
+          assert.deepEqual(record.result.items.map((i: { itemId: string }) => i.itemId), ids)
+          for (const row of [...record.mentions, ...record.prices, ...record.sources, ...record.amounts, ...record.unconfirmed]) {
+            assert.ok(row.itemId == null || ids.includes(row.itemId))
+          }
+          assert.ok(record.result.acceptance?.terms.every((id: string) => ids.includes(id)) ?? true)
+          const [header, ...csv]: string[][] = parse(serializeCards(filtered, campaign, 'csv'), { delimiter: ';', bom: true })
+          assert.deepEqual(csv.map(row => row[header.indexOf('ID позиции')]), ids)
+          for (const second of schema.filter(f => f.scope === 'item' && f.type === 'number')) {
+            if (field === second) continue
+            for (const other of result.items) {
+              const amount = other.fields[second.id]?.value
+              if (typeof amount !== 'number' || expected.some(i => i.fields[second.id]?.value === amount)) continue
+              const secondRange: Condition = { ...range, field: columnKey(second), value: String(amount), upper: String(amount) }
+              assert.equal(filterCards([card], campaign, { ...initialFilters, conditions: [range, secondRange] }).length, 0)
+              comparisons++
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(total > 0 && splits > 0, 'Нужны реальные многопозиционные карточки с разными числовыми значениями')
+  assert.ok(JSON.stringify(state) === before)
+  t.diagnostic('Карточек ' + total + ', частичных выгрузок ' + splits + ', исключённых пересечений ' + comparisons)
+})

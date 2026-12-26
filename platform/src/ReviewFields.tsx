@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react'
 import type { Call, Field, Item, Result } from '../shared.ts'
-import type { Card } from './activity.ts'
+import type { ProjectedCard as Card } from './position-export.ts'
 import { fieldRole } from '../field-roles.ts'
 import { indicators, positionTitle, type Indicator } from './position-data.ts'
 import { itemFact } from './position-fields.ts'
@@ -29,10 +29,11 @@ export function ReviewFields({ card, result, schema, openCall, edit }: Props) {
   const { call } = card
   const groups = [...result.items, null].flatMap((item, index) => {
     const scope = item ? 'item' : 'contact'
-    const rows = indicators(result, call, item, schema).filter(row => !row.field || row.field.scope === scope)
+    const rows = indicators(card.originalResult ?? result, call, item, schema).filter(row => !row.field || row.field.scope === scope)
     if (!rows.length) return []
     const issues = rows.filter(row => needsAttention(row, item, schema))
-    const title = item ? positionTitle(item, schema) || 'Позиция ' + (index + 1) : 'По контакту'
+    const ordinal = item && card.originalResult ? card.originalResult.items.indexOf(item) : index
+    const title = item ? positionTitle(item, schema) || 'Позиция ' + (ordinal + 1) : 'По контакту'
     return [{ key: item?.itemId ?? 'contact', title, item, rows, issues }]
   })
   const total = groups.reduce((count, g) => count + g.issues.length, 0)

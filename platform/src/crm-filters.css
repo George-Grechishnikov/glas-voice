@@ -1,0 +1,121 @@
+.fn-root .cf-tools {
+  --cf-ink:#222b26;
+  --cf-green:#195d45;
+  --cf-pale:#ebf4ef;
+  --cf-border:#e1e4df;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+  container-type:inline-size;
+  font-size:13px;
+  color:var(--cf-ink);
+}
+.cf-tools :is(button,select,input){font:inherit}
+.cf-tools button{font-weight:530}
+.cf-tools :is(label,select,input){min-width:0}
+.cf-tools :is(select,input){font-size:13px;font-weight:430}
+.cf-tools .cf-toolbar,.cf-tools .cf-row,.cf-tools .cf-end,.cf-active,
+.cf-active button,.cf-data .cf-row label,.cf-dates>div,.cf-shortcuts,.cf-link,.cf-sort,.cf-rule>div {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.cf-tools .cf-toolbar,.cf-row,.cf-dates>div:last-of-type,.cf-shortcuts,.cf-active,.cf-tools .cf-end{flex-wrap:wrap}
+.cf-tools .cf-toolbar .fn-search{
+  min-height:42px;
+  flex:1;
+  min-width:190px;
+  border:1px solid var(--cf-border);
+  box-shadow:none;
+  border-radius:10px;
+}
+.cf-tools .fn-search:focus-within{outline:2px solid var(--cf-green);outline-offset:1px}
+.cf-tools .cf-toolbar>.btn,.cf-tools .cf-sort select{min-height:42px;border-radius:10px;padding-block:7px}
+.cf-tools .cf-toolbar .btn{color:var(--cf-ink);border-color:var(--cf-border);box-shadow:none;padding-inline:12px}
+.cf-tools .cf-toolbar .btn:is([data-active=true],[aria-expanded=true]){
+  color:var(--cf-green);
+  background:var(--cf-pale);
+  border-color:#b9d8c7;
+}
+.cf-tools .cf-toggle b{
+  font-size:12px;
+  color:white;
+  background:var(--cf-green);
+  border-radius:20px;
+  padding:1px 6px;
+}
+.cf-toolbar .cf-sort{position:relative}
+.cf-sort select{width:176px;font-weight:510}
+.cf-sort svg,.cf-data label svg{position:absolute;left:11px;pointer-events:none}
+.cf-tools .cf-sort select,.cf-tools .cf-data label select{padding-left:34px}
+.cf-tools .cf-panel{padding:18px;display:grid;gap:16px;box-shadow:none;grid-template-columns:minmax(0,1fr);border-radius:15px}
+.cf-tools .cf-panel strong{font-size:14px;font-weight:610;letter-spacing:-.02em}
+.cf-tools .cf-grid,.cf-tools .cf-pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.cf-tools .cf-grid label,.cf-tools .cf-data{display:grid;gap:6px;font-weight:540}
+.cf-tools .cf-data{grid-template-columns:minmax(0,1fr);gap:10px}
+.cf-tools .cf-row{justify-content:space-between}
+.cf-tools .cf-pick label{display:flex;align-items:flex-start;gap:9px;line-height:1.4;cursor:pointer}
+.cf-tools .cf-pick label:has(:disabled){color:#787977}
+.cf-tools .cf-pick input{accent-color:var(--cf-green)}
+.cf-tools .cf-text{color:var(--cf-green);min-height:32px;padding-inline:4px}
+.cf-tools .cf-text:hover{text-decoration:underline;text-underline-offset:3px}
+.cf-tools .cf-link{padding:5px 10px;border-radius:8px;font-size:12px;background:#f4f5f2;min-height:31px;gap:4px}
+.cf-tools .cf-link:hover{background:var(--cf-pale);color:var(--cf-green)}
+.cf-dates{display:grid;grid-template-columns:minmax(140px,1fr) minmax(295px,1.5fr) auto;align-items:center;gap:10px}
+.cf-tools .cf-dates>span{font-weight:540}
+.cf-tools .cf-dates>span small{display:block}
+.cf-tools .cf-panel small{font-size:12px;font-weight:420;color:var(--muted)}
+.cf-tools .cf-panel [role=alert]{color:#9c391d;grid-column:1/-1}
+.cf-tools .cf-data,.cf-tools .cf-end{border-top:1px solid var(--cf-border);padding-top:14px}
+.cf-tools .cf-end{justify-content:flex-end}
+.cf-tools .cf-end .cf-text{margin-right:auto}
+.cf-tools .cf-data .cf-row label{position:relative;max-width:100%}
+.cf-data label select{width:204px}
+.cf-tools .cf-rule{display:grid;gap:8px;align-items:center;grid-template-columns:minmax(0,1fr) 165px minmax(0,1.3fr) 34px}
+.cf-tools .cf-rule>div:empty{display:none}
+.cf-tools .cf-rule>button{grid-column:4;grid-row:1}
+.cf-tools .cf-rule>small{grid-column:3/4}
+.cf-tools .cf-rule input{flex:1}
+.cf-active>strong{font-size:12.5px;font-weight:540;color:#585f5b;font-variant-numeric:tabular-nums;margin-right:4px}
+.cf-active>span{max-width:100%;min-width:0}
+.cf-tools .cf-active button:not(.cf-text){background:var(--cf-pale);color:var(--cf-green);min-height:30px;max-width:100%;padding:4px 10px;border-radius:20px;font-size:12px}
+.cf-active button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:320px}
+.cf-tools .cf-active button:not(.cf-text):hover{background:#deeee6}
+@container (max-width:795px){
+  .cf-tools .cf-dates{grid-template-columns:minmax(0,1fr) minmax(295px,1.5fr)}
+  .cf-tools .cf-dates>div:last-of-type{grid-column:1/-1}
+  .cf-tools .cf-columns span{display:none}
+  .cf-tools .cf-pick{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:610px){
+  .cf-tools .cf-toolbar .fn-search{flex:none;min-width:0;width:100%}
+  .cf-tools .cf-toolbar{gap:6px}
+  .cf-tools .cf-toolbar>.btn{padding-inline:10px;gap:6px}
+  .cf-tools .cf-toolbar>.cf-sort{flex:1;min-width:0}
+  .cf-tools .cf-sort select{width:100%}
+  .cf-tools .cf-grid,.cf-tools .cf-dates,.cf-tools .cf-pick{grid-template-columns:minmax(0,1fr)}
+  .cf-tools .cf-panel{padding:14px}
+  .cf-tools .cf-dates input{appearance:none;padding-inline:5px;text-align:center;min-height:43px}
+  .cf-tools .cf-dates>span small{display:inline;margin-left:8px}
+  .cf-tools .cf-dates>div{gap:5px}
+  .cf-tools .cf-link{min-height:35px}
+  .cf-tools .cf-rule{grid-template-columns:minmax(0,1fr) 34px;padding-top:8px;border-top:1px solid var(--cf-border)}
+  .cf-tools .cf-rule>button{grid-column:2}
+  .cf-tools .cf-rule>:is(select,div,small){grid-column:1/-1}
+  .cf-tools .cf-panel :is(input,select){font-size:16px}
+  .cf-tools .cf-panel .cf-data label select{width:100%}
+}
+@container (max-width:363px){
+  .cf-toolbar .cf-sort select{padding-left:10px}
+  .cf-tools .cf-sort svg{display:none}
+  .cf-tools .cf-grid,.cf-tools .cf-panel{gap:10px}
+  .cf-tools .cf-dates>div:first-of-type{display:grid;grid-template-columns:minmax(0,1fr)}
+  .cf-tools .cf-dates>div:first-of-type span{display:none}
+}
+@container(max-width:363px){
+  .cf-tools .cf-toolbar>.cf-sort{flex:none;min-width:0;width:40px}
+  .cf-tools .cf-toolbar .cf-sort select{padding:0;color:transparent;background-image:none}
+  .cf-tools .cf-sort svg{display:block;left:12px}
+  .cf-tools .cf-sort option{color:var(--cf-ink)}
+  .cf-tools .cf-toolbar>.cf-toggle{flex:1}
+}

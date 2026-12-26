@@ -207,3 +207,22 @@
   .pos-tasks .pos-indicator.pos-check .pos-status {padding-right:8px}
   .pos-tasks .pos-source .fn-pencil {min-width:36px;border-radius:8px;background:#f7f6f3}
 }
+.pos-table.pos-narrow :is(.pos-col-culture,.pos-col-price,.pos-col-volume,.pos-col-vat){width:auto}
+.pos-table.pos-narrow .pos-contact-col{width:30%}
+.pos-table .pos-overview .pos-value.pos-check{color:#7d4117}
+.pos-table .pos-overview .pos-value.pos-saved{font-weight:570}
+
+.pos-table .pos-rate .pos-audio{font-size:12px;min-height:29px}
+.pos-overview .pos-peek small+small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pos-overview .pos-expand button[aria-expanded=true]{background:#e3f0e8;color:#216749}
+.pos-wrap .pos-overview.pos-selected,.pos-wrap .pos-more{background:#f5f9f6}
+.pos-wrap .pos-more{margin-inline:-22px;padding-inline:22px}
+.pos-wrap .pos-trace:hover .pos-value,.pos-wrap .pos-trace[aria-expanded=true] .pos-value,.pos-wrap .pos-audio:hover{color:#1e6449}
+.pos-wrap button:focus-visible{outline-color:#267153}
+@container(max-width:900px){
+  .pos-wrap .pos-more{margin-inline:-14px;padding-inline:14px}
+}
+@container(max-width:660px){
+  .pos-wrap .pos-more{margin:0;padding:12px 16px}
+  .pos-table .pos-rate .pos-audio{min-height:35px}
+}

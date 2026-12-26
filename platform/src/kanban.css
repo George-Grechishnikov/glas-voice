@@ -67,3 +67,21 @@
  .kb-links a,.kb-links button{min-height:36px}
 }
 @media(max-width:380px){.kb-top,.kb-top .journal-link{font-size:12px}.kb-top a{gap:4px}.kb-top a span{padding-left:5px;margin-left:1px}}
+.kb-top>div{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;margin-left:auto}
+.kb-top .kb-toggle{color:#486152;font-weight:520}
+.fn-root .kb-board .fn-column[data-filled=true]{background:#eff1ed}
+.fn-root .kb-board .fn-column[data-filled=true] h3{min-height:30px;align-items:baseline}
+.fn-root .kb-board .fn-column[data-over=true]{box-shadow:inset 0 0 0 2px #397558;background:#edf7ef}
+.fn-root .kb-board .fn-column[data-stage=""]{--tone:#9e844e}
+.fn-root .kb-card[data-focus=true]{outline-color:#338264}
+.fn-root .kb-card .fn-link,.fn-root .kb-top :is(a,button):hover,.fn-root .kb-links a:hover{color:#206347}
+.kb-card .kb-quote{padding:5px 0;align-items:baseline}
+.kb-card .kb-quote+.kb-quote{border-top:1px dashed #e7e8e4}
+.kb-card .kb-quote span:first-child{font-weight:490;color:#444941}
+.kb-card .kb-plan{gap:4px}
+.kb-card .kb-plan strong{font-size:13px}
+.kb-card .kb-lots>b{color:#6a706c;font-size:12px;font-weight:490}
+@media(max-width:800px){
+  .kb-top>div{margin-left:0;justify-content:space-between;width:100%}
+  .kb-top button.kb-toggle{min-height:34px}
+}

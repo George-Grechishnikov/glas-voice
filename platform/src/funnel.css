@@ -56,3 +56,18 @@
   .fn-pencil{width:35px;height:38px}
   .fn-link{min-height:32px}
 }
+.fn-root{--fn-green:#1a6146}
+.fn-root .fn-links{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
+.fn-root .fn-short{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#626762;font-size:13px}
+.fn-root .fn-reason{font-size:13px;color:#606460}
+.fn-root .fn-reason summary{font-weight:530;cursor:pointer;padding:5px 0}
+.fn-root .fn-reason p{margin:5px 0 9px;max-width:84ch;line-height:1.6}
+.fn-root .fn-inspect[aria-expanded=true] svg{transform:rotate(180deg)}
+.fn-root .fn-inspect[aria-expanded=true]{color:#205e44;background:#edf5ef;border-color:#cee3d7}
+.fn-root .pos-review:has(.fn-inspect[aria-expanded=true]){border-color:#c2dacf}
+@media(max-width:680px){
+  .fn-root>.fn-bar>.fn-export{flex:none}
+  .fn-root .fn-links{justify-content:space-between;width:100%}
+  .fn-root .fn-details .fn-bar{gap:6px;align-items:start}
+  .fn-root .fn-links .fn-inspect{min-height:38px}
+}

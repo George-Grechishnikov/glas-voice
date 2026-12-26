@@ -9,7 +9,7 @@ export const fmt = (v:Fact['value']|undefined) => v == null ? '—' : typeof v==
 export const timestamp = (ms:number) => Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
 export const source = (f:Fact|undefined) => f?.toolCallId ? 'API · '+f.toolCallId :
   f?.quote ? [f,...(f.related??[])].map(q=>(q.ms!=null ? timestamp(q.ms)+' · ' : '')+'«'+q.quote+'»').join(' / ') : ''
-function csvCell(value:unknown){
+export function csvCell(value:unknown){
   let s = value == null ? '' : String(value)
   if (typeof value==='string' && /^(?:[\t\r\n]|[\s\u0000-\u001f\u200b-\u200f]*[=+@\-＝＋＠－])/u.test(s)) s="'"+s
   return '"'+s.replaceAll('"','""')+'"'
@@ -21,7 +21,8 @@ export const stepLabel = (c:Card) => {
 }
 export const enabled=(campaign:Campaign,p?:Contact)=>!!p?.scheduled&&!campaign.paused&&permitted(campaign,p)
 
-export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json'){
+export type ProjectedCard = Card & {originalResult?:Result}
+export function serializeCards(cards:ProjectedCard[],campaign:Campaign,format:'csv'|'json'){
   const fields = campaign.config.fields
   // Keep the original result intact. Add a human-readable price status and
   // the source clips even for drafts. Shared notes belong to the call once.
@@ -34,7 +35,7 @@ export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json
   if(format==='json') {
     body=JSON.stringify({
       campaignId:campaign.id,fields,stages:campaign.config.stages,timezone:campaign.config.phone.timezone,
-      records:cards.map(({company,phone,contact,call,attempt,result})=>{
+      records:cards.map(({company,phone,contact,call,attempt,result,originalResult})=>{
         const schema=call?.schema?.fields??fields
         const role=roleIndex(schema)
         return {company,phone,
@@ -54,9 +55,10 @@ export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json
         sources:rowsFor(result).flatMap((item,i)=>Object.entries({...item?.fields,...(!i?result?.fields:{})})
           .flatMap(([id,fact])=>fact.value==null?[]:[{itemId:item?.fields[id]?item.itemId:null,
             id,status:factStatus(role(id),fact),toolCallId:fact.toolCallId,clips:evidenceClips(call,fact)}])),
-        mentions:projectedMentions(call,schema),
+        mentions:projectedMentions(call,schema).filter(m=>!originalResult || m.itemId==null ||
+          result?.items.some(item=>item.itemId===m.itemId)),
         unassigned:unassignedMentions(call,schema),
-        unconfirmed:rowsFor(result).flatMap((item,i)=>pending(result,call,item,i))}
+        unconfirmed:rowsFor(result).flatMap((item,i)=>pending(originalResult??result,call,item,i))}
       })
     },null,2)
   } else {
@@ -82,7 +84,7 @@ export function serializeCards(cards:Card[],campaign:Campaign,format:'csv'|'json
       const schema=call?.schema?.fields??fields
       const indexByKey=fieldIndex(schema)
       return rowsFor(r).map((item,index)=>{
-        const drafts=pending(r,call,item,index)
+        const drafts=pending(card.originalResult??r,call,item,index)
         const amount=itemAmount(call,item,schema)
         return [
           call?.id??attempt?.id,contact?.id ?? call?.contactId,call?.version??attempt?.version,call?.started??attempt?.started,

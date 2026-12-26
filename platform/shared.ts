@@ -117,7 +117,7 @@ export type Call={
  status:CallStatus,started:string,ended:string|null,durationMs:number,transcript:Line[],recording:boolean,
  schema?:CallSchema,transcriptState?:TranscriptState,analysisAt?:string,analysis?:AnalysisReceipt,edited?:boolean,tools:ToolLog[],metrics:Record<string,unknown>,result:Result|null,error?:string,source:'sip-lab'|'platform',profile:string
 }
-export type Contact={id:string,campaignId:string,company:string,phone:string,alternatePhones?:string[],status:CallStatus,nextAction?:Action,
+export type Contact={managerNote?:string,id:string,campaignId:string,company:string,phone:string,alternatePhones?:string[],status:CallStatus,nextAction?:Action,
  stageOverride?:{id:string|null,callId:string|null,version:number,updatedAt:string},stageUpdatedAt?:string,
  callbackJob?:{callId:string,requestedAt:string,route:CallRoute,voice?:CampaignVoice,reason:string,hold?:string},
  retryJob?:{callId:string,route:'giga'|'giga-speechkit',voice:CampaignVoice,scheduled:string},

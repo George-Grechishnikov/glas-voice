@@ -33,6 +33,22 @@ export function registerContacts(app: FastifyInstance, analyzing: ReviewJobs) {
     })
   })
 
+  app.post('/api/contacts/:id/note', async req => {
+    const { id } = ident.parse(req.params)
+    const { previous, text } = z.strictObject({
+      previous: z.string().max(2000),
+      text: z.string().trim().max(2000).refine(value => !value.includes('\0'))
+    }).parse(req.body)
+    return write(async q => {
+      const contact = await one('contacts', id, q)
+      ensure((contact.managerNote ?? '') === previous, 'Заметка уже изменилась. Обновите карточку.', 409)
+      if (text) contact.managerNote = text
+      else delete contact.managerNote
+      await put('contacts', contact, q)
+      return { ok: true }
+    })
+  })
+
   app.post('/api/contacts/:id/plan', async req => {
     const { id } = ident.parse(req.params)
     const b = planInput.parse(req.body)

@@ -1,0 +1,4 @@
+.manager-note{display:flex;gap:6px;align-items:flex-start;color:#595850;max-width:100%;font-size:13px;line-height:1.45;padding:5px 0}
+.manager-note svg{margin-top:2px}
+.manager-note span{white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.manager-note:hover{color:var(--accent)}

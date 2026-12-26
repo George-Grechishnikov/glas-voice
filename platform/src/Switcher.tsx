@@ -19,7 +19,12 @@ export function Switcher({campaigns,id,choose,create,jump,close}:Props){
  const menu=useRef<HTMLDivElement>(null)
  const query=norm(text.trim())
  const rows=[
-  ...campaigns.map(c=>({name:c.draft.name||'Без названия',description:[c.draft.manager,c.version?'Версия '+c.version:'Черновик'].filter(Boolean).join(' · '),active:c.id===id,key:c.id,icon:AudioLines,run:()=>choose(c.id)})),
+  ...campaigns.map(c=>{
+    const visible=c.version?c.config:c.draft
+    const draft=c.version&&c.dirty&&c.draft.name!==visible.name?'Черновик · '+c.draft.name:''
+    const description=[visible.manager,c.version?'Версия '+c.version:'Черновик',draft].filter(Boolean).join(' · ')
+    return {name:visible.name||'Без названия',description,active:c.id===id,key:c.id,icon:AudioLines,run:()=>choose(c.id)}
+  }),
   {name:'Новая кампания',description:'',active:false,key:'create',icon:Plus,run:create},
   ...targets.map(([key,name,icon])=>({name,description:'',active:false,key,icon,run:()=>jump(key)}))
  ].filter(x=>norm(x.name+' '+x.description).includes(query))
@@ -33,7 +38,8 @@ export function Switcher({campaigns,id,choose,create,jump,close}:Props){
  return <Dialog title="Быстрый переход" onClose={close}>
   <div className="command-box">
    <label className="command-search"><Search size={19}/><input ref={input} value={text} placeholder="Найти кампанию или раздел" aria-label="Найти кампанию или раздел"
-    onChange={e=>{setText(e.target.value);focus(0)}} onKeyDown={e=>{
+    onChange={e=>{setText(e.target.value);focus(0);menu.current?.scrollTo(0,0)}} onKeyDown={e=>{
+     if(e.nativeEvent.isComposing)return
      if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();shift(selected+(e.key==='ArrowDown'?1:-1))}
      if(e.key==='Enter'&&selected>=0){e.preventDefault();rows[selected].run()}
     }}/><kbd>esc</kbd></label>

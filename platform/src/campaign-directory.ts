@@ -27,7 +27,8 @@ export function campaignIndex(s: Omit<State, 'phone'> & { phone: Pick<State['pho
       label: stats.label, dirty: !c.version || c.dirty,
       count: contacts.length, tried: stats.tried, review: stats.review,
       spoken: stats.spoken,
-      items: stats.items, key: keywords(c)
+      items: stats.items, key: keywords(c),
+      fields: c.draft.fields.length, stages: c.draft.stages.length, rules: c.draft.rules.length
     }
   })
 }

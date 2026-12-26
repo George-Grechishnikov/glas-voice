@@ -1,17 +1,18 @@
+import { preference, setPreference } from './preferences.ts'
 import { useMemo, useState } from 'react'
 import { ChevronRight, Copy, FileClock, Search, SlidersHorizontal, Star, X } from 'lucide-react'
 import type { State } from '../shared.ts'
 import { campaignIndex, directoryRows, initialDirectory, orders, scopes, type DirectoryFilter } from './campaign-directory.ts'
 import './campaign-directory.css'
 
-export type CampaignTarget = 'script' | 'results' | 'history' | 'review'
+export type CampaignTarget = 'script' | 'fields' | 'rules' | 'results' | 'history' | 'review' | 'table' | 'answered' | 'contacts'
 export type DirectoryActions = {
   activate: (id: string, target?: CampaignTarget) => void, duplicate: (id: string) => void
 }
 const favoriteKey = 'glas.campaign.favorites'
 function loadFavorites() {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(favoriteKey) ?? '[]')
+    const list: unknown = JSON.parse(preference(favoriteKey) ?? '[]')
     if (Array.isArray(list)) return new Set<string>(list.filter(key => typeof key === 'string'))
   } catch { /* Continue in memory if storage is unavailable. */ }
   return new Set<string>()
@@ -27,7 +28,7 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
   const [favorites, setFavorites] = useState(loadFavorites)
   const rows = useMemo(() => campaignIndex(state), [state])
   const visible = directoryRows(rows, filters, favorites)
-  const filtered = filters.search || filters.scope !== 'all'
+  const filtered = filters.search.trim() || filters.scope !== 'all'
   function change(patch: Partial<DirectoryFilter>) {
     lastView = { ...filters, ...patch }
     show(lastView)
@@ -37,7 +38,7 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
     if (next.has(id)) next.delete(id)
     else next.add(id)
     setFavorites(next)
-    try { localStorage.setItem(favoriteKey, JSON.stringify([...next])) } catch { /* tab only */ }
+    setPreference(favoriteKey, JSON.stringify([...next]))
   }
   return <section className="directory" aria-label="Список кампаний">
     <div className="dir-tools">
@@ -49,9 +50,9 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
         {options(orders)}</select>
     </div>
     <div className="dir-summary"><span role="status">{filtered ? 'Найдено ' + visible.length + ' из ' + rows.length : 'Всего кампаний · ' + rows.length}</span>
-      {filtered && <button onClick={() => change(initialDirectory)}>Сбросить <X size={14}/></button>}
+      {(filtered || filters.sort !== initialDirectory.sort) && <button onClick={() => change(initialDirectory)}>Сбросить <X size={14}/></button>}
     </div>
-    {!visible.length && <div className="dir-empty">{filters.scope === 'favorites' && !favorites.size
+    {!visible.length && <div className="dir-empty">{filters.scope === 'favorites' && !rows.some(row => favorites.has(row.id))
       ? 'Отметьте нужные кампании звёздочкой, чтобы быстро вернуться к ним.' : 'По этим условиям кампаний нет.'}</div>}
     {visible.map(row => {
       const pinned = favorites.has(row.id)
@@ -67,10 +68,18 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
           </button>
         </div>
         <div className="dir-stats">
-          <div><small>Охват</small><b>{row.count ? row.tried + ' из ' + row.count : '—'}</b>
-            {row.count > 0 && <progress max={row.count} value={row.tried} aria-label="Охват"/>}</div>
-          <div><small>Ответили</small><b>{row.spoken}</b></div>
-          <div><small>Позиции</small><b>{row.items}</b></div>
+          {row.version ? <>
+            <button title="Контакты кампании" onClick={() => activate(row.id, 'contacts')}>
+              <small>Охват</small><b>{row.count ? row.tried + ' из ' + row.count : '—'}</b>
+              {row.count > 0 && <progress max={row.count} value={row.tried} aria-label="Охват"/>}
+            </button>
+            <button title="Звонки с ответом" onClick={() => activate(row.id, 'answered')}><small>Ответили</small><b>{row.spoken}</b></button>
+            <button title="Таблица позиций" onClick={() => activate(row.id, 'table')}><small>Позиции</small><b>{row.items}</b></button>
+          </> : <>
+            <button onClick={() => activate(row.id, 'fields')}><small>Поля CRM</small><b>{row.fields}</b></button>
+            <button onClick={() => activate(row.id, 'rules')}><small>Этапы</small><b>{row.stages}</b></button>
+            <button onClick={() => activate(row.id, 'rules')}><small>Правила</small><b>{row.rules}</b></button>
+          </>}
         </div>
         <div className="dir-actions">
           {!row.version && <button className="dir-resume" onClick={() => activate(row.id, 'script')}>Продолжить настройку</button>}

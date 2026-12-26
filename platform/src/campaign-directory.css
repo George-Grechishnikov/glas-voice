@@ -21,7 +21,14 @@
 .dir-badge[data-status=paused] i,.dir-badge[data-status=draft] i{background:#c58323}
 .dir-badge[data-status=live] i{background:#238250}
 .dir-stats{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:17px;font-variant-numeric:tabular-nums}
-.dir-stats div{display:grid;gap:3px;align-content:start;align-items:start}
+.dir-stats button{display:grid;gap:3px;align-content:start;align-items:start;min-width:0;min-height:50px;text-align:left;border-radius:8px}
+.dir-stats button:hover,.dir-stats button:focus-visible{background:#f2f6f2;box-shadow:0 0 0 5px #f2f6f2;color:#15543e}
+.dir-stats button:hover small{color:inherit}
+.dir-card button:focus-visible,.dir-summary button:focus-visible{outline:2px solid #227254;outline-offset:3px}
+.dir-title strong svg{flex:none}
+.dir-id,.dir-title,.dir-stats{min-width:0}
+.dir-stats b{overflow-wrap:anywhere}
+.dir-card:focus-within{border-color:#b3c8bf}
 .dir-stats small{color:var(--muted);font-size:13px}
 .dir-stats b{font-size:19px;letter-spacing:-.04em;font-weight:580;line-height:1.25}
 .dir-stats progress{accent-color:#207658;width:100%;max-width:85px;height:4px}
@@ -47,7 +54,8 @@
 }
 @container directory (max-width:460px){
  .dir-actions button span{display:none}
- .dir-actions button{padding-inline:7px}
+ .dir-actions button{padding-inline:7px;min-width:38px}
+ .dir-star{width:40px;height:40px}
 }
 @container directory (max-width:329px){
  .dir-card{padding-inline:12px}

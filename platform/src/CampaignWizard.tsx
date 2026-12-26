@@ -33,6 +33,7 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
   const [summary, setSummary] = useState('')
   const [counts, setCounts] = useState({ tools: 0, docs: 0 })
   const [name, rename] = useState('')
+  const [customName, setCustomName] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -62,11 +63,12 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
         includeKnowledge: false, includeTools: false })
       setSummary((usePublished ? 'Версия ' + from.version : 'Черновик') + ' · ' + config.name)
       setCounts({ tools: config.tools.length, docs: config.knowledge.length })
-      if (!name) rename(copyName(config.name, taken))
+      if (!customName) rename(copyName(config.name, taken))
     } else {
       const preset = templates.find(t => t.template === selected)
       if (!preset) return
       setInput({ name, template: preset.template, manager: preset.manager, goal: preset.goal })
+      if (!customName) rename('')
       setSummary(preset.name)
     }
   }
@@ -108,7 +110,7 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
       </> : <form onSubmit={e => { e.preventDefault(); if (!invalid && name.trim() && !busy) create({ ...input, name: name.trim() }) }}>
         <p className="wizard-basis-label">{summary}</p>
         <label className="field"><span>Название кампании</span>
-          <input autoFocus required value={name} disabled={busy} onChange={e => rename(e.target.value)}
+          <input autoFocus required value={name} disabled={busy} onChange={e => { rename(e.target.value); setCustomName(!!e.target.value.trim()) }}
             maxLength={100} placeholder="Как отличить эту кампанию от других?" aria-invalid={invalid}/>
           {invalid && <small role="alert">Кампания с таким названием уже есть.</small>}</label>
         <label className="field"><span>Роль менеджера</span><input maxLength={150} disabled={busy}

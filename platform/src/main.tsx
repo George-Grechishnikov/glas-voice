@@ -1,3 +1,4 @@
+import { preference, setPreference } from './preferences.ts'
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, History, CheckCircle2, ArrowRight, UploadCloud, AlertCircle, Radio, ChevronRight, ChevronLeft, X, Undo2, Save } from 'lucide-react'
@@ -90,14 +91,14 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   // A mobile user can return to the list and open the same URL again.
   // A new request must focus the detail even when the hash hasn't changed.
   const [focusCall, setFocusCall] = useState(initialLink ? 1 : 0)
-  const [paused, setPaused] = useState(() => localStorage.getItem('glas.paused') === 'true')
-  function pauseMotion() { localStorage.setItem('glas.paused', String(!paused)); setPaused(!paused); close() }
+  const [paused, setPaused] = useState(() => preference('glas.paused') === 'true')
+  function pauseMotion() { setPreference('glas.paused', String(!paused)); setPaused(!paused); close() }
   const [page, setPage] = useState<Page>(pageOf)
-  const [compact, shrink] = useState(() => localStorage.getItem('glas.compact') === 'true')
+  const [compact, shrink] = useState(() => preference('glas.compact') === 'true')
   function toggle() {
-    localStorage.setItem('glas.compact', String(!compact)); shrink(!compact)
+    setPreference('glas.compact', String(!compact)); shrink(!compact)
   }
-  const [cid, setCid] = useState(() => initialLink?.campaignId ?? contactLink(s)?.campaignId ?? resultCampaign(s) ?? s.campaigns.find(a => a.id === localStorage.getItem('glas.campaign'))?.id ?? s.campaigns[0].id)
+  const [cid, setCid] = useState(() => initialLink?.campaignId ?? contactLink(s)?.campaignId ?? resultCampaign(s) ?? s.campaigns.find(a => a.id === preference('glas.campaign'))?.id ?? s.campaigns[0].id)
   const [section, setSection] = useState<Section>(() => sectionOf() || 'script')
   const [modal, open] = useState<Modal>(null)
   const [selection, selectCall] = useState<{ id: string, ms?: number }>(initialLink ?? { id: '' })
@@ -197,10 +198,13 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   function choose(id: string, target?: CampaignTarget) {
     if (busy) return
     if (id !== c.id && edits && !confirm('Перейти без сохранения текущих изменений?')) return
-    if (id !== c.id) { setFocusCall(0); setEdits(null); setCid(id); localStorage.setItem('glas.campaign', id); selectCall({ id: '' }); setSection('script') }
-    if (target === 'script') { setSection('script'); navigate('campaigns', 'script', id) }
-    else if (target === 'history') { selectCall({ id: '' }); navigate('history', undefined, id) }
-    else if (target === 'review' || target === 'results') navigate('results', target === 'review' ? 'review' : undefined, id)
+    if (id !== c.id) { setFocusCall(0); setEdits(null); setCid(id); setPreference('glas.campaign', id); selectCall({ id: '' }); setSection('script') }
+    if (target === 'script' || target === 'fields' || target === 'rules') {
+      setSection(target); navigate('campaigns', target, id)
+    } else if (target === 'history' || target === 'answered') {
+      selectCall({ id: '' }); navigate('history', target === 'answered' ? target : undefined, id)
+    } else if (target === 'contacts') navigate('phone', 'contacts', id)
+    else if (target === 'review' || target === 'results' || target === 'table') navigate('results', target === 'results' ? undefined : target, id)
     else if (page === 'campaigns' && (!editing || id !== c.id)) navigate('campaigns', 'overview', id)
     else if (id !== c.id && page !== 'campaigns') {
       const tab = page === 'results' && (detail === 'table' || detail === 'review' || detail === 'refusals') ? detail : undefined
@@ -230,7 +234,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     if (edits && !confirm('Создать кампанию без сохранения изменений текущего черновика?')) return
     await busyAction(async () => {
       const saved = await api<Campaign>('campaigns', input)
-      await refresh(); setCommitted(saved); setEdits(null); setCid(saved.id); localStorage.setItem('glas.campaign', saved.id); setSection('script')
+      await refresh(); setCommitted(saved); setEdits(null); setCid(saved.id); setPreference('glas.campaign', saved.id); setSection('script')
       close(); navigate('campaigns', 'script', saved.id); setNote('Кампания создана в черновике')
     })
   }
@@ -250,7 +254,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           return
         }
         close()
-        setCid(destination); localStorage.setItem('glas.campaign', destination); setEdits(null); selectCall({ id: '' }); setSection('script')
+        setCid(destination); setPreference('glas.campaign', destination); setEdits(null); selectCall({ id: '' }); setSection('script')
       }
       setFocusId(contact?.id)
       if (link) { selectCall(link); setFocusCall(n => n + 1) }

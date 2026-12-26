@@ -30,8 +30,9 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
   const inBlocks = (f: Field) => blocks.filter(b => b.fields.includes(f.id))
   const [active, setActive] = useState<string>()
   const { warnings, hasAnchor } = fieldWarnings(fields)
-  const conflict = warnings.size === 0 && roleProblem(fields)
   const issue = (f: Field) => fieldIssue(f) || warnings.get(f.id) || roleProblem([f])
+  // Match the order of validation on publication, across both sections.
+  const problemField = fields.find(fieldIssue) ?? fields.find(f => issue(f))
   const badRules = new Set(rules.filter(r => ruleIssue(config, r)).map(r => r.id))
   const linked = (f: Field) => rules.filter(r => r.field === f.id)
   const list = fields.filter(f => f.scope === scope)
@@ -62,6 +63,27 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
     setFilter('all')
     search('')
     setActive(undefined)
+  }
+  function revealProblem(field: Field) {
+    reset(field.scope)
+    expand(ids => ids.includes(field.id) ? ids : [...ids, field.id])
+    requestAnimationFrame(() => {
+      const row = document.getElementById(rowKey(field.id))
+      if (!row) return
+      let target = row.querySelector<HTMLElement>('.field-label')
+      if (field.label.trim() && fieldIssue(field)) {
+        const values = field.options?.map(value => value.trim()) ?? []
+        const blank = values.indexOf('')
+        const duplicate = values.findIndex((value, index) => values.indexOf(value) !== index)
+        target = row.querySelectorAll<HTMLInputElement>('.list-options input')[Math.max(0, blank >= 0 ? blank : duplicate)]
+      } else if (field.label.trim()) {
+        const settings = row.querySelector('details')
+        if (settings) settings.open = true
+        target = row.querySelector('.field-settings select')
+      }
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    })
   }
   function append(source?: Field) {
     if (limit) return
@@ -118,7 +140,10 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
       <p>У контакта одна карточка. Каждая позиция занимает отдельную строку.</p></div>
       <button id="add-draft-field" className="btn small" disabled={limit} onClick={() => append()}><Plus />Поле</button></div>
     {limit && <p className="hint">Достигнут лимит в {editorLimits.fields} полей на кампанию.</p>}
-    {conflict && <p role="alert" className="editor-issue">{conflict}</p>}
+    {problemField && <button type="button" className="field-repair" onClick={() => revealProblem(problemField)}>
+      <span>Исправить поле «{problemField.label.trim() || 'Без названия'}» · {labels[problemField.scope]}</span>
+      <ArrowRight size={16} aria-hidden />
+    </button>}
     <CrmBlocksEditor config={config} change={change} />
     <div className="fields-toolbar">
       <div className="tabs">{(['item', 'contact'] as const).map(x =>
@@ -179,7 +204,7 @@ export function FieldsEditor({ config, change, addRule, showRules }: Props) {
             {open && <>
               <div className="field-core">
                 <textarea className="field-label" rows={1} maxLength={200} aria-label="Название поля" placeholder="Название поля"
-                  value={f.label} aria-invalid={!!warning}
+                  value={f.label} aria-invalid={!f.label.trim()}
                   onChange={e => update(f, { label: e.target.value.replace(/[\r\n]+/gu, ' ') })} />
                 <select aria-label="Тип поля" value={f.type} onChange={e => changeType(f, e.target.value as Field['type'])}>
                   {Object.entries(fieldTypes).map(([v, n]) => <option key={v} value={v}>{n}</option>)}

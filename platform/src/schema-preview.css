@@ -88,3 +88,25 @@
   .schema-tools > details > summary { min-height: 40px; gap: 3px }
   .schema-preview-controls > select { font-size: 16px }
 }
+.preview-outcome, .preview-contact { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px }
+.preview-outcome strong { font-size:16px }
+.preview-outcome span { color:#834b11; background:#ffebd2; font-size:13px; border-radius:7px; padding:3px 8px }
+.preview-reason { margin-bottom:7px }
+.preview-contact { padding-top:8px; border-top:1px solid var(--line) }
+.preview-contact p { margin-bottom:0 }
+.preview-contact details { flex:1 0 100%; min-width:0 }
+.preview-items { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr)); gap:12px; margin:14px 0 8px }
+.schema-preview-result .preview-items section {
+  background:var(--surface);
+  padding:14px 16px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  margin:0;
+  min-width:0;
+}
+.preview-items h3 { font-size:14px; margin-bottom:8px }
+.preview-items summary strong { color:var(--draft-accent); font-size:15px }
+.preview-items details[open] p { border-left:2px solid var(--draft-accent); padding-left:10px; font-size:13px }
+.preview-items .preview-missing { font-size:13px; margin:9px 0 0; padding-top:10px; border-top:1px solid var(--rule) }
+:root[data-theme="dark"] .preview-items section { background:var(--raised) }
+:root[data-theme="dark"] .preview-outcome span { background:var(--amber-soft); color:var(--amber) }

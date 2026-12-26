@@ -36,15 +36,16 @@ function Readings({ fields, row }: { fields: Field[], row: Result['fields'] }) {
   const filled = fields.filter(f => row[f.id]?.value != null)
   const missing = fields.filter(f => f.required && row[f.id]?.value == null)
   return <>
-    {!filled.length && !missing.length && <p>В разговоре нет данных для этих полей.</p>}
+    {!filled.length && !missing.length && <p>Дополнительных данных нет.</p>}
     {filled.map(field => {
       const fact = row[field.id]
       return <details key={field.id}>
-        <summary>{field.label} · <strong>{fmt(fact.value)}</strong></summary>
+        <summary>{field.label} · <strong>{typeof fact.value === 'number'
+          ? fact.value.toLocaleString('ru-RU', { maximumFractionDigits: 20 }) : fmt(fact.value)}</strong></summary>
         <p>{source(fact)}</p>
       </details>
     })}
-    {missing.length > 0 && <p>Без значения · {missing.map(f => f.label).join(', ')}</p>}
+    {missing.length > 0 && <p className="preview-missing">Без значения · {missing.map(f => f.label).join(', ')}</p>}
   </>
 }
 
@@ -65,16 +66,26 @@ function Findings({ request, report, zone }: { request: Request, report: Report,
   const stage = request.stages.find(s => s.id === result.stageId)?.label
   const unclear = analysis.mentions.filter(m => m.status === 'unclear')
   return <div className="schema-preview-result" aria-live="polite">
-    <strong>{stage || 'Этап не определён'} · {actionText[result.action]}</strong>
-    <p>{result.refusal !== 'active' && refusalText[result.refusal] + '. '}{result.reason}</p>
+    <div className="preview-outcome">
+      <strong>{stage || 'Этап не определён'}</strong>
+      <span>{actionText[result.action]}</span>
+      {result.refusal !== 'active' && <span>{refusalText[result.refusal]}</span>}
+    </div>
     {result.callbackAt && <p>Просьба о перезвоне · {pretty(result.callbackAt, zone)}</p>}
-    {!!contact.length && <section><strong>Контакт</strong><Readings fields={contact} row={result.fields} /></section>}
+    {result.reason && <details className="preview-reason">
+      <summary>Почему выбран этот результат</summary><p>{result.reason}</p>
+    </details>}
+    {!!contact.length && <div className="preview-contact"><strong>Контакт</strong>
+      <Readings fields={contact} row={result.fields} />
+    </div>}
     {item.length > 0 && !result.items.length && <p>Подтверждённых позиций нет.</p>}
-    {result.items.map((row, i) => <section key={row.itemId}>
-      <strong>Позиция {i + 1}</strong>
-      <Sum row={row} />
-      <Readings fields={item} row={row.fields} />
-    </section>)}
+    {result.items.length > 0 && <div className="preview-items">
+      {result.items.map((row, i) => <section key={row.itemId}>
+        <h3>Позиция {i + 1}</h3>
+        <Sum row={row} />
+        <Readings fields={item} row={row.fields} />
+      </section>)}
+    </div>}
     {unclear.length > 0 && <details>
       <summary>Неоднозначные фрагменты · {unclear.length}</summary>
       {unclear.map((m, i) => <p key={i}>

@@ -1,4 +1,4 @@
-import "./script-editor.css"
+import './script-editor.css'
 import { useState, type ClipboardEvent } from 'react'
 import { ArrowRight, ChevronDown, ChevronRight, Combine, FileText, Plus, Redo2, Scissors, Search, Undo2 } from 'lucide-react'
 import { fieldRole } from '../field-roles.ts'

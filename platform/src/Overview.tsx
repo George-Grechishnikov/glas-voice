@@ -35,7 +35,7 @@ function DraftOverview({ view }: { view: Props }) {
     <strong>{steps.length ? 'Осталось настроить' : published ? 'Изменения в черновике' : 'Основные настройки заполнены'}</strong>
     {!!steps.length && <b>{steps.length}</b>}
    </div>
-   <button className="draft-edit" onClick={view.edit}>Редактор <ArrowUpRight size={15}/></button>
+   <button className="draft-edit" onClick={view.edit}>Студия <ArrowUpRight size={15}/></button>
   </div>
   {steps.map(step => <button key={step.area} className="draft-next" disabled={view.busy}
     onClick={() => activate(campaign.id, step.area)}>
@@ -91,7 +91,7 @@ export function Overview(p:Props){
    <div className="project-actions">
     <button className={'btn call-btn'+(runningHere?' stop-next':'')} disabled={p.busy||!!c.version&&!runningHere&&(!!s.active||blocked)} onClick={runningHere?p.pause:!c.version?p.edit:c.paused&&anyScheduled?p.resume:p.launch}>
      {runningHere?<Pause size={16} fill="currentColor"/>:!c.version?<ArrowRight/>:<Play size={16} fill="currentColor"/>}{launchLabel}</button>
-    {c.version>0&&<button className="btn configure" onClick={p.edit}><SlidersHorizontal size={16}/>Настроить</button>}
+    {c.version>0&&<button className="btn configure" onClick={p.edit}><SlidersHorizontal size={16}/>Студия</button>}
    </div>
    <div className="project-stats">
     <button onClick={p.phone} title="Контакты хотя бы с одной попыткой звонка"><span>Охват</span><strong>{contacts.length?<>{tried}<small> из {contacts.length}</small></>:'0'}</strong>

@@ -138,3 +138,20 @@
 @container draft (max-width: 370px) {
   .field-summary .field-links:not(:empty) { grid-column: 2 / -1; text-align: left }
 }
+.fields-editor .field-repair {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  min-height: 42px;
+  color: var(--red, #91381e);
+  background: var(--red-soft, #fff1eb);
+  font-size: 14px;
+  font-weight: 550;
+  text-align: left;
+  border-radius: 10px;
+}
+.field-repair > span { overflow-wrap: anywhere }
+.field-repair > svg { flex: none }
+.field-repair:hover > span { text-decoration: underline; text-underline-offset: 3px }

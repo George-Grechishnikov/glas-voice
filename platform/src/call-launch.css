@@ -4,13 +4,17 @@
   column-gap: 10px;
   align-items: center;
 }
+.dialog-body .test-line[data-ready=true] .test-icon {
+  color: var(--good);
+  background: var(--good-wash);
+}
 .line-guidance {
   grid-column: 1 / -1;
   border-top: 1px solid var(--line);
   padding-top: 10px;
   font-size: 13px;
   line-height: 1.5;
-  color: #565550;
+  color: var(--muted);
 }
 .call-version, .call-details {
   display: grid;
@@ -33,7 +37,11 @@
   list-style: none;
 }
 .call-disclosure summary::-webkit-details-marker { display: none }
-.call-disclosure[open] summary svg { transform: rotate(180deg) }
+.call-disclosure summary svg { color: var(--muted) }
+@media (prefers-reduced-motion: no-preference) {
+  .call-disclosure summary svg { transition: transform .16s ease }
+}
+.call-disclosure[open] summary svg { transform: rotate(180deg); color: var(--signal-ink) }
 .call-disclosure .call-details { padding-bottom: 14px }
 @media (max-width: 360px) {
   .dialog-body .test-line { grid-template-columns: minmax(0, 1fr) auto }

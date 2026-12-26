@@ -1,14 +1,10 @@
 .fn-root .cf-tools {
-  --cf-ink:#222b26;
-  --cf-green:#195d45;
-  --cf-pale:#ebf4ef;
-  --cf-border:#e1e4df;
   display:grid;
   grid-template-columns:minmax(0,1fr);
   gap:12px;
   container-type:inline-size;
   font-size:13px;
-  color:var(--cf-ink);
+  color:var(--ink);
 }
 .cf-tools :is(button,select,input){font:inherit}
 .cf-tools button{font-weight:530}
@@ -25,22 +21,22 @@
   min-height:42px;
   flex:1;
   min-width:190px;
-  border:1px solid var(--cf-border);
+  border:1px solid var(--line);
   box-shadow:none;
   border-radius:10px;
 }
-.cf-tools .fn-search:focus-within{outline:2px solid var(--cf-green);outline-offset:1px}
+.cf-tools .fn-search:focus-within{outline:2px solid var(--signal-ink);outline-offset:1px}
 .cf-tools .cf-toolbar>.btn,.cf-tools .cf-sort select{min-height:42px;border-radius:10px;padding-block:7px}
-.cf-tools .cf-toolbar .btn{color:var(--cf-ink);border-color:var(--cf-border);box-shadow:none;padding-inline:12px}
+.cf-tools .cf-toolbar .btn{color:var(--ink);border-color:var(--line);box-shadow:none;padding-inline:12px}
 .cf-tools .cf-toolbar .btn:is([data-active=true],[aria-expanded=true]){
-  color:var(--cf-green);
-  background:var(--cf-pale);
-  border-color:#b9d8c7;
+  color:var(--ink);
+  background:var(--quiet);
+  border-color:var(--muted);
 }
 .cf-tools .cf-toggle b{
   font-size:12px;
-  color:white;
-  background:var(--cf-green);
+  color:var(--paper);
+  background:var(--ink);
   border-radius:20px;
   padding:1px 6px;
 }
@@ -56,17 +52,17 @@
 .cf-tools .cf-row{justify-content:space-between}
 .cf-tools .cf-pick label{display:flex;align-items:flex-start;gap:9px;line-height:1.4;cursor:pointer}
 .cf-tools .cf-pick label:has(:disabled){color:#787977}
-.cf-tools .cf-pick input{accent-color:var(--cf-green)}
-.cf-tools .cf-text{color:var(--cf-green);min-height:32px;padding-inline:4px}
+.cf-tools .cf-pick input{accent-color:var(--ink)}
+.cf-tools .cf-text{color:var(--ink);min-height:32px;padding-inline:4px}
 .cf-tools .cf-text:hover{text-decoration:underline;text-underline-offset:3px}
-.cf-tools .cf-link{padding:5px 10px;border-radius:8px;font-size:12px;background:#f4f5f2;min-height:31px;gap:4px}
-.cf-tools .cf-link:hover{background:var(--cf-pale);color:var(--cf-green)}
+.cf-tools .cf-link{padding:5px 10px;border-radius:8px;font-size:12px;background:var(--quiet);min-height:31px;gap:4px}
+.cf-tools .cf-link:hover{background:var(--quiet-hover);color:var(--ink)}
 .cf-dates{display:grid;grid-template-columns:minmax(140px,1fr) minmax(295px,1.5fr) auto;align-items:center;gap:10px}
 .cf-tools .cf-dates>span{font-weight:540}
 .cf-tools .cf-dates>span small{display:block}
 .cf-tools .cf-panel small{font-size:12px;font-weight:420;color:var(--muted)}
 .cf-tools .cf-panel [role=alert]{color:#9c391d;grid-column:1/-1}
-.cf-tools .cf-data,.cf-tools .cf-end{border-top:1px solid var(--cf-border);padding-top:14px}
+.cf-tools .cf-data,.cf-tools .cf-end{border-top:1px solid var(--line);padding-top:14px}
 .cf-tools .cf-end{justify-content:flex-end}
 .cf-tools .cf-end .cf-text{margin-right:auto}
 .cf-tools .cf-data .cf-row label{position:relative;max-width:100%}
@@ -76,11 +72,11 @@
 .cf-tools .cf-rule>button{grid-column:4;grid-row:1}
 .cf-tools .cf-rule>small{grid-column:3/4}
 .cf-tools .cf-rule input{flex:1}
-.cf-active>strong{font-size:12.5px;font-weight:540;color:#585f5b;font-variant-numeric:tabular-nums;margin-right:4px}
+.cf-active>strong{font-size:12.5px;font-weight:540;color:var(--muted);font-variant-numeric:tabular-nums;margin-right:4px}
 .cf-active>span{max-width:100%;min-width:0}
-.cf-tools .cf-active button:not(.cf-text){background:var(--cf-pale);color:var(--cf-green);min-height:30px;max-width:100%;padding:4px 10px;border-radius:20px;font-size:12px}
+.cf-tools .cf-active button:not(.cf-text){background:var(--quiet);color:var(--ink);min-height:30px;max-width:100%;padding:4px 10px;border-radius:20px;font-size:12px}
 .cf-active button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:320px}
-.cf-tools .cf-active button:not(.cf-text):hover{background:#deeee6}
+.cf-tools .cf-active button:not(.cf-text):hover{background:var(--quiet-hover)}
 @container (max-width:795px){
   .cf-tools .cf-dates{grid-template-columns:minmax(0,1fr) minmax(295px,1.5fr)}
   .cf-tools .cf-dates>div:last-of-type{grid-column:1/-1}
@@ -99,7 +95,7 @@
   .cf-tools .cf-dates>span small{display:inline;margin-left:8px}
   .cf-tools .cf-dates>div{gap:5px}
   .cf-tools .cf-link{min-height:35px}
-  .cf-tools .cf-rule{grid-template-columns:minmax(0,1fr) 34px;padding-top:8px;border-top:1px solid var(--cf-border)}
+  .cf-tools .cf-rule{grid-template-columns:minmax(0,1fr) 34px;padding-top:8px;border-top:1px solid var(--line)}
   .cf-tools .cf-rule>button{grid-column:2}
   .cf-tools .cf-rule>:is(select,div,small){grid-column:1/-1}
   .cf-tools .cf-panel :is(input,select){font-size:16px}
@@ -116,18 +112,18 @@
   .cf-tools .cf-toolbar>.cf-sort{flex:none;min-width:0;width:40px}
   .cf-tools .cf-toolbar .cf-sort select{padding:0;color:transparent;background-image:none}
   .cf-tools .cf-sort svg{display:block;left:12px}
-  .cf-tools .cf-sort option{color:var(--cf-ink)}
+  .cf-tools .cf-sort option{color:var(--ink)}
   .cf-tools .cf-toolbar>.cf-toggle{flex:1}
 }
 
 .cf-presets-list,.cf-presets-list>span,.cf-presets-list button{display:flex;align-items:center;gap:6px}
 .cf-presets-list{flex-wrap:wrap}
-.cf-presets-list>span{max-width:100%;border-radius:10px;background:var(--cf-pale);color:var(--cf-green);gap:0}
+.cf-presets-list>span{max-width:100%;border-radius:10px;background:var(--quiet);color:var(--ink);gap:0}
 .cf-presets-list button{min-height:36px;padding:5px 10px;border-radius:9px}
-.cf-presets-list button:hover:not(:disabled){background:#dceae1}
+.cf-presets-list button:hover:not(:disabled){background:var(--quiet-hover)}
 .cf-presets-list button:first-child{min-width:0;text-align:left;overflow-wrap:anywhere}
 .cf-presets-list button:last-child:not(:first-child){flex:none}
-.cf-presets-list button[aria-label]:hover{color:var(--danger);background:#fbeeea}
+.cf-presets-list button[aria-label]:hover{color:var(--red,#9c391d);background:#fbeeea}
 .cf-presets-list>.cf-text{margin-left:auto}
 .cf-presets [role=alert]{color:#a0391d}
 .cf-presets .cf-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -135,9 +131,9 @@
  .cf-presets-list button{min-height:42px}
  .cf-presets-list>span button:last-child{min-width:40px;justify-content:center}
 }
-.cf-tools .cf-dates .cf-link[aria-pressed=true]{background:var(--cf-pale);color:var(--cf-green);box-shadow:inset 0 0 0 1px #b9d8c7}
+.cf-tools .cf-dates .cf-link[aria-pressed=true]{background:var(--quiet);color:var(--ink);box-shadow:inset 0 0 0 1px var(--muted)}
 .cf-tools .cf-presets-list>.cf-text:disabled{text-decoration:none}
-.cf-tools .cf-panel :is(button,input,select):focus-visible{outline:2px solid var(--cf-green);outline-offset:2px}
+.cf-tools .cf-panel :is(button,input,select):focus-visible{outline:2px solid var(--signal-ink);outline-offset:2px}
 
 .cf-tools .cf-sort-note{font-size:12px;color:var(--muted);line-height:1.45}
 .cf-tools .cf-warning{justify-self:start;text-align:left;color:#9c391d;text-decoration:underline;text-underline-offset:3px}
@@ -150,21 +146,21 @@
 .cf-products>button,.cf-products>select{
   font-size:13px;line-height:1.3;min-height:35px;min-width:0;border-radius:9px
 }
-.cf-products>button{display:flex;align-items:center;gap:6px;padding:5px 11px;background:#f0efeb;color:#404840}
+.cf-products>button{display:flex;align-items:center;gap:6px;padding:5px 11px;background:var(--quiet);color:var(--ink)}
 .cf-products>button span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:118px}
-.cf-products>button b{font-size:12px;color:#656b66;font-weight:510;font-variant-numeric:tabular-nums}
-.cf-products>button:hover{background:#e8e8e2}
-.cf-products>button:focus-visible,.cf-products>select:focus-visible{outline:2px solid var(--cf-green);outline-offset:1px}
-.cf-tools .cf-products select{font-size:13px;padding-block:5px;width:auto;max-width:200px;border-color:var(--cf-border)}
-.cf-tools .cf-products .cf-price{flex:none;margin-left:auto;border:1px solid var(--cf-border);background:white}
+.cf-products>button b{font-size:12px;color:var(--muted);font-weight:510;font-variant-numeric:tabular-nums}
+.cf-products>button:hover{background:var(--quiet-hover)}
+.cf-products>button:focus-visible,.cf-products>select:focus-visible{outline:2px solid var(--signal-ink);outline-offset:1px}
+.cf-tools .cf-products select{font-size:13px;padding-block:5px;width:auto;max-width:200px;border-color:var(--line)}
+.cf-tools .cf-products .cf-price{flex:none;margin-left:auto;border:1px solid var(--line);background:var(--surface)}
 .cf-tools .cf-products button[aria-pressed=true],.cf-tools .cf-products select[data-active=true]{
-  color:#16583d;background:#e4f2e9;box-shadow:0 0 0 1px #badbc7 inset;border-color:transparent
+  color:var(--ink);background:var(--quiet-hover);box-shadow:0 0 0 1px var(--muted) inset;border-color:transparent
 }
 .cf-products button[aria-pressed=true] b{color:inherit}
 .cf-tools .cf-block-choices{justify-content:space-between}
 .cf-tools .cf-block-choices label{display:flex;gap:10px;align-items:center;font-size:14px;font-weight:600}
 .cf-tools .cf-block-choices select{max-width:300px}
-.cf-tools .cf-block-choices .blocks-edit{margin-left:auto;color:var(--cf-green)}
+.cf-tools .cf-block-choices .blocks-edit{margin-left:auto;color:var(--ink)}
 .cf-tools .cf-active .cf-text{margin-left:auto}
 .cf-tools .cf-active button>span{max-width:min(300px,80cqw)}
 .cf-tools .cf-active .cf-text,.cf-tools .cf-active button:not(.cf-text){line-height:1.25}
@@ -172,7 +168,7 @@
 .cf-tools .cf-pick label{align-items:center}
 .cf-tools .cf-find-column{display:flex;align-items:center;position:relative;color:var(--muted)}
 .cf-tools .cf-find-column svg{position:absolute;left:12px}
-.cf-tools .cf-find-column input[type=search]{padding:7px 12px 7px 36px;min-height:40px;color:var(--cf-ink)}
+.cf-tools .cf-find-column input[type=search]{padding:7px 12px 7px 36px;min-height:40px;color:var(--ink)}
 @container(max-width:735px){
   .cf-tools .cf-toolbar[data-table=true]{display:grid;grid-template-columns:minmax(0,1fr) auto auto}
   .cf-tools .cf-toolbar[data-table=true]>.fn-search{min-width:0;width:auto;padding:0 10px}

@@ -22,7 +22,7 @@
   padding:15px 22px 10px;
 }
 .offer-heading h4 {font-size:15px;color:#242320;font-weight:600;letter-spacing:-.03em;margin:0}
-.offer-heading>span,.offer-crop svg {color:#22654c;font-size:13px;font-weight:520}
+.offer-heading>span,.offer-crop>svg {color:var(--good);font-size:13px;font-weight:520}
 .offer-grid {
   display:grid;
   grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.12fr);
@@ -54,14 +54,14 @@
 .offer-price .offer-clip {font-weight:inherit;font-size:16px;letter-spacing:-.03em}
 .offer-time {gap:4px;color:var(--offer-muted);font-size:12px;letter-spacing:0;font-weight:440;white-space:nowrap}
 .offer-clip .offer-time {
-  background:#edf5ef;
-  color:#285e43;
+  background:var(--quiet);
+  color:var(--ink);
   border-radius:7px;
   padding:5px 8px;
   font-size:12px;
   line-height:1.4;
 }
-.offer-clip:hover .offer-time,.offer-clip:focus-visible .offer-time {background:#d8ebdf;color:#145839}
+.offer-clip:hover .offer-time,.offer-clip:focus-visible .offer-time {background:var(--quiet-hover);color:var(--signal-ink)}
 .offer-clip[data-check=true] .offer-time{background:#fff1e2;color:#814910}
 .offer-clip:focus-visible {outline-offset:3px;border-radius:4px}
 .offer-lot small {font-size:12px;font-weight:480;margin-left:6px;color:#924410;letter-spacing:0}

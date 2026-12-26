@@ -1,7 +1,5 @@
 .work-queue {
-  --wq-green:#185f43;
-  --wq-mint:#edf5ef;
-  --wq-line:#e4e6e1;
+  --wq-line:var(--rule);
   container:work-queue / inline-size;
   min-width:0;
   border:1px solid var(--wq-line);
@@ -12,25 +10,25 @@
   font-variant-numeric:tabular-nums;
 }
 .work-queue button{min-width:0;font:inherit;color:inherit}
-.work-queue button:focus-visible{outline:2px solid var(--wq-green);outline-offset:-2px}
+.work-queue button:focus-visible{outline:2px solid var(--signal-ink);outline-offset:-2px}
 .wq-head,.wq-head button,.wq-groups,.wq-groups button,.wq-footer,.wq-footer button{
   display:flex;
   gap:7px;
   align-items:center;
 }
 .wq-head{height:42px;gap:0;white-space:nowrap}
-.wq-head button{height:100%;color:#29332c;font-weight:560;padding-inline:13px;border-radius:11px}
-.wq-head button:hover,.wq-task:hover{background:#f6f8f5}
-.wq-head .wq-first{flex:none;color:var(--wq-green);font-weight:570}
+.wq-head button{height:100%;color:var(--ink);font-weight:560;padding-inline:13px;border-radius:11px}
+.wq-head button:hover,.wq-task:hover{background:var(--quiet)}
+.wq-head .wq-first{flex:none;color:var(--ink);font-weight:570}
 .wq-urgent{display:inline-block;font-size:12px;line-height:1.45;padding:2px 7px;color:#944011;background:#fff0df;border-radius:6px;font-weight:560;white-space:nowrap}
 .wq-groups,.wq-list li,.wq-empty,.wq-footer{border-top:1px solid var(--wq-line)}
 .wq-groups{flex-wrap:wrap;padding:9px 12px;gap:4px}
-.wq-groups button{min-height:34px;font-weight:510;color:#626a64;border-radius:8px;padding:5px 10px}
-.wq-groups button:hover,.wq-groups button[aria-pressed=true]{background:var(--wq-mint);color:var(--wq-green)}
+.wq-groups button{min-height:34px;font-weight:510;color:var(--muted);border-radius:8px;padding:5px 10px}
+.wq-groups button:hover,.wq-groups button[aria-pressed=true]{background:var(--quiet-hover);color:var(--ink)}
 .wq-list{list-style:none;margin:0;padding:0}
 .wq-list li:has(.wq-source){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
-.work-queue .wq-source{display:grid;place-items:center;width:42px;height:42px;margin-right:5px;border-radius:8px;color:var(--wq-green)}
-.work-queue .wq-source:hover{background:var(--wq-mint)}
+.work-queue .wq-source{display:grid;place-items:center;width:42px;height:42px;margin-right:5px;border-radius:8px;color:var(--ink)}
+.work-queue .wq-source:hover{background:var(--quiet-hover)}
 .wq-list .wq-task{
   width:100%;
   display:grid;
@@ -44,20 +42,20 @@
   border-radius:7px;
 }
 .wq-task strong{font-size:14px;font-weight:570}
-.wq-task>svg{grid-column:4;color:#70786d}
-.wq-reason{color:#555e57}
+.wq-task>svg{grid-column:4;color:var(--muted)}
+.wq-reason{color:var(--muted)}
 .wq-reason .wq-urgent{margin:0 7px 2px 0}
 .wq-task time{font-size:12px;font-weight:530;white-space:nowrap}
 .wq-empty{color:var(--muted);padding:17px}
 .wq-footer{padding:6px 16px;flex-wrap:wrap;min-height:40px}
-.wq-footer button{font-weight:550;color:var(--wq-green);min-height:36px}
+.wq-footer button{font-weight:550;color:var(--ink);min-height:36px}
 .wq-footer small{font-size:12px;color:var(--muted);margin-left:auto}
 @container work-queue (max-width:640px) {
   .wq-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:8px}
   .wq-groups button{justify-content:space-between;min-height:40px;padding:5px 8px}
   .wq-list .wq-task{grid-template-columns:minmax(0,1fr) 16px;padding:12px 14px;gap:5px 10px}
   .wq-task>svg{grid-column:2;grid-row:1/3;align-self:center}
-  .wq-task time{grid-column:1;color:var(--wq-green)}
+  .wq-task time{grid-column:1;color:var(--ink)}
   .wq-footer{padding:5px 13px}
 }
 @container work-queue (max-width:450px) {
@@ -86,11 +84,11 @@
 
 .work-queue .wq-hidden{
   width:100%;display:flex;align-items:center;gap:8px;min-height:42px;
-  color:var(--wq-green);font-weight:540;padding:7px 15px;border-top:1px solid var(--wq-line)
+  color:var(--ink);font-weight:540;padding:7px 15px;border-top:1px solid var(--wq-line)
 }
-.wq-hidden:hover{background:#f6f8f5}
+.wq-hidden:hover{background:var(--quiet)}
 .wq-list [data-kind=conflict] .wq-reason{color:#874514}
-.wq-list [data-kind=accepted] .wq-reason{color:var(--wq-green)}
+.wq-list [data-kind=accepted] .wq-reason{color:var(--good)}
 @container work-queue (max-width:640px) {
   .wq-groups{display:flex;gap:4px}
   .wq-groups button{flex:1 1 auto;gap:6px;justify-content:center}

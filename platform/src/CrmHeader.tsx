@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowDownToLine, CheckCheck, ChevronRight, CircleHelp, Columns3, FileJson, FileSpreadsheet, ListChecks, PhoneOff, Table2 } from 'lucide-react'
+import { useTabMarker } from './useTabMarker.ts'
 import { Dialog } from './ui.tsx'
 
 export type CrmView = 'board' | 'tasks' | 'table' | 'review' | 'refusals'
@@ -21,6 +22,7 @@ type Props = {
 }
 
 export function CrmHeader({ current, exportCount, counts, tasksAvailable, open, help, download, allowExport, children }: Props) {
+  const marker = useTabMarker(current)
   const [exporting, setExporting] = useState(false)
   const tabs = pages.filter(([id]) => id !== 'tasks' || tasksAvailable || current === id)
   const title = tabs.find(([id]) => current === id)![1]
@@ -42,6 +44,7 @@ export function CrmHeader({ current, exportCount, counts, tasksAvailable, open, 
         aria-current={current === id ? 'page' : undefined} onClick={() => open(id)}>
         <Icon size={17}/><span>{label}</span><span>{short}</span>
         <b data-attention={id === 'tasks' && counts[id] > 0}>{counts[id]}</b>
+        {current === id && <i ref={marker} aria-hidden="true" className="tab-marker"/>}
       </button>)}
     </nav>
     {exporting && allowExport && <Dialog title="Экспорт данных" onClose={() => setExporting(false)}>

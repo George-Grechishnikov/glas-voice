@@ -140,7 +140,7 @@ export function Positions({fields,visible,cards,caption,details,openCall,edit,co
           const checked=!!target && !!comparing?.some(ref=>selectedPosition(ref,target))
           const toggle=()=>setOpen(expanded?undefined:key)
           return <Fragment key={key}>
-            <tr className={'pos-overview'+(expanded?' pos-selected':'')} data-continuation={index>0} data-picked={checked}>
+            <tr className={'pos-overview'+(expanded?' pos-selected':'')} data-accepted={!!termsSaved} data-continuation={index>0} data-picked={checked}>
               <th scope="row" className="pos-contact">
                 {comparing && target && item && <label className="pos-pick">
                   <input type="checkbox" aria-label={'Сравнить · '+displayName+' · '+positionLabel(item,ordinal?ordinal-1:index,schema)}

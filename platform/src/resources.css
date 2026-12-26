@@ -38,3 +38,78 @@
   .res-panel .res-tool .tag {display:none}
   .res-panel .res-params {padding:10px}
 }
+
+/* Local filters never change the source order used by the campaign. */
+.builder .res-panel { gap: 14px }
+.res-panel.res-drag { outline: 2px dashed var(--draft-accent); outline-offset: 6px; border-radius: 16px }
+.res-panel .res-capacity, .res-panel .res-undo, .res-panel .res-pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.res-panel .res-capacity { font-variant-numeric: tabular-nums }
+.res-capacity progress { flex: 1 1 70px; height: 6px; max-width: 100%; accent-color: var(--draft-accent) }
+.res-undo { padding: 8px 14px; border-radius: 12px; background: var(--draft-wash) }
+.res-search { padding: 12px 15px; background: var(--surface); border-radius: 12px; border: 1px solid var(--line) }
+.res-search summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  list-style: none;
+  min-height: 26px;
+  font-weight: 550;
+  color: var(--draft-accent);
+  cursor: pointer;
+}
+.res-search summary::-webkit-details-marker { display: none }
+.res-search summary svg:last-child { margin-left: auto }
+.res-search[open] summary svg:last-child { transform: rotate(180deg) }
+.res-search .res-find { margin: 12px 0 }
+.res-panel .res-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.res-panel .res-filters input[type=search] { flex: 1 1 215px; min-width: 0 }
+.res-panel .res-filters select { width: auto; flex: 0 1 auto }
+.res-panel .res-doc { padding-block: 12px; border-top: 1px solid var(--line); min-width: 0 }
+.res-panel .res-doc-list { border-bottom: 1px solid var(--line) }
+.res-doc .res-toggle[aria-expanded=true] span { white-space: normal; overflow-wrap: anywhere }
+.res-panel .res-file-info { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap }
+.res-panel .res-pager input[type=number] { width: 78px; padding: 5px 8px; font-size: 14px }
+.res-panel .res-pager .row { gap: 6px }
+.res-panel .res-alert, .res-panel .res-invalid { color: #954321 }
+.res-panel .res-active { color: var(--draft-accent); font-weight: 550 }
+.res-panel .res-issues {
+  padding: 12px 14px;
+  border-radius: 12px;
+  color: #743f22;
+  background: #fff5e9;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.res-panel .res-issues ul { padding-left: 18px; margin: 4px 0 0 }
+.res-panel input[type=checkbox] { accent-color: var(--draft-accent) }
+.res-panel .res-note { overflow-wrap: anywhere }
+@container res-panel (max-width: 590px) {
+  .res-panel .res-capacity progress { order: 3; flex: 1 0 100% }
+  .res-panel .res-filters input[type=search] { flex: 1 0 100% }
+  .res-panel .res-filters select { flex: 1 1 110px; padding-inline: 8px; font-size: 14px }
+  .res-panel .res-doc > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px }
+  .res-doc .res-file-info { grid-column: 1; font-size: 12px; margin-left: 25px }
+  .res-doc .iconbtn.remove { grid-area: 1 / 2 / 3 / 3 }
+  .res-panel .res-tool { padding: 12px }
+  .res-tool .res-state { white-space: nowrap }
+  .res-panel .res-actions { align-items: start }
+  .res-panel .res-head .btn { padding-inline: 10px }
+  .res-panel .res-head h3 { font-size: 23px; line-height: 1.15 }
+  .res-panel .res-find { flex-wrap: wrap }
+  .res-panel .res-find input { flex: 1 1 156px }
+  .res-panel .res-find .btn { flex: 1 1 auto }
+}
+@container res-panel (max-width: 360px) {
+  .builder .editor .pane .res-panel .block-head.res-head { grid-template-columns: minmax(0, 1fr) }
+  .res-panel .res-head .btn { justify-self: start }
+}

@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { agro, campaign, validate } from '../server/domain.ts'
-import { createDraft, creationInput, templateCatalog } from '../server/campaign-creation.ts'
+import { readFileSync } from 'node:fs'
+import { defaultVoice } from '../shared.ts'
+import { createDraft, creationInput, ensureAvailableName, templateCatalog } from '../server/campaign-creation.ts'
 
 test('Каталог шаблонов соответствует черновикам и не содержит текстов баз или инструментов', () => {
   for (const t of templateCatalog()) {
@@ -34,4 +36,30 @@ test('Копия берёт выбранную редакцию без пере�
   assert.throws(() => createDraft({ ...base, sourceVersion: source.version + 1 }, source), /новая версия/)
   assert.throws(() => createDraft(base))
   assert.throws(() => creationInput.parse({ ...base, name: ' ' }))
+})
+
+test('Мастер требует снимок источника и явный выбор базы знаний', () => {
+  const source = campaign(agro())
+  delete source.draft.phone.voice
+  const content = readFileSync(new URL('../tsconfig.json', import.meta.url), 'utf8')
+  source.draft.knowledge = [{ id: 'tsconfig', format: 'json', name: 'tsconfig.json', content }]
+  const base = { template: 'copy', name: source.config.name, copyFrom: source.id }
+  assert.throws(() => creationInput.parse(base))
+  assert.throws(() => creationInput.parse({ ...base, sourceUpdated: '' }))
+  const input = creationInput.parse({ ...base, sourceUpdated: source.updated })
+  const fresh = createDraft(input, source)
+  assert.equal(fresh.draft.phone.voice, defaultVoice)
+  assert.equal(source.draft.phone.voice, undefined)
+  assert.deepEqual(fresh.draft.knowledge, [])
+  assert.deepEqual(createDraft({ ...input, includeKnowledge: true }, source).draft.knowledge, source.draft.knowledge)
+  assert.throws(() => createDraft(input, { ...source, updated: new Date(0).toISOString() }), /изменился/)
+})
+
+test('Два окна не могут выбрать одно имя. Старые безымянные черновики не занимают название', () => {
+  const { name } = agro()
+  const variant = '  ' + name.toUpperCase() + '  '
+  assert.throws(() => ensureAvailableName(name, [{ draft: variant, published: null }]), /занято/)
+  assert.throws(() => ensureAvailableName(variant, [{ draft: '', published: name }]), /занято/)
+  assert.doesNotThrow(() => ensureAvailableName(name, [{ draft: null, published: null }]))
+  assert.doesNotThrow(() => ensureAvailableName('  ', [{ draft: '', published: null }]))
 })

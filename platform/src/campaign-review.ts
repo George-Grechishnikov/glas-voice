@@ -24,6 +24,18 @@ export function publicationIssues(config: Config) {
     const f = fields[field]
     issues.set('fields', (f.scope === 'contact' ? 'Контакт' : 'Позиции') + ' · ' + (f.label.trim() || 'Поле без названия') + '. ' + fieldIssue(f))
   } else if (conflict) issues.set('fields', conflict)
+  if (!issues.has('fields')) {
+    const titles = new Set(['основные'])
+    for (const block of config.crmBlocks ?? []) {
+      const title = block.title.normalize('NFKC').trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, ' ')
+      if (!title || titles.has(title) || !block.fields.length || block.fields.length > 6 ||
+          new Set(block.fields).size !== block.fields.length || block.fields.some(id => !fields.some(f => f.id === id))) {
+        issues.set('fields', 'Проверьте название и состав блока CRM «' + (block.title || 'Без названия') + '».')
+        break
+      }
+      titles.add(title)
+    }
+  }
   const stage = stages.findIndex(s => !s.label.trim())
   const rule = rules.findIndex(r => ruleIssue(config, r))
   if (!stages.length) issues.set('rules', 'Добавьте хотя бы один этап.')
@@ -54,7 +66,7 @@ const groups: Record<Group, string> = {
 }
 
 // PostgreSQL JSONB can reorder object properties. Only array order is meaningful.
-function equal(left: unknown, right: unknown): boolean {
+export function equal(left: unknown, right: unknown): boolean {
   if (left === right) return true
   if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
   if (Array.isArray(left) || Array.isArray(right))
@@ -63,11 +75,24 @@ function equal(left: unknown, right: unknown): boolean {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => equal(a[k], b[k]))
 }
 
+// Offset in code points, not UTF-16 units. A change near the end of a long
+// script should be visible without scrolling through all of its paragraphs.
+export function firstDifference(before: string, after: string) {
+  const a = Array.from(before), b = Array.from(after)
+  let at = 0
+  while (at < a.length && a[at] === b[at]) at++
+  function excerpt(chars: string[]) {
+    const start = Math.max(0, at - 44), end = at + 110
+    return (start ? '…' : '') + chars.slice(start, end).join('') + (end < chars.length ? '…' : '')
+  }
+  return { line: a.slice(0, at).filter(c => c === '\n').length + 1, before: excerpt(a), after: excerpt(b) }
+}
+
 export function changes(before: Config, after: Config) {
-  const result: { title: string, detail: string }[] = []
+  const result: { title: string, detail: string, previous?: string }[] = []
   const basics = { name: 'Название', manager: 'Роль менеджера', goal: 'Цель звонка', instructions: 'Инструкции' }
   for (const key of Object.keys(basics) as (keyof typeof basics)[]) {
-    if (before[key] !== after[key]) result.push({ title: basics[key], detail: after[key] || 'Очищено' })
+    if (before[key] !== after[key]) result.push({ title: basics[key], previous: before[key], detail: after[key] })
   }
   for (const key of Object.keys(groups) as Group[]) {
     const previous = new Map(before[key].map(row => [row.id, row]))

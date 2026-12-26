@@ -11,3 +11,12 @@
 .changes summary{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .changes p{font-weight:400;white-space:pre-wrap;max-height:220px;overflow:auto;margin:8px 0}
 @media(max-width:440px){.changes>div{grid-template-columns:minmax(0,1fr);gap:3px}}
+
+.publish-checks :is(button, span), .changes :is(dd, p) { min-width:0; overflow-wrap:anywhere }
+.changes dd > span, .changes p b { display:block; white-space:pre-wrap }
+.changes p b { font-weight:600; margin-bottom:3px }
+.changes .change-before { color:var(--muted); font-weight:440; margin-bottom:4px }
+.changes details + details { margin-top:8px }
+.changes p { overscroll-behavior:contain; background:var(--soft); padding:10px; border-radius:10px }
+.revision-warning { padding:12px; border-radius:12px; color:#743f22; background:#fff5e9; font-size:14px }
+.revision-warning .btn { margin-top:8px }

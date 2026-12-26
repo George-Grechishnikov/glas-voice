@@ -22,3 +22,10 @@
  .wizard-actions{flex-wrap:wrap}
  .wizard-actions>span{flex:1;min-width:100px}
 }
+
+.campaign-wizard :is(.wizard-basis-label, .check, .wizard-bases span, [role=alert]) { overflow-wrap:anywhere; min-width:0 }
+.campaign-wizard .wizard-bases > button[aria-pressed=true] { border-color:#84ab95; background:#eef7f1 }
+.campaign-wizard .wizard-bases > button[aria-pressed=true] svg { color:#23654b }
+.campaign-wizard .wizard-stale { display:grid; gap:8px; padding:12px; background:#fff5e9; border-radius:12px; color:#743f22; font-size:14px }
+.campaign-wizard .wizard-stale button { justify-self:start }
+.campaign-wizard textarea { resize:vertical; max-height:36vh }

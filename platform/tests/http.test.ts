@@ -57,7 +57,7 @@ async function freePort(){
 // Never follow Location or inherit an HTTP proxy. Check the child PID before
 // issuing any request, including after a server restart.
 function client(port:number,live:()=>void){
-  return async function api<T>(path:string,body?:unknown,expected=200):Promise<T>{
+  return async function api<T>(path:string,body?:unknown,expected:number | number[]=200):Promise<T>{
     assert.notEqual(port,4343)
     assert.match(path,/^\/api\/(?:state|health|voice-metrics|search|campaigns|campaign-templates|calls\/[\w-]+\/(?:correct|preview)|contacts\/[\w-]+\/(?:plan|note)|campaigns\/[\w-]+\/(?:save|pause|work-plan|versions(?:\/\d+)?))$/)
     live()
@@ -75,7 +75,8 @@ function client(port:number,live:()=>void){
       req.on('error',fail)
       req.end(body===undefined?undefined:JSON.stringify(body))
     })
-    assert.equal(result.status,expected,path+' · HTTP '+result.status)
+    const allowed=Array.isArray(expected)?expected:[expected]
+    assert.ok(result.status && allowed.includes(result.status),path+' · HTTP '+result.status+' · ожидали '+allowed.join(' или '))
     return JSON.parse(result.body)
   }
 }
@@ -305,11 +306,21 @@ test('HTTP и PostgreSQL · черновик, конфликт версий, п�
         assert.equal(presets.find(p=>p.template==='agro')?.fields,originalConfig.fields.length)
         const payload={template:'copy',copyFrom:source.id,name:source.config.name+' · копия',includeKnowledge:false}
         await api('/api/campaigns',{...payload,sourceVersion:source.version+1},409)
-        const copy=await api<Campaign>('/api/campaigns',{...payload,sourceVersion:source.version})
+        await api('/api/campaigns',payload,400)
+        await api('/api/campaigns',{...payload,sourceUpdated:source.created+'-stale'},409)
+        // The two requests can arrive in either order. The DB transaction must
+        // reserve the normalized name exactly once, without copying contacts.
+        const create=(name:string)=>api<Campaign|{error:string}>('/api/campaigns',
+          {...payload,name,sourceVersion:source.version},[200,409])
+        const attempts=await Promise.all([create(payload.name),create(payload.name.toUpperCase())])
+        const copy=attempts.find(item=>'id' in item)
+        assert.ok(copy)
+        assert.equal(attempts.filter(item=>'error' in item).length,1)
         assert.equal(copy.version,0)
         assert.deepEqual(copy.draft.knowledge,[])
         const block={id:id(),title:source.config.name,fields:copy.draft.fields.slice(0,2).map(f=>f.id).reverse()}
         const route='/api/campaigns/'+copy.id
+        await api(route+'/save',{updated:copy.updated,publish:false,config:{...copy.draft,name:source.config.name}},409)
         const saved=await api<Campaign>(route+'/save',{updated:copy.updated,publish:false,config:{...copy.draft,crmBlocks:[block]}})
         assert.deepEqual(saved.draft.crmBlocks,[block])
         await api(route+'/save',{updated:saved.updated,publish:true,config:saved.draft})

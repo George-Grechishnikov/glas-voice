@@ -10,12 +10,24 @@ export const creationInput = z.object({
   manager: z.string().trim().max(150).optional(),
   goal: z.string().trim().max(2000).optional(),
   copyFrom: z.string().min(1).max(100).optional(),
-  sourceUpdated: z.string().optional(),
+  sourceUpdated: z.string().trim().min(1).max(64).optional(),
   sourceVersion: z.number().int().positive().optional(),
   includeKnowledge: z.boolean().optional(),
   includeTools: z.boolean().optional()
+}).refine(input => input.template !== 'copy' ||
+  !!input.copyFrom && !!(input.sourceUpdated || input.sourceVersion), {
+  message: 'Выберите сохранённый черновик или опубликованную версию кампании.'
 })
 type Creation = z.infer<typeof creationInput>
+
+export const nameKey = (s?: string | null) => (s ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('ru')
+
+export function ensureAvailableName(name: string, others: { draft: string | null, published: string | null }[]) {
+  const key = nameKey(name)
+  if (!key) return // Drafts may still be unnamed.
+  ensure(!others.some(c => nameKey(c.draft) === key || c.published && nameKey(c.published) === key),
+    'Это название уже занято. Проверьте список кампаний или укажите другое название.', 409)
+}
 
 function preset(template: typeof templates[number]): Config {
   if (template === 'procurement') {
@@ -46,8 +58,8 @@ function copySettings(input: Creation, source?: Campaign): Config {
   }
   // Never copy runtime state, contacts, access to live tools or the queue.
   const config = structuredClone(input.sourceVersion ? source.config : source.draft)
-  config.tools = input.includeTools === false ? [] : config.tools.map(t => ({ ...t, enabled: false }))
-  if (input.includeKnowledge === false) config.knowledge = []
+  config.tools = input.includeTools ? config.tools.map(t => ({ ...t, enabled: false, secretName: '' })) : []
+  if (!input.includeKnowledge) config.knowledge = []
   return config
 }
 

@@ -1,4 +1,4 @@
-import { createDraft, creationInput, templateCatalog } from '../campaign-creation.ts'
+import { createDraft, creationInput, ensureAvailableName, nameKey, templateCatalog } from '../campaign-creation.ts'
 import { z } from 'zod'
 import { pool, one, write, put, version, snapshot, readState } from '../store.ts'
 import { ensure, ensureVoice, Problem, validate, knowledgeSchema } from '../domain.ts'
@@ -8,6 +8,16 @@ import { type Config } from '../../shared.ts'
 import { blockedNumbers, workPlan } from '../../work-plan.ts'
 import { ident } from './http.ts'
 import type { FastifyInstance } from 'fastify'
+
+// Call inside write() so concurrent tabs cannot both reserve the same name.
+// Version zero has no published name. Its initial config can predate a rename.
+async function checkName(q: Pick<typeof pool, 'query'>, name: string, exclude: string) {
+  const { rows } = await q.query<{ draft: string | null, published: string | null }>(
+    `SELECT doc#>>'{draft,name}' AS draft,
+      CASE WHEN (doc->>'version')::int > 0 THEN doc#>>'{config,name}' END AS published
+    FROM campaigns WHERE id <> $1`, [exclude])
+  ensureAvailableName(name, rows)
+}
 
 function safeTools(c: Config) {
   try { validateTools(c) }
@@ -53,6 +63,7 @@ export function registerCampaigns(app: FastifyInstance) {
       const source = input.template === 'copy' && input.copyFrom
         ? await one('campaigns', input.copyFrom, q) : undefined
       const next = createDraft(input, source)
+      await checkName(q, next.draft.name, next.id)
       await put('campaigns', next, q)
       return next
     })
@@ -65,7 +76,8 @@ export function registerCampaigns(app: FastifyInstance) {
     if (b.publish) safeTools(config)
     return write(async q => {
       const c = await one('campaigns', id, q)
-      ensure(c.updated === b.updated, 'Кампания изменилась в другом окне. Обновите страницу.', 409)
+      ensure(c.updated === b.updated, 'Кампания изменилась в другом окне. Сверьте правки перед сохранением.', 409)
+      if (nameKey(config.name) !== nameKey(c.draft.name)) await checkName(q, config.name, c.id)
       c.draft = config
       // The timestamp doubles as an optimistic revision. Two saves within
       // the same millisecond must not share the same token.

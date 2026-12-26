@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { agro } from '../server/domain.ts'
 import { createDraft, templateCatalog } from '../server/campaign-creation.ts'
-import { changes, publicationIssues } from '../src/campaign-review.ts'
+import { changes, firstDifference, publicationIssues } from '../src/campaign-review.ts'
 
 test('Публикация ведёт к нужным разделам и не блокирует готовые шаблоны', () => {
   for (const t of templateCatalog()) {
@@ -24,4 +24,24 @@ test('Сравнение учитывает порядок полей, изме�
   assert.deepEqual(changes(original, draft), [{ title: 'Поля CRM', detail: 'Изменено 1 · Изменён порядок' }])
   draft.rules = []
   assert.equal(changes(original, draft)[1].detail, 'Удалено 1')
+})
+
+test('История показывает место изменения в конце длинного сценария и обе редакции', () => {
+  const before = agro()
+  const prefix = (before.instructions + '\n').repeat(30)
+  const diff = firstDifference(prefix + before.goal, prefix + before.manager)
+  assert.equal(diff.line, 31)
+  assert.ok(diff.before.endsWith(before.goal))
+  assert.ok(diff.after.endsWith(before.manager))
+  const next = { ...before, instructions: '' }
+  const [entry] = changes(before, next)
+  assert.equal(entry.previous, before.instructions)
+  assert.equal(entry.detail, '')
+})
+
+test('Проверка ведёт к полям CRM, если версия ссылается на удалённое поле блока', () => {
+  const config = agro()
+  const last = config.fields.pop()!
+  config.crmBlocks = [{ id: last.id, title: config.name, fields: [last.id] }]
+  assert.equal(publicationIssues(config)[0].area, 'fields')
 })

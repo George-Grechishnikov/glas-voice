@@ -1,9 +1,10 @@
 import { provisionalFact, type CallStatus, type Campaign, type Field, type Item } from '../shared.ts'
-import { needsReview, nextStep, stageId, type Card } from './activity.ts'
+import { reviewEntry } from './review-model.ts'
+import { nextStep, stageId, type Card } from './activity.ts'
 import { declaredTax } from '../language/tax.ts'
 import { fieldRole } from '../field-roles.ts'
-import { cell, factText, indicators, rowsFor } from './position-data.ts'
-import { fieldIndex, itemFact } from './position-fields.ts'
+import { cell, factText, indicators, knownProduct, rowsFor, type Indicator } from './position-data.ts'
+import { columnKey, fieldIndex, itemFact } from './position-fields.ts'
 import { refusalText, source, stageLabel, stepLabel, type ProjectedCard } from './position-export.ts'
 import { dayInZone, normalize, phoneDigits } from './filter-utils.ts'
 
@@ -12,7 +13,8 @@ export const callLabels: Record<CallStatus, string> = {
   busy: 'Занято', no_answer: 'Нет ответа', rejected: 'Вызов отклонён', failed: 'Ошибка'
 }
 export const resultLabels = {
-  review: 'Требует проверки', accepted: 'Карточка принята автоматически', planned: 'Назначен перезвон',
+  review: 'Неоднозначные или пропущенные данные', terms: 'Есть принятые условия', failedAnalysis: 'Сбой разбора',
+  accepted: 'Карточка принята автоматически', planned: 'Назначен перезвон',
   requested: 'Попросили перезвонить', complete: 'Завершено', retry: 'Повторная попытка',
   declined: 'Отказ от разговора', refused_non_target: 'Нецелевой контакт',
   refused_do_not_call: 'Не звонить', unanswered: 'Без разговора'
@@ -25,7 +27,7 @@ export const sortLabels = {
 export const conditionLabels = {
   saved: 'Заполнено', missing: 'Не сохранено', draft: 'Черновик',
   included: 'НДС включён', excluded: 'НДС не включён',
-  contains: 'Содержит', equals: 'Равно', range: 'Диапазон'
+  product: 'Товар', contains: 'Содержит', equals: 'Равно', range: 'Диапазон'
 }
 export type Condition = {
   field: string, mode: keyof typeof conditionLabels, value: string, upper: string
@@ -43,7 +45,7 @@ export function filterCount(f: Filters) {
   return [f.stage, f.outcome, f.status, f.from || f.to].filter(Boolean).length + f.conditions.length
 }
 
-function numberValue(value: string) {
+export function numberValue(value: string) {
   const raw = value.trim()
   if (!/^[-+]?(?:(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[.,]\d*)?|[.,]\d+)$/u.test(raw)) return NaN
   return Number(raw.replace(/\s/gu, '').replace(',', '.'))
@@ -51,13 +53,13 @@ function numberValue(value: string) {
 
 export function conditionProblem(c: Condition) {
   const { mode, value, upper } = c
-  if (mode !== 'range' && upper || !['range', 'contains', 'equals'].includes(mode) && value) return 'Проверьте тип условия.'
+  if (mode !== 'range' && upper || !['range', 'contains', 'equals', 'product'].includes(mode) && value) return 'Проверьте тип условия.'
   if (mode === 'range') {
     const min = numberValue(value), max = numberValue(upper)
     if ((value.trim() && !Number.isFinite(min)) || (upper.trim() && !Number.isFinite(max))) return 'Укажите число.'
     if (min > max) return 'Нижняя граница больше верхней.'
   }
-  return mode === 'equals' && !value.trim() ? 'Укажите значение.' : ''
+  return (mode === 'equals' || mode === 'product') && !value.trim() ? 'Укажите значение.' : ''
 }
 
 const latest = (c: Card) => c.attempt?.started ?? c.call?.started
@@ -95,10 +97,15 @@ function orderBy(sort: Exclude<Filters['sort'], 'priceLow' | 'priceHigh'>) {
   }
 }
 
-function outcomeMatches(c: Card, outcome: Filters['outcome']) {
+function outcomeMatches(c: Card, outcome: Filters['outcome'], campaign: Campaign) {
   const { result, contact } = c
   switch (outcome) {
-    case 'review': return needsReview(c)
+    case 'review': {
+      const { checks, gaps } = reviewEntry(c, campaign.config.fields)
+      return checks.length > 0 || gaps.length > 0
+    }
+    case 'terms': return !!result?.items.some(item => result.acceptance?.terms.includes(item.itemId))
+    case 'failedAnalysis': return (c.attempt ?? c.call)?.analysis?.status === 'failed'
     case 'accepted': return !!result?.acceptance?.card
     case 'requested': return !!result?.callbackAt
     case 'planned': return !!contact?.scheduled
@@ -119,6 +126,7 @@ export const modes: Record<Field['type'], Condition['mode'][]> = {
 
 export function operatorsFor(field?: Field) {
   const choices: Condition['mode'][] = []
+  if (field && isProduct(field)) choices.push('product')
   if (field && taxField(field)) choices.push('included', 'excluded')
   if (field) choices.push(...modes[field.type], 'saved', 'missing', 'draft')
   return choices
@@ -137,6 +145,30 @@ export function fieldProblem(c: Condition, field?: Field) {
 
 const exact = (text: string) => text.trim().toLocaleLowerCase('ru').replace(/\s+/gu, ' ')
 
+export const isProduct = (field: Field) => ['culture', 'item_anchor'].includes(fieldRole(field) ?? '')
+
+// Group by the same labels the manager sees in the table. A title can
+// differ from its verbatim transcription. Keep the original fact intact.
+export function productGroups(cards: Card[], campaign: Campaign, column: Field) {
+  const groups = new Map<string, { title: string, count: number }>()
+  const key = columnKey(column)
+  for (const { call, result } of cards) {
+    if (!result?.items.length) continue
+    const field = (call?.schema?.fields ?? campaign.config.fields).find(f => columnKey(f) === key)
+    if (!field || !isProduct(field)) continue
+    for (const item of result.items) {
+      const fact = cell(result, item, field)
+      if (typeof fact.value !== 'string' || !fact.value.trim() || provisionalFact(fact)) continue
+      const title = factText(field, fact.value).trim()
+      const id = exact(title)
+      const group = groups.get(id)
+      if (group) group.count++
+      else groups.set(id, { title, count: 1 })
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count || nameOrder.compare(a.title, b.title))
+}
+
 function matchesFact(c: Condition, field: Field, card: Card, item: Item | null) {
   if (field.scope === 'item' && !item) return false
   const fact = cell(card.result, item, field)
@@ -145,6 +177,7 @@ function matchesFact(c: Condition, field: Field, card: Card, item: Item | null) 
   if (!saved || fact.value == null) return false
   switch (c.mode) {
     case 'saved': return true
+    case 'product': return typeof fact.value === 'string' && exact(factText(field, fact.value)) === exact(c.value)
     case 'included': case 'excluded': return taxField(field) &&
       typeof fact.value === 'string' && declaredTax(fact.value) === (c.mode === 'included')
     case 'range': return typeof fact.value === 'number' &&
@@ -169,6 +202,56 @@ function matchesContact(card: Card, campaign: Campaign, query: string) {
     .some(x => normalize(x).includes(query))
 }
 
+// Bind a named amount to its indicator, never to the next number on
+// the card. A long quote can refer to several unrelated positions.
+const measures = new Map([
+  ['цена', 'price'], ['объем', 'volume'], ['протеин', 'protein'], ['белок', 'protein'],
+  ['влажность', 'moisture'], ['клейковина', 'gluten']
+])
+
+function matchesPosition(rows: Indicator[], query: string) {
+  const readings = rows.filter(row => row.kind !== 'empty')
+  const terms = query.split(' ')
+  const cells = readings.flatMap(row => [normalize(row.label), normalize(row.text)])
+  // Retain verbatim phrase lookup for ordinary speech. Avoid attributing
+  // another product's terms just because they share a transcript segment.
+  if (terms.length > 1 && !/[0-9]|ндс/u.test(query) && !terms.some(knownProduct) &&
+    readings.some(row => row.clips.some(clip => normalize(clip.text).includes(query)))) return true
+  const hasNumber = (text: string, term: string) =>
+    text.match(/\d+(?:[.,]\d+)?/gu)?.some(n => n.replace(',', '.') === term.replace(',', '.'))
+  for (let i = 0; i < terms.length; i++) {
+    const term = terms[i], next = terms[i+1]
+    const measure = measures.get(term)
+    if (measure && next && /^\d+(?:[.,]\d+)?$/u.test(next)) {
+      if (!readings.some(row => row.field && fieldRole(row.field) === measure &&
+        hasNumber(normalize(row.text), next))) return false
+      i++
+      continue
+    }
+    if ((term === 'с' || term === 'без') && next === 'ндс') {
+      if (!readings.some(row => row.field && fieldRole(row.field) === 'vat' &&
+        declaredTax(row.text) === (term === 'с'))) return false
+      i++
+      continue
+    }
+    const product = knownProduct(term)
+    if (product && readings.some(row => row.field && fieldRole(row.field) === 'culture')) {
+      if (!readings.some(row => row.field && fieldRole(row.field) === 'culture' &&
+        knownProduct(row.text) === product)) return false
+      continue
+    }
+    if (terms.length === 1) return cells.some(text => text.includes(term)) ||
+      readings.some(row => row.clips.some(clip => normalize(clip.text).includes(term)))
+    const found = cells.some(text => {
+      if (/^\d+(?:[.,]\d+)?$/u.test(term)) return hasNumber(text, term)
+      if (term === 'т') return /(?:^|\s)т(?:\s|$)/u.test(text)
+      return text.includes(term)
+    })
+    if (!found) return false
+  }
+  return true
+}
+
 // Keep the original result for evidence lookup and correction. Filtering a
 // multi-item call down to one row must never assign unbound remarks to it.
 function selectItems(card: Card, campaign: Campaign, conditions: Condition[], query: string): ProjectedCard | undefined {
@@ -188,8 +271,7 @@ function selectItems(card: Card, campaign: Campaign, conditions: Condition[], qu
         if (!read().some(row => row.field === field && row.kind === 'check')) return false
       } else if (!matchesFact(condition, field, card, item)) return false
     }
-    return !searchRows || read().some(row => row.kind !== 'empty' &&
-      [row.label, row.text, ...row.clips.map(clip => clip.text)].some(v => normalize(v).includes(query)))
+    return !searchRows || matchesPosition(read(), query)
   })
   if (!matches.length) return
   if (!result || matches.length === result.items.length || !result.items.length) return card
@@ -213,13 +295,12 @@ export function filterCards(cards: Card[], campaign: Campaign, filters: Filters)
       const lane = campaign.config.stages.some(s => s.id === id) ? id : ':missing'
       if (lane !== stage) continue
     }
-    if (!outcomeMatches(card, outcome)) continue
     if (day) {
       const at = day(Date.parse(latest(card) ?? ''))
       if (!at || (from && at < from) || (to && at > to)) continue
     }
     const match = selectItems(card, campaign, conditions, needle)
-    if (match) selected.push(match)
+    if (match && outcomeMatches(match, outcome, campaign)) selected.push(match)
   }
   if (sort === 'priceLow' || sort === 'priceHigh') return byPrice(selected, campaign, sort === 'priceLow' ? 1 : -1)
   return selected.sort(orderBy(sort))

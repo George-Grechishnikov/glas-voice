@@ -4,10 +4,11 @@ import { readFile } from 'node:fs/promises'
 import { parse } from 'csv-parse/sync'
 import { provisionalFact, type Item, type State } from '../shared.ts'
 import { cardsFor, stageId } from '../src/activity.ts'
-import { conditionProblem, fieldProblem, filterCards, filterCount, initialFilters, type Condition } from '../src/crm-filters.ts'
+import { conditionProblem, fieldProblem, filterCards, filterCount, initialFilters, isProduct, productGroups, type Condition } from '../src/crm-filters.ts'
 import { dayInZone, normalize, recentDates } from '../src/filter-utils.ts'
 import { agro } from '../server/domain.ts'
 import { columnKey, itemFact } from '../src/position-fields.ts'
+import { positionTitle } from '../src/position-data.ts'
 import { serializeCards, serializeTable } from '../src/position-export.ts'
 
 test('Даты CRM считаются в календаре кампании, включая обе границы', () => {
@@ -41,6 +42,11 @@ test('Смена типа, удаление поля и недопустимые
   assert.ok(fieldProblem({ ...range, value: '1 2' }, price))
   assert.ok(fieldProblem({ ...range, mode: 'saved', value: '1' }, price))
   assert.ok(fieldProblem({ ...range, mode: 'equals', value: '2026-02-30' }, date))
+  const product = fields.find(isProduct)!
+  const byTitle: Condition = { ...range, field: columnKey(product), mode: 'product', value: product.label }
+  assert.equal(fieldProblem(byTitle, product), '')
+  assert.ok(fieldProblem(byTitle, price))
+  assert.ok(fieldProblem({ ...byTitle, value: '' }, product))
   const options = fields.map(f => f.label)
   const choice: Condition = { ...range, mode: 'equals', value: options[0] }
   assert.equal(fieldProblem(choice, { ...price, type: 'enum', options }), '')
@@ -141,4 +147,44 @@ test('Архив · выборка на одной позиции, заявле�
   assert.ok(total > 0 && splits > 0, 'Нужны реальные многопозиционные карточки с разными числовыми значениями')
   assert.ok(JSON.stringify(state) === before)
   t.diagnostic('Карточек ' + total + ', частичных выгрузок ' + splits + ', исключённых пересечений ' + comparisons)
+})
+
+test('Архив · группы видимых названий и поиск цены в пределах одной позиции', {
+  skip: !snapshot && 'Для интеграционной проверки нужен GLAS_CRM_STATE'
+}, async t => {
+  const state: State = JSON.parse(await readFile(snapshot!, 'utf8'))
+  let groups = 0, checked = 0
+  for (const campaign of state.campaigns) {
+    const all = cardsFor(state.contacts.filter(c => c.campaignId === campaign.id),
+      state.calls.filter(c => c.campaignId === campaign.id))
+    for (const field of campaign.config.fields.filter(isProduct)) {
+      const catalogue = productGroups(all, campaign, field)
+      for (const group of catalogue) {
+        const product: Condition = { field: columnKey(field), mode: 'product', value: group.title, upper: '' }
+        const filtered = filterCards(all, campaign, { ...initialFilters, conditions: [product] })
+        assert.equal(filtered.flatMap(card => card.result?.items ?? []).length, group.count)
+        groups++
+      }
+    }
+    for (const card of all) {
+      const schema = card.call?.schema?.fields ?? campaign.config.fields
+      const items = card.result?.items ?? []
+      for (const item of items) {
+        const title = positionTitle(item, schema)
+        const price = itemFact(item, schema, 'price')
+        if (!title || !price || typeof price.value !== 'number' || provisionalFact(price)) continue
+        const query = title + ' цена ' + price.value.toLocaleString('ru-RU')
+        const matches = filterCards([card], campaign, { ...initialFilters, query })
+          .flatMap(card => card.result?.items ?? [])
+        assert.ok(matches.includes(item))
+        for (const other of matches) {
+          assert.equal(positionTitle(other, schema), title)
+          assert.equal(itemFact(other, schema, 'price')?.value, price.value)
+        }
+        checked++
+      }
+    }
+  }
+  assert.ok(groups && checked)
+  t.diagnostic('Товарных групп ' + groups + ', проверенных ставок ' + checked)
 })

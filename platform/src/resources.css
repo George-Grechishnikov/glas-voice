@@ -113,3 +113,56 @@
   .builder .editor .pane .res-panel .block-head.res-head { grid-template-columns: minmax(0, 1fr) }
   .res-panel .res-head .btn { justify-self: start }
 }
+
+.res-panel .res-head > div { min-width: 0 }
+.res-panel .res-head .btn { flex-shrink: 0 }
+.res-panel .res-toggle { min-height: 36px; scroll-margin-block: 100px 170px }
+.res-panel :is(input, select, textarea) { scroll-margin-block: 90px 174px }
+.res-panel .res-start {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 6px;
+}
+.res-panel .res-start button {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  align-items: start;
+  justify-items: start;
+  text-align: left;
+  gap: 8px;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  cursor: pointer;
+  padding: 20px;
+  font: inherit;
+}
+.res-panel .res-start button:is(:hover,:focus-visible) { background: var(--draft-wash); border-color: var(--draft-accent) }
+.res-panel .res-start svg { margin-bottom: 12px; color: var(--draft-accent) }
+.res-panel .res-start b { font-size: 16px; font-weight: 600 }
+.res-panel .res-start span { color: var(--muted); line-height: 1.5; font-size: 14px }
+.res-panel .res-start small { margin-top: 12px; color: var(--draft-accent); font-weight: 550; font-size: 12px }
+.res-panel .res-issues.res-incomplete { background: var(--draft-wash); color: var(--draft-accent) }
+.res-panel .res-hit button { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere }
+.res-panel .res-presets { flex-wrap: wrap; gap: 6px 18px }
+.res-panel .res-presets button { white-space: normal; text-align: left }
+.res-panel .res-check { min-height: 32px }
+.res-panel .res-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(186px,100%),1fr)); gap: 4px 12px }
+.res-panel .res-check:has(input:disabled) { cursor: default }
+@container res-panel (max-width: 730px) {
+  .res-panel .res-start { grid-template-columns: minmax(0,1fr) }
+  .res-panel .res-start button { padding: 16px; grid-template-rows: auto auto auto; grid-template-columns: auto 1fr; gap: 6px 12px }
+  .res-panel .res-start svg { grid-row: 1 / 4; margin: 1px 0 0 }
+  .res-panel .res-start small { margin: 0 }
+  .res-panel .res-start span { font-size: 13px }
+  .res-panel .res-check { min-height: 40px }
+  .res-panel .res-doc .iconbtn.remove { width: 40px; height: 40px }
+}
+@container res-panel (max-width: 390px) {
+  .res-panel .res-tool > .row:first-child { display: grid; grid-template-columns: auto 1fr; row-gap: 0 }
+  .res-panel .res-tool .res-toggle { grid-column: 1 / -1 }
+  .res-panel .res-tool .tag { display: inline-flex; margin-left: 24px; font-size: 11px }
+  .res-panel .res-tool .res-toggle[aria-expanded=true] span { white-space: normal; overflow-wrap: anywhere }
+}

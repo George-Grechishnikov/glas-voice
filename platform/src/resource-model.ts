@@ -23,13 +23,51 @@ export function sameKnowledge(left: Knowledge[], right: Knowledge[]) {
   })
 }
 
-export function sourceRows(documents: Knowledge[], query: string, format: string, order: string) {
+type SourceRow = { doc: Knowledge, size: number }
+export const measureSources = (documents: Knowledge[]) => documents.map(doc => ({ doc, size: bytes(doc.content) }))
+export function filterSources(all: SourceRow[], query: string, format: string, order: string) {
   const text = normalizeResource(query)
-  const all = documents.map(doc => ({ doc, size: bytes(doc.content) }))
   const rows = all.filter(({ doc }) => (!format || format === doc.format) && normalizeResource(doc.name).includes(text))
   if (order === 'name') rows.sort((a, b) => a.doc.name.localeCompare(b.doc.name, 'ru', { numeric: true }))
   if (order === 'size') rows.sort((a, b) => b.size - a.size)
   return { rows, total: all.reduce((sum, row) => sum + row.size, 0) }
+}
+
+export function sourceRows(documents: Knowledge[], query: string, format: string, order: string) {
+  return filterSources(measureSources(documents), query, format, order)
+}
+
+// server/tools-kb.ts indexes each CSV row with its column names and groups
+// Markdown lines into paragraphs. Both limits apply before replacing a file.
+const indexLimit = 30000
+const chunks = (length: number) => Math.ceil(length / 1200)
+export function csvIssue(rows: string[][]) {
+  const header = rows[0]
+  if (rows.length < 2 || header.some(key => !key) || new Set(header).size !== header.length)
+    return 'Нужны уникальные заголовки таблицы и строки с данными.'
+  const prefix = header.join(' · ').length + 3 * header.length
+  let count = 0
+  for (let i = 1; i < rows.length; i++) {
+    count += chunks(rows[i].reduce((sum, cell) => sum + cell.length, prefix))
+    if (count > indexLimit) return 'В CSV больше 30 000 поисковых фрагментов. Разделите таблицу на части.'
+  }
+  return ''
+}
+
+export function markdownIssue(text: string) {
+  let count = 0, lines = 0, length = 0
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || /^#{1,6}\s/.test(line) || lines >= 12) {
+      count += chunks(length)
+      lines = length = 0
+    }
+    if (line.trim()) {
+      length += (lines ? 1 : 0) + line.length
+      lines++
+    }
+    if (count + chunks(length) > indexLimit) return 'В Markdown больше 30 000 поисковых фрагментов. Разделите файл на части.'
+  }
+  return ''
 }
 
 // Match the limits of the local index before replacing an existing JSON file.
@@ -80,6 +118,26 @@ export function parameters(base: Schema, rows: [string, unknown][], required: st
   }
 }
 
+// An empty payload schema in executeAfter() sends every metadata field.
+// idempotency_key is stripped by the server before it makes that decision.
+export function webhookFields(base: Schema) {
+  const keys = Object.keys(activeProperties(base)).filter(key => key !== 'idempotency_key')
+  return keys.length ? keys : Object.keys(metadata)
+}
+
+export function webhookParameters(base: Schema, selected: string[]) {
+  const keys = new Set(selected)
+  if (!keys.size || selected.some(key => !Object.hasOwn(metadata, key))) return base
+  const current = activeProperties(base)
+  if (Object.hasOwn(current, 'idempotency_key')) keys.add('idempotency_key')
+  const rows: [string, unknown][] = [...keys].map(key => {
+    const type = key === 'result' ? 'object' : ['durationMs', 'version'].includes(key) ? 'integer' : 'string'
+    return [key, current[key] ?? { type }]
+  })
+  const required = Array.isArray(base.required) ? base.required.filter(key => keys.has(key)) : []
+  return parameters(base, rows, required)
+}
+
 const sensitive = /(?:password|passwd|secret|token|api[-_]?key|authorization|cookie|signature|credential|private[-_]?key|^auth$|^key$)/iu
 const reserved = ['prototype', 'constructor', '__proto__']
 export function privateAddressData(address: string) {
@@ -114,11 +172,15 @@ export function dependsOn(tool: RestTool, reader: RestTool) {
 }
 
 export function patchTool(tools: RestTool[], tool: RestTool, patch: Partial<RestTool>) {
+  const next = { ...tool, ...patch }
+  const reader = tool.method === 'GET' && tool.trigger !== 'after'
+  const lostReader = reader && (next.method !== 'GET' || next.trigger === 'after' || tool.enabled && !next.enabled)
   return tools.map(t => {
-    if (t.id === tool.id) return { ...t, ...patch }
+    if (t.id === tool.id) return next
+    if (!reader || !dependsOn(t, tool)) return t
     // Older drafts may link by name. Pin the existing target before a rename.
-    if (tool.name && patch.name !== undefined && patch.name !== tool.name && t.refreshTool === tool.name &&
-        tool.method === 'GET' && tool.trigger !== 'after') return { ...t, refreshTool: tool.id }
+    if (lostReader || next.name !== tool.name)
+      return { ...t, refreshTool: tool.id, enabled: t.enabled && !lostReader }
     return t
   })
 }
@@ -132,7 +194,9 @@ export function removeTool(tools: RestTool[], tool: RestTool) {
 export function toolIssues(tool: RestTool, tools: RestTool[]) {
   const errors: string[] = []
   const after = tool.trigger === 'after'
-  if (!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/u.test(tool.name)) {
+  if (!tool.name) {
+    errors.push('Укажите имя инструмента.')
+  } else if (!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/u.test(tool.name)) {
     errors.push('Начните имя с латинской буквы или подчёркивания. Дальше допустимы также цифры и дефис.')
   } else if (['search_kb', 'end_call'].includes(tool.name) || tools.some(t => t.id !== tool.id && t.name === tool.name)) {
     errors.push('Это имя уже занято. Укажите другое.')
@@ -160,6 +224,10 @@ export function toolIssues(tool: RestTool, tools: RestTool[]) {
     errors.push('Проверьте имена параметров. Пустые имена, пробелы, системные ключи и данные доступа запрещены.')
   }
   if (tool.method === 'GET' && keys.includes('idempotency_key')) errors.push('Уберите ключ операции из GET-запроса.')
+  if (tool.method === 'GET' && !address) {
+    const query = new URL(tool.url).searchParams
+    if (keys.some(key => query.has(key))) errors.push('Параметр GET уже есть в адресе. Оставьте его только в одном месте.')
+  }
   if (after && keys.some(k => k !== 'idempotency_key' && !Object.hasOwn(metadata, k))) errors.push('После звонка можно передавать только поля из списка.')
   if (Array.isArray(tool.parameters.required) && tool.parameters.required.some(k => !Object.hasOwn(props, k))) {
     errors.push('В списке обязательных параметров есть удалённые поля.')

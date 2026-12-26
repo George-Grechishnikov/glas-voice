@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import type { Knowledge, RestTool } from '../shared.ts'
 import {
   activeProperties, bytes, jsonIssue, parameters, patchTool, privateAddressData,
-  removeTool, sameKnowledge, sourceRows, toolIssues
+  removeTool, sameKnowledge, sourceRows, toolIssues, webhookFields, webhookParameters,
+  metadata, csvIssue, markdownIssue
 } from '../src/resource-model.ts'
 
 const read = (name: string) => readFileSync(new URL('../' + name, import.meta.url), 'utf8')
@@ -80,4 +81,55 @@ test('Предварительная проверка JSON не принимае
   assert.ok(jsonIssue('{}'))
   assert.ok(jsonIssue(sources[0].content.slice(0, -5)))
   assert.ok(jsonIssue('['.repeat(25) + sources[0].content + ']'.repeat(25)))
+})
+
+test('Смена доступности GET отключает зависимую запись без потери ссылки', () => {
+  for (const patch of [{ enabled: false }, { method: 'POST' as const }]) {
+    const next = patchTool(tools, reader, patch)
+    assert.equal(next[1].enabled, false)
+    assert.equal(next[1].refreshTool, reader.id)
+    const restored = patchTool(next, next[0], { method: 'GET', enabled: true })
+    assert.equal(restored[1].enabled, false)
+    assert.deepEqual(toolIssues(restored[1], restored), [])
+  }
+  assert.equal(writer.enabled, true)
+})
+
+test('Пустая схема уведомления означает все поля, снятие последнего флажка не расширяет передачу', () => {
+  const all = Object.keys(metadata)
+  assert.deepEqual(webhookFields({}), all)
+  assert.deepEqual(webhookFields(parameters({}, [['idempotency_key', 'string']], [])), all)
+  const base = parameters({}, [['version', 'integer'], ['idempotency_key', 'string']], ['version'])
+  const minimal = webhookParameters(base, ['id', 'status'])
+  assert.deepEqual(webhookFields(minimal), ['id', 'status'])
+  assert.deepEqual(minimal.required, [])
+  assert.equal(activeProperties(minimal).idempotency_key, 'string')
+  const single = webhookParameters(minimal, ['id'])
+  assert.equal(webhookParameters(single, []), single)
+  assert.equal(webhookParameters(single, ['idempotency_key']), single)
+  assert.deepEqual(webhookFields(single), ['id'])
+  assert.deepEqual(webhookFields(webhookParameters(single, all)), all)
+})
+
+test('До замены справочника учитывается число фрагментов, включая повторяющиеся заголовки CSV', () => {
+  const headings = Object.keys(metadata)
+  const values = Object.values(metadata)
+  assert.equal(csvIssue([headings, values]), '')
+  assert.ok(csvIssue([headings]))
+  assert.ok(csvIssue([[...headings, headings[0]], [...values, values[0]]]))
+  const long = [headings.join(' ').repeat(24)]
+  assert.ok(csvIssue([long, ...Array(15001).fill(values.slice(0, 1))]))
+  assert.equal(markdownIssue(read('ARCHITECTURE.md')), '')
+  const heading = read('ARCHITECTURE.md').split('\n')[0] + '\n'
+  assert.equal(markdownIssue(heading.repeat(30000)), '')
+  assert.ok(markdownIssue(heading.repeat(30001)))
+})
+
+test('Параметр GET нельзя одновременно указывать в адресе и запросе агента', () => {
+  const url = new URL(reference)
+  url.searchParams.set('version', '')
+  const params = parameters({}, [['version', 'integer']], [])
+  const next = { ...reader, url: url.href, parameters: params }
+  assert.ok(toolIssues(next, [next]).some(message => message.includes('уже есть в адресе')))
+  assert.deepEqual(toolIssues({ ...reader, parameters: params }, tools), [])
 })

@@ -6,7 +6,7 @@ import { newRequestId } from './request-id.ts'
 import {
   activeProperties, asObject, bytes, dependsOn, formats, formatSize, jsonIssue, maxSourceBytes as limit, maxSources,
   metadata, normalizeResource, parameters, patchTool, privateAddressData, readersFor, removeTool, sameKnowledge,
-  sourceRows, toolIssues
+  csvIssue, filterSources, markdownIssue, measureSources, toolIssues, webhookFields, webhookParameters
 } from './resource-model.ts'
 
 type Props={config:Config, change:(patch:Partial<Config>)=>void}
@@ -27,6 +27,10 @@ async function loadDoc(file:File):Promise<Knowledge> {
     const issue = jsonIssue(content)
     if (issue) bad(issue)
   }
+  if (format==='md') {
+    const issue = markdownIssue(content)
+    if (issue) bad(issue)
+  }
   if (format==='csv') {
     const {parse}=await import('csv-parse/browser/esm/sync')
     const first=content.split(/\r?\n/,1)[0].replace(/"(?:[^"]|"")*"/g,'')
@@ -34,9 +38,8 @@ async function loadDoc(file:File):Promise<Knowledge> {
     let rows:string[][]
     try {rows=parse(content,{delimiter,trim:true,skip_empty_lines:true,max_record_size:65536,to:30002})}
     catch {return bad('Проверьте колонки, разделители и кавычки файла '+file.name)}
-    if (rows.length<2 || rows[0].some(k=>!k) || new Set(rows[0]).size!==rows[0].length)
-      bad('Нужны уникальные заголовки таблицы и строки с данными')
-    if (rows.length>30001) bad('В файле больше 30 000 записей. Разделите таблицу на части.')
+    const issue = csvIssue(rows)
+    if (issue) bad(issue)
   }
   return {id:id('kb'),format,name:file.name,content}
 }
@@ -79,7 +82,8 @@ function KnowledgePanel({config,change}:Props) {
   const [order,sort]=useState('')
   const [undo,setUndo]=useState<{ before:Knowledge[], after:Knowledge[], label:string }>()
   const [searchError,setSearchError]=useState('')
-  const {rows,total}=useMemo(()=>sourceRows(documents,name,format,order),[documents,name,format,order])
+  const measured=useMemo(()=>measureSources(documents),[documents])
+  const {rows,total}=useMemo(()=>filterSources(measured,name,format,order),[measured,name,format,order])
   const resetFilters=()=>{filterName('');filterFormat('');sort('')}
   function apply(next:Knowledge[],label:string) {
     if (!editor.current) return
@@ -91,6 +95,7 @@ function KnowledgePanel({config,change}:Props) {
   const [searching,setSearching]=useState(false)
   const [over,setOver]=useState(false)
   const [error,setError]=useState('')
+  const [unchanged,setUnchanged]=useState(0)
   const [open,setOpen]=useState('')
   const pending=useRef<AbortController|null>(null)
   // A poll returns fresh arrays even when none of the documents changed.
@@ -102,6 +107,7 @@ function KnowledgePanel({config,change}:Props) {
     const previous=source.current
     if(!sameKnowledge(previous,documents)){
       setSearchError('')
+      setUnchanged(0)
       setUndo(current=>current && sameKnowledge(current.after,documents) ? current : undefined)
       source.current=documents
       pending.current?.abort()
@@ -115,31 +121,35 @@ function KnowledgePanel({config,change}:Props) {
     const baseline=source.current
     setUploading(true)
     setError('')
+    setUnchanged(0)
     let filename=''
     try {
       const updated=documents.slice()
-      let changed=0
+      let added=0, replaced=0, skipped=0
       let size=total
       let last=''
       for (const file of files) {
         filename=file.name
         const index=updated.findIndex(d=>d.name===file.name)
-        if (index!==-1 && !window.confirm('Заменить содержимое «'+file.name+'» в черновике?')) continue
         const doc=await loadDoc(file)
         if (!editor.current) return
         if (source.current!==baseline) return bad('Справочники изменились. Проверьте список и выберите файлы заново.')
+        if (index!==-1) {
+          if (updated[index].content===doc.content) { skipped++; continue }
+          if (!window.confirm('Заменить содержимое «'+file.name+'» в черновике кампании «'+config.name+'»?')) continue
+        }
         size+=bytes(doc.content)-(index>=0?bytes(updated[index].content):0)
-        changed++
-        if (index===-1) updated.push(doc)
-        else updated[index]={...doc,id:updated[index].id}
+        if (index===-1) { updated.push(doc); added++ }
+        else { updated[index]={...doc,id:updated[index].id}; replaced++ }
         last=updated[index===-1?updated.length-1:index].id
         if (updated.length>maxSources || size>limit) bad('В кампании доступно до 64 источников общим объёмом до 6 МБ')
       }
       if (last && editor.current) {
-        apply(updated,'Добавлено или заменено источников · '+changed)
+        apply(updated,[added && 'Добавлено '+added, replaced && 'Заменено '+replaced,
+          skipped && 'Без изменений '+skipped].filter(Boolean).join(' · '))
         resetFilters()
         setOpen(last)
-      }
+      } else setUnchanged(skipped)
     } catch (e) {setError('Файлы из этой загрузки не добавлены. «'+filename+'» — '+describe(e))}
     finally {setUploading(false)}
   }
@@ -164,7 +174,7 @@ function KnowledgePanel({config,change}:Props) {
     onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setOver(false)}}
     onDrop={e=>{e.preventDefault();setOver(false);if(!uploading)void add(Array.from(e.dataTransfer.files))}}>
     <div className="block-head res-head">
-      <div><h3>Справочники</h3><p>Загрузите или перетащите файлы CSV, JSON и Markdown в UTF-8.</p></div>
+      <div><h3>Справочники</h3><p>После публикации агент сможет искать ответы в файлах этой кампании.</p></div>
       <input ref={picker} type="file" accept=".csv,.json,.md" hidden multiple onChange={e=>{
         const files=Array.from(e.target.files || [])
         e.target.value=''
@@ -178,6 +188,7 @@ function KnowledgePanel({config,change}:Props) {
       <span>{formatSize(total)} / 6 МБ</span>
     </div>
     <Alert message={error}/>
+    {unchanged>0 && <small role="status" className="muted">Файлы уже в базе · {unchanged}. Замена не нужна.</small>}
     {undo && sameKnowledge(undo.after,documents) && <div className="res-undo" role="status">
       <span>{undo.label}</span>
       <button type="button" className="draft-link" disabled={uploading} onClick={()=>{
@@ -190,12 +201,12 @@ function KnowledgePanel({config,change}:Props) {
     </div>}
     {!documents.length ? <button className="empty drop-doc" onClick={()=>picker.current?.click()} disabled={uploading}>
       <span className="paper-icon"><FileText size={29}/></span><b>{over?'Отпустите файлы':'Добавить каталог или прайс-лист'}</b>
-      <span>Выберите один или несколько файлов</span></button> : <>
+      <span>Выберите или перетащите CSV, JSON или Markdown в UTF-8.</span></button> : <>
       <details className="res-search">
         <summary><Search size={16}/>Поиск по содержимому<ChevronDown size={15}/></summary>
-        <p className="muted">Проверьте, на какие источники сможет сослаться робот. Поиск охватывает все файлы черновика.</p>
+        <p className="muted">До пяти фрагментов из всех файлов черновика. Фильтры списка на поиск не влияют.</p>
         <div className="row res-find">
-          <input type="search" aria-label="Запрос по справочникам" placeholder="Что найти в документах?" maxLength={320} value={query} onChange={e=>{
+          <input type="search" aria-label="Запрос по справочникам" placeholder="Что найти?" maxLength={320} value={query} onChange={e=>{
             pending.current?.abort()
             setSearching(false)
             setQuery(e.target.value)
@@ -207,7 +218,17 @@ function KnowledgePanel({config,change}:Props) {
         <Alert message={searchError}/>
         <div aria-live="polite">
           {hits?.length===0 && <p className="muted">Совпадений нет. Уточните запрос.</p>}
-          {hits?.map(hit=><div className="res-hit" key={hit.source}><strong>{hit.source}</strong><p>{hit.text}</p></div>)}
+          {hits?.map((hit,i)=>{
+            const doc=documents.find(d=>hit.source.startsWith(d.name+' · '))
+            return <div className="res-hit" key={i}>
+              {doc?<button type="button" className="draft-link" title="Открыть файл" onClick={()=>{
+                resetFilters()
+                setOpen(doc.id)
+                requestAnimationFrame(()=>document.getElementById('source-'+doc.id)?.focus())
+              }}><FileText size={15}/>{hit.source}</button>:<strong>{hit.source}</strong>}
+              <p>{hit.text}</p>
+            </div>
+          })}
         </div>
       </details>
       <div className="res-filters">
@@ -225,7 +246,7 @@ function KnowledgePanel({config,change}:Props) {
       <div className="res-doc-list">
         {rows.map(({doc,size})=><div key={doc.id} className="res-doc">
           <div className="row">
-            <button type="button" className="res-toggle" aria-expanded={open===doc.id} onClick={()=>setOpen(open===doc.id?'':doc.id)}>
+            <button type="button" className="res-toggle" id={'source-'+doc.id} aria-expanded={open===doc.id} onClick={()=>setOpen(open===doc.id?'':doc.id)}>
               <FileText size={17}/><span title={doc.name}>{doc.name}</span><ChevronDown size={16}/>
             </button>
             <span className="res-file-info">{formats[doc.format]} · {formatSize(size)}</span>
@@ -240,6 +261,7 @@ function KnowledgePanel({config,change}:Props) {
           {open===doc.id && <SourcePreview doc={doc}/>}
         </div>)}
       </div>
+      <small className="muted">Для замены перетащите CSV, JSON или Markdown в UTF-8 с тем же именем.</small>
     </>}
   </section>
 }
@@ -273,20 +295,23 @@ function ParameterEditor({tool,update}:{tool:RestTool,update:(value:Partial<Rest
   }
   const after=tool.trigger==='after'
   const inBody=Object.hasOwn(props,'idempotency_key')
+  const selected=after?webhookFields(base):[]
+  const setFields=(keys:string[])=>update({parameters:webhookParameters(base,keys)})
   return <div className="res-params">
     {after ? <>
-      <strong>Что передавать после звонка</strong>
-      <p className="muted">Без аудио, телефона и расшифровки. Если ничего не выбрать, отправятся все перечисленные поля.</p>
+      <strong>Поля для отправки · {selected.length} из {Object.keys(metadata).length}</strong>
+      <p className="muted">Аудио, номер телефона и расшифровка остаются в кампании. Выберите хотя бы одно поле.</p>
+      <div className="row res-presets">
+        <button type="button" className="draft-link" onClick={()=>setFields(['id','status'])}>Только ID звонка и исход</button>
+        <button type="button" className="draft-link" onClick={()=>setFields(Object.keys(metadata))}>Все поля</button>
+      </div>
       <div className="res-meta">
         {Object.entries(metadata).map(([k,label])=><label key={k} className="res-check">
-          <input type="checkbox" checked={Object.hasOwn(props,k)} onChange={e=>{
-            if (!e.target.checked) {
-              if (fields.length===1 && !window.confirm('Сбросить выбор и отправлять все перечисленные поля?')) return
-              remove(k)
-            } else publish([...entries,[k,{type:k==='result'?'object':['durationMs','version'].includes(k)?'integer':'string'}]])
-          }}/>{label}
+          <input type="checkbox" checked={selected.includes(k)} disabled={selected.length===1&&selected.includes(k)}
+            onChange={e=>setFields(e.target.checked?[...selected,k]:selected.filter(key=>key!==k))}/>{label}
         </label>)}
       </div>
+      {selected.includes('result')&&<small className="muted">В результат входят этап, следующее действие, отказ, срок перезвона, поля CRM и позиции. Контактные данные фильтруются.</small>}
     </>:<>
       <div className="block-head res-head">
         <strong>{tool.method==='GET'?'Параметры запроса':'Поля запроса JSON'}</strong>
@@ -327,10 +352,11 @@ function ParameterEditor({tool,update}:{tool:RestTool,update:(value:Partial<Rest
   </div>
 }
 
-function newTool():RestTool {
+type ToolStart='read'|'write'|'after'
+function newTool(start:ToolStart):RestTool {
   return {
-    id:id('rest'),trigger:'live',name:'',description:'',method:'GET',url:'',
-    parameters:emptyParams(),secretName:'',secretHeader:'Authorization',
+    id:id('rest'),trigger:start==='after'?'after':'live',name:'',description:'',method:start==='read'?'GET':'POST',url:'',
+    parameters:start==='after'?webhookParameters(emptyParams(),['id','status']):emptyParams(),secretName:'',secretHeader:'Authorization',
     confirmationPath:'id',refreshTool:'',enabled:false
   }
 }
@@ -341,8 +367,17 @@ function ToolPanel({config,change}:Props) {
   const [notice,setNotice]=useState('')
   const [query,search]=useState('')
   const [filter,setFilter]=useState('')
+  const [undo,setUndo]=useState<{before:RestTool[],after:string,label:string,id:string}>()
+  useLayoutEffect(()=>{
+    if (undo && undo.after!==JSON.stringify(tools)) setUndo(undefined)
+  },[tools,undo])
+  const apply=(next:RestTool[],label:string,id:string)=>{
+    setUndo({before:tools,after:JSON.stringify(next),label,id})
+    change({tools:next})
+  }
   const open=(key:string)=>{select(key); setNotice('')}
   const rows=tools.map(tool=>({tool,issues:toolIssues(tool,tools)}))
+  const incomplete=rows.filter(row=>row.issues.length).length
   const visible=rows.filter(({tool,issues})=>{
     if (tool.id===selected) return true
     if (filter==='invalid' && !issues.length || filter==='off' && tool.enabled || filter==='on' && !tool.enabled) return false
@@ -350,23 +385,40 @@ function ToolPanel({config,change}:Props) {
     return normalizeResource([tool.name,tool.description,tool.method,tool.url].join(' ')).includes(normalizeResource(query))
   })
   const reset=()=>{search('');setFilter('')}
-  const add=()=>{
+  const add=(start:ToolStart='read')=>{
     if(tools.length>=64)return
     reset()
-    const tool=newTool()
+    const tool=newTool(start)
     change({tools:[tool,...tools]})
     open(tool.id)
+    requestAnimationFrame(()=>document.getElementById('tool-'+tool.id)?.focus())
   }
   return <section className="stack res-panel">
     <div className="block-head res-head">
-      <div><h3>Внешние действия</h3><p>Чтение и запись через REST, уведомления после звонка.</p></div>
-      <button type="button" className="btn primary" disabled={tools.length>=64} onClick={add}><Plus size={16}/>Инструмент</button>
+      <div><h3>Внешние действия</h3><p>После публикации в этой кампании работают только включённые действия.</p></div>
+      <button type="button" className="btn primary" disabled={tools.length>=64} onClick={()=>add()}><Plus size={16}/>Инструмент</button>
     </div>
-    {!tools.length&&<button className="empty drop-doc" onClick={add}><Webhook size={27}/><b>Подключить первый сервис</b><span>Запрос данных, запись по согласованию или уведомление после разговора</span></button>}
+    {undo && undo.after===JSON.stringify(tools) && <div className="res-undo" role="status">
+      <span>{undo.label}</span>
+      <button type="button" className="draft-link" onClick={()=>{
+        change({tools:undo.before})
+        reset()
+        open(undo.id)
+        setUndo(undefined)
+      }}><Undo2 size={14}/>Отменить</button>
+    </div>}
+    {!tools.length&&<div className="res-start">
+      <button type="button" onClick={()=>add('read')}><Search size={18}/><b>Получить данные</b><span>Агент запросит информацию у сервиса во время разговора.</span><small>GET</small></button>
+      <button type="button" onClick={()=>add('write')}><Braces size={18}/><b>Записать данные</b><span>Агент отправит параметры после согласования с собеседником.</span><small>POST · PUT · PATCH</small></button>
+      <button type="button" onClick={()=>add('after')}><Webhook size={18}/><b>Передать итог</b><span>После звонка сервис получит выбранные поля из CRM.</span><small>Webhook</small></button>
+    </div>}
     {!!tools.length && <>
       <div className="res-capacity">
         <span>Включены · {tools.filter(t=>t.enabled).length} из {tools.length}</span>
-        <span>Требуют внимания · {rows.filter(row=>row.issues.length).length}</span>
+        {(incomplete>0||filter==='invalid')&&<button type="button" className="draft-link" aria-pressed={filter==='invalid'}
+          onClick={()=>{open('');search('');setFilter(filter==='invalid'?'':'invalid')}}>
+          {filter==='invalid'?'Показать все':'Настроить · '+incomplete}
+        </button>}
       </div>
       <div className="res-filters">
         <input type="search" aria-label="Найти инструмент" placeholder="Имя, описание, метод или адрес" value={query}
@@ -386,13 +438,18 @@ function ToolPanel({config,change}:Props) {
       const current=selected===tool.id
       const readers=readersFor(tool,tools)
       const linked=tools.filter(t=>dependsOn(t,tool))
-      const update=(patch:Partial<RestTool>)=>change({tools:patchTool(tools,tool,patch)})
+      const activeLinks=linked.filter(t=>t.enabled)
+      const update=(patch:Partial<RestTool>,label?:string)=>{
+        const next=patchTool(tools,tool,patch)
+        if(label) apply(next,label,tool.id)
+        else change({tools:next})
+      }
       const changeMode=(next:string)=>{
         const isAfter=next==='after'
         const warnings=[]
         if(after!==isAfter && Object.keys(activeProperties(tool.parameters)).length) warnings.push('Смена режима сбросит список параметров.')
         if (tool.refreshTool && (after!==isAfter || next==='GET')) warnings.push('Связь с GET-инструментом будет удалена.')
-        if (linked.length && tool.method==='GET') warnings.push('После смены метода потребуется обновить связанные действия ('+linked.length+').')
+        if (activeLinks.length && tool.method==='GET') warnings.push('Связанные действия будут выключены · '+activeLinks.length+'.')
         if (warnings.length && !window.confirm(warnings.join(' ')+' Продолжить?')) return
         const patch:Partial<RestTool>={
           trigger:isAfter?'after':'live',
@@ -400,7 +457,7 @@ function ToolPanel({config,change}:Props) {
           enabled:false
         }
         if(after!==isAfter) {
-          patch.parameters=isAfter?{...emptyParams(),properties:{id:{type:'string'},status:{type:'string'}}}:emptyParams()
+          patch.parameters=isAfter?webhookParameters(emptyParams(),['id','status']):emptyParams()
           patch.refreshTool=''
         } else if (next==='GET') {
           const fields=Object.entries(activeProperties(tool.parameters)).filter(([k])=>k!=='idempotency_key')
@@ -408,25 +465,24 @@ function ToolPanel({config,change}:Props) {
           patch.parameters=parameters(tool.parameters,fields,required)
           patch.refreshTool=''
         }
-        update(patch)
+        update(patch,'Режим изменён. Действие выключено.')
       }
+      const missingBasics=!tool.url.trim()||!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(tool.name)
       return <div key={tool.id} className="subcard res-tool">
         <div className="row">
-          <button type="button" className="res-toggle" onClick={()=>open(current?'':tool.id)} aria-expanded={current}>
+          <button type="button" className="res-toggle" id={'tool-'+tool.id} onClick={()=>open(current?'':tool.id)} aria-expanded={current}>
             {after?<Webhook size={16}/>:<Link2 size={16}/>}
             <span>{tool.name || 'Новый инструмент'}</span><ChevronDown size={16}/>
           </button>
           <span className="tag">{after?'Webhook':tool.method}</span>
-          <span className={'res-state '+(issues.length?'res-invalid':tool.enabled?'res-active':'')}>
-            {issues.length ? 'Проверить · '+issues.length : tool.enabled?'Включён':'Выключен'}
+          <span className={'res-state '+(issues.length&&tool.enabled?'res-invalid':tool.enabled?'res-active':'')}>
+            {issues.length ? tool.enabled?'Ошибок · '+issues.length:'Черновик' : tool.enabled?'Включён':'Выключен'}
           </span>
         </div>
         {current&&<div className="stack res-detail">
-          {!!issues.length && <div className="res-issues" role="status">
-            <strong>Что осталось настроить</strong>
-            <ul>{issues.map(issue=><li key={issue}>{issue}</li>)}</ul>
+          {!!linked.length&&<div className="res-note">Используют при конфликте · {linked.map(t=>t.name||'Без имени').join(', ')}
+            {!!activeLinks.length&&<div>Отключение, смена адреса или авторизации выключит и связанные действия. Включить их снова можно отдельно.</div>}
           </div>}
-          {!!linked.length&&<p className="res-note">Используют при конфликте · {linked.map(t=>t.name||'Без имени').join(', ')}</p>}
           <div className="form-grid">
             <label className="field"><span>Когда и как обращаться</span>
               <select value={after?'after':tool.method} onChange={e=>changeMode(e.target.value)}>
@@ -449,7 +505,7 @@ function ToolPanel({config,change}:Props) {
                 return
               }
               setNotice('')
-              update({url,secretName:'',enabled:false})
+              if (url!==tool.url) update({url,secretName:'',enabled:false})
             }}/>
             <small className="muted">Только публичный адрес. При его изменении заново выберите секрет и включите действие.</small>
           </label>
@@ -495,18 +551,22 @@ function ToolPanel({config,change}:Props) {
             </div>
             <p className="muted">Введите только имя, заданное администратором сервера для адреса сервиса. Для Authorization по умолчанию используется Bearer.</p>
           </details>
+          {!!issues.length && <div className={'res-issues'+(tool.enabled?'':' res-incomplete')} role="status">
+            <strong>Что осталось настроить</strong>
+            <ul>{issues.map(issue=><li key={issue}>{issue}</li>)}</ul>
+          </div>}
           <div className="row res-actions">
             <label className="res-check"><input type="checkbox" checked={tool.enabled}
               disabled={!tool.enabled&&!!issues.length}
-              onChange={e=>update({enabled:e.target.checked})}/>Включить действие</label>
+              onChange={e=>update({enabled:e.target.checked},!e.target.checked&&activeLinks.length?'Отключены инструмент и связанные действия · '+activeLinks.length:undefined)}/>Включить действие</label>
             <button type="button" className="btn small danger" onClick={()=>{
               const warning=linked.length ? ' Связанные действия будут отключены, их ссылки на этот инструмент удалены ('+linked.length+').' : ''
               if (!window.confirm('Удалить инструмент «'+(tool.name||'без имени')+'» из черновика?'+warning)) return
-              change({tools:removeTool(tools,tool)})
+              apply(removeTool(tools,tool),'Удалён инструмент «'+(tool.name||'без имени')+'»',tool.id)
               open('')
             }}><Trash2 size={14}/>Удалить</button>
           </div>
-          <small className="muted">{issues.length?'Исправьте замечания вверху формы.':tool.enabled?'Доступность сервиса здесь не проверяется. Привязку секрета проверяет сервер при публикации.':'Выключенное действие не будет использоваться при звонках.'}</small>
+          <small className="muted">{missingBasics?'Для публикации кампании укажите имя и адрес даже у выключенного действия или удалите его.':tool.enabled?'Доступность сервиса здесь не проверяется. Привязку секрета проверяет сервер при публикации.':'Выключенное действие не будет использоваться при звонках.'}</small>
         </div>}
       </div>
     })}

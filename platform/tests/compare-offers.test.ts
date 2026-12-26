@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import type { State } from '../shared.ts'
-import { compareOffers } from '../src/compare-offers.ts'
+import { compareOffers, matchesAcrossOffers, priceSummary } from '../src/compare-offers.ts'
 import { indicators, isPrice } from '../src/position-data.ts'
 import type { ProjectedCard } from '../src/position-export.ts'
 
@@ -46,7 +46,29 @@ test('Сравнение сохраняет факты каждой позици
     }
     for (let i = 0; i < refs.length; i++) {
       for (let j = i + 1; j < refs.length; j++) {
-        const { rows, columns } = compareOffers([refs[i], refs[j]], cards, schema)
+        const comparison = compareOffers([refs[i], refs[j]], cards, schema)
+        const { rows, columns } = comparison
+        const { parameters, price, delta } = priceSummary(comparison)
+        for (const row of rows) {
+          if (!parameters.includes(row)) {
+            assert.equal(row.price, true)
+            row.cells.forEach((cell, index) => {
+              if (cell) assert.equal(price[index], cell)
+            })
+          }
+          if (row.cells.some(cell => !cell || cell.kind !== 'saved' || cell.basis)) {
+            assert.equal(matchesAcrossOffers(row), false)
+          } else {
+            const values = row.cells.map(cell => cell!.text.trim())
+            assert.equal(matchesAcrossOffers(row), new Set(values).size === 1)
+          }
+        }
+        const commonPrice = rows.find(row => row.price && !parameters.includes(row) && row.cells.every(Boolean))
+        if (!commonPrice) assert.equal(delta, undefined)
+        else {
+          const values = commonPrice.cells.map((cell, index) => Number(columns[index].offer!.raw(cell!)))
+          assert.equal(delta, Math.round(Math.abs(values[0] - values[1]) * 100) / 100)
+        }
         for (const row of rows.filter(r => r.price && r.cells.every(Boolean))) {
           assert.equal(columns[0].offer?.product, columns[1].offer?.product)
           assert.ok(row.cells.every(c => c?.kind === 'saved' && !c.basis))

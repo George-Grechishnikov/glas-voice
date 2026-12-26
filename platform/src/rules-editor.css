@@ -1,0 +1,86 @@
+/* Keep the stage title, decision and its editing controls together. */
+.builder .rules-editor .stage-rows .stage-edit { gap: 4px; padding-block: 10px }
+.builder .rules-editor .stage-core {
+  grid-template-columns: 28px minmax(0,1fr) auto;
+  grid-template-areas: 'num title tools' '. note add';
+  gap: 0 8px;
+}
+.builder .rules-editor .stage-label { grid-area: title }
+.builder .rules-editor .stage-core .draft-index { grid-area: num }
+.builder .rules-editor .stage-core .editor-controls { grid-area: tools; justify-self: end }
+.builder .rules-editor .stage-add-rule { grid-area: add; justify-self: end; padding-inline: 8px }
+.builder .rules-editor .stage-core textarea {
+  display: block;
+  min-width: 0;
+  min-height: 36px;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 5px 8px;
+  box-shadow: none;
+  font-weight: 600;
+}
+.builder .rules-editor .stage-core textarea.stage-description {
+  grid-area: note;
+  font-weight: 400;
+  font-size: 14px;
+  color: #565e58;
+  min-height: 32px;
+}
+.builder .rules-editor .stage-core textarea:is(:hover,:placeholder-shown) { border-color: var(--line); background: var(--surface) }
+.builder .rules-editor .stage-core textarea:focus {
+  background: var(--surface);
+  border-color: var(--draft-accent);
+  box-shadow: 0 0 0 2px var(--draft-wash);
+}
+.builder .rules-editor .stage-edit .related-rules { padding-left: 44px }
+.builder .rules-editor :is(.related-rules, .rule-route) .draft-link {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.builder .rules-editor .related-rules .draft-link {
+  padding: 4px 9px;
+  background: var(--draft-wash);
+  border-radius: 8px;
+}
+.builder .rules-editor .draft-link svg { flex: none }
+.builder .rules-editor .rule-editor, .builder .rules-editor .remove-stage { grid-template-columns: minmax(0,1fr) }
+.builder .rules-editor .remove-stage select { max-width: 100%; min-width: 0; text-overflow: ellipsis }
+.builder .rules-editor .rule-route {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  padding: 8px 12px;
+  background: var(--draft-wash);
+  border-radius: 10px;
+  color: #334d40;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.builder .rules-editor .rule-route .draft-link { font-size: inherit; font-weight: 630 }
+.builder .rules-editor .rule-outcome { margin-inline-start: auto; font-size: 13px }
+.builder .rules-editor .rule-overlap {
+  border-left: 3px solid #d19b52;
+  background: #fff8eb;
+  color: #705322;
+  padding: 10px 14px 6px;
+  border-radius: 0 8px 8px 0;
+}
+.builder .rules-editor .rule-overlap > div { display: flex; gap: 4px 18px; flex-wrap: wrap }
+.builder .rules-editor .editor-note + .editor-note { margin-top: -6px }
+@container draft (max-width: 580px) {
+  .builder .rules-editor .stage-core {
+    grid-template-columns: 28px minmax(0,1fr) auto;
+    grid-template-areas: 'num title title' 'note note note' 'add add tools';
+    gap: 3px 5px;
+  }
+  .builder .rules-editor .stage-core textarea.stage-description { font-size: 16px }
+  .builder .rules-editor .stage-add-rule { justify-self: start; min-height: 40px }
+  .builder .rules-editor .stage-edit .related-rules { padding-left: 0 }
+  .builder .rules-editor .stage-core .editor-controls .iconbtn { width: 37px; height: 40px }
+  .builder .rules-editor .rule-route { display: grid; grid-template-columns: 15px minmax(0,1fr); gap: 2px 7px }
+  .builder .rules-editor .rule-route > span:first-child { grid-column: 1/-1 }
+  .builder .rules-editor .rule-outcome { grid-column: 2; margin: 0 }
+  .builder .rules-editor .rule-route > .draft-link { justify-self: start }
+}

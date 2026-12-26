@@ -68,6 +68,7 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
     setPreference(favoriteKey, JSON.stringify([...next]))
   }
   return <section ref={list} className="directory" aria-label="Список кампаний">
+    {(attention.length > 0 || drafts > 0 || filters.scope === 'attention' || filters.scope === 'draft') &&
     <div className="dir-quick" role="group" aria-label="Быстрый отбор кампаний">
       <button aria-pressed={filters.scope === 'all'} onClick={() => change({ scope: 'all' })}>Все <b>{rows.length}</b></button>
       {(attention.length > 0 || filters.scope === 'attention') && <button className="dir-attention"
@@ -77,7 +78,7 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
         {urgent > 0 && <i/>}С задачами <b>{attention.length}</b></button>}
       {(drafts > 0 || filters.scope === 'draft') && <button aria-pressed={filters.scope === 'draft'}
         onClick={() => change({ scope: 'draft' })}>Черновики <b>{drafts}</b></button>}
-    </div>
+    </div>}
     <div className="dir-tools">
       <label><Search size={17}/><input aria-label="Поиск кампаний" placeholder="Название, цель или роль" type="search"
         value={filters.search} onChange={e => change({ search: e.target.value })}/></label>
@@ -107,11 +108,15 @@ export function CampaignDirectory({ state, activate: visit, duplicate }: Directo
         </div>
         <div className="dir-stats">
           {row.version ? <>
-            <button title="Контакты кампании" onClick={() => activate(row.id, 'contacts')}>
+            {row.callCounts ? <button title="История звонков" onClick={() => activate(row.id, 'history')}>
+              <small>Звонки</small><b>{row.callCounts.total}</b>
+            </button> : <button title="Контакты кампании" onClick={() => activate(row.id, 'contacts')}>
               <small>Охват</small><b>{row.count ? row.tried + ' из ' + row.count : '—'}</b>
               {row.count > 0 && <progress max={row.count} value={row.tried} aria-label="Охват"/>}
+            </button>}
+            <button title={row.callCounts ? 'Звонки с ответом' : 'Ответившие контакты'} onClick={() => activate(row.id, 'answered')}>
+              <small>{row.callCounts ? 'С ответом' : 'Ответили'}</small><b>{row.callCounts?.answered ?? row.spoken}</b>
             </button>
-            <button title="Звонки с ответом" onClick={() => activate(row.id, 'answered')}><small>Ответили</small><b>{row.spoken}</b></button>
             <button title="Таблица позиций" onClick={() => activate(row.id, 'table')}><small>Позиции</small><b>{row.items}</b></button>
           </> : <>
             <button onClick={() => activate(row.id, 'fields')}><small>Поля CRM</small><b>{row.fields}</b></button>

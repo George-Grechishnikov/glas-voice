@@ -51,6 +51,17 @@ export function cardsFor(contacts:Contact[],calls:Call[]):Card[] {
 }
 
 export const answeredCalls=(calls:Call[])=>calls.filter(a=>a.source==='platform'&&a.status==='answered'&&a.contactId)
+// Without a contact list the unit is one journal entry, not one person.
+// Never merge test calls into the reach of a campaign with a contact list.
+function standaloneHistory(c: Campaign, contacts: Contact[], calls: Call[]) {
+  if (!c.version || contacts.length || !calls.length || calls.some(call => call.contactId)) return null
+  return { total: calls.length, answered: calls.filter(call => call.status === 'answered') }
+}
+
+export function journalAnswers(c: Campaign, contacts: Contact[], calls: Call[]) {
+  return standaloneHistory(c, contacts, calls)?.answered ?? answeredCalls(calls)
+}
+
 export function blockedLine(contacts:Contact[],calls:Call[]=[]){
  return blockedNumbers(contacts,calls).has('sip:labuser')
 }
@@ -91,5 +102,9 @@ export function activity(c:Campaign,contacts:Contact[],calls:Call[],active:strin
  const cards=cardsFor(contacts,calls)
  const items=cards.reduce((sum,p)=>sum+(p.result?.items.length??0),0)
  const review=cards.filter(needsReview).length
- return {...dialState(c,contacts,calls,active),spoken,items,review}
+ const dial=dialState(c,contacts,calls,active)
+ const history=standaloneHistory(c,contacts,calls)
+ const label=history&&!c.paused&&!dial.live&&!dial.running?'Отдельные звонки':dial.label
+ const callCounts=history?{total:history.total,answered:history.answered.length}:null
+ return {...dial,label,spoken,items,review,callCounts}
 }

@@ -22,17 +22,24 @@
 .dir-badge[data-status=live] i{background:#238250}
 .dir-stats{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:17px;font-variant-numeric:tabular-nums}
 .dir-stats button{display:grid;gap:3px;align-content:start;align-items:start;min-width:0;min-height:50px;text-align:left;border-radius:8px}
-.dir-stats button:hover,.dir-stats button:focus-visible{background:#f2f6f2;box-shadow:0 0 0 5px #f2f6f2;color:#15543e}
+.dir-stats button:hover,.dir-stats button:focus-visible{background:var(--quiet);box-shadow:0 0 0 5px var(--quiet);color:var(--ink)}
 .dir-stats button:hover small{color:inherit}
-.dir-card button:focus-visible,.dir-summary button:focus-visible{outline:2px solid #227254;outline-offset:3px}
+.dir-card button:focus-visible,.dir-summary button:focus-visible{outline:2px solid var(--signal-ink);outline-offset:3px}
 .dir-title strong svg{flex:none}
 .dir-id,.dir-title,.dir-stats{min-width:0}
 .dir-stats b{overflow-wrap:anywhere}
-.dir-card:focus-within{border-color:#b3c8bf}
+.dir-card:has(:focus-visible){border-color:var(--signal-edge)}
+.dir-card:hover{box-shadow:0 4px 14px #2012000a}
+@media(prefers-reduced-motion:no-preference) {
+ .dir-card{transition:box-shadow .18s,border-color .18s}
+ .dir-star svg,.dir-title strong svg{transition:transform .2s ease}
+ .dir-title:hover strong svg{transform:translateX(3px)}
+ .dir-star[aria-pressed=true] svg{transform:scale(1.12) rotate(7deg)}
+}
 .dir-stats small{color:var(--muted);font-size:13px}
 .dir-stats b{font-size:19px;letter-spacing:-.04em;font-weight:580;line-height:1.25}
-.dir-stats progress{accent-color:#207658;width:100%;max-width:85px;height:4px}
-.dir-actions{grid-column:1/-1;margin-left:8px;gap:6px;min-width:0;border-top:1px solid #eeede9;padding-top:7px;flex-wrap:wrap}
+.dir-stats progress{accent-color:var(--signal);width:100%;max-width:85px;height:4px}
+.dir-actions{grid-column:1/-1;margin-left:8px;gap:6px;min-width:0;border-top:1px solid var(--rule);padding-top:7px;flex-wrap:wrap}
 .dir-actions button{justify-content:center;min-height:35px;font-size:13px;font-weight:540;gap:6px;padding:5px 9px;border-radius:8px}
 .dir-actions button:first-child{background:#f4f3ef}
 .dir-actions button:hover{background:var(--soft);color:var(--accent)}
@@ -63,22 +70,22 @@
  .dir-actions button{padding-inline:5px}
  .dir-tools select{font-size:12px;padding-inline:8px 23px}
 }
-.dir-actions button.dir-resume{background:#eaf3ee;color:#165c41;margin-right:auto}
+.dir-actions button.dir-resume{background:var(--quiet);color:var(--ink);margin-right:auto}
 .dir-actions .dir-review[data-urgent=true]{background:#fff0df;color:#8d390e}
 
 .dir-quick{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 15px}
 .dir-quick button{display:inline-flex;align-items:center;gap:7px;color:#65655f;min-height:38px;padding:4px 10px;border-radius:9px;font-size:14px;font-weight:530;letter-spacing:-.015em}
-.dir-quick button:hover,.dir-quick button[aria-pressed=true]{color:#1c5e42;background:#e7f1ea}
-.dir-quick button:focus-visible{outline:2px solid #227254;outline-offset:1px}
+.dir-quick button:hover,.dir-quick button[aria-pressed=true]{color:var(--ink);background:var(--quiet-hover)}
+.dir-quick button:focus-visible{outline:2px solid var(--signal-ink);outline-offset:1px}
 .dir-quick b{font-size:12px;font-weight:580;font-variant-numeric:tabular-nums}
 .dir-quick i{width:7px;height:7px;border-radius:100%;background:#cf641d}
 .dir-tools+.dir-card{margin-top:18px}
 .dir-review .dir-reason{max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;font-weight:430;color:#686862;border-left:1px solid #ddd8d0;padding-left:7px}
-.dir-actions .dir-review:not(:hover):not([data-urgent=true]){color:#195f42}
+.dir-actions .dir-review:not(:hover):not([data-urgent=true]){color:var(--ink)}
 .dir-actions .dir-resume svg{flex:none}
 .dir-actions .dir-resume{min-width:0;max-width:calc(100% - 44px)}
 .dir-card .dir-actions{gap:3px}
-.dir-summary button{color:#175e43}
+.dir-summary button{color:var(--ink)}
 @container directory (max-width:880px){.dir-review .dir-reason{display:none}}
 @container directory (max-width:580px){
  .dir-quick{margin-bottom:10px;gap:3px}

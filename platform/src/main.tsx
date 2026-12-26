@@ -17,7 +17,7 @@ import { CallLaunchDialog } from './CallLaunchDialog.tsx'
 import { snapshotReader, latestCampaign, appliesTo, updateDraft } from './workspace-state.ts'
 import { AnalysisProgress } from './AnalysisProgress.tsx'
 import { crmNotice } from './analysis-status.ts'
-import { dialState, blockedNumbers, answeredCalls } from './activity.ts'
+import { dialState, blockedNumbers, journalAnswers } from './activity.ts'
 import { LayoutGrid, Phone, ChartNoAxesColumn, FileClock, CircleHelp, Play } from 'lucide-react'
 import type { State, Campaign, Config } from '../shared.ts'
 import { isCampaignVoice, voiceName, voiceProblem, voiceNotice } from '../shared.ts'
@@ -432,7 +432,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
           key={detail + String(!!focusCall)}
           focusCall={focusCall}
           campaign={c}
-          calls={answeredOnly ? answeredCalls(calls) : calls}
+          calls={answeredOnly ? journalAnswers(c, contacts, calls) : calls}
           selected={selected?.id || ''}
           at={selection.ms}
           select={selectInJournal}

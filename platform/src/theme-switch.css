@@ -43,7 +43,7 @@
   .theme-switch:hover .theme-sky { transform:scale(1.06) }
   .theme-switch:active .theme-sky { transform:scale(.95) }
 }
-@media (min-width:801px) and (max-width:1030px) {
+@media (min-width:801px) and (max-width:1040px) {
   .theme-switch { padding-inline:8px; font-size:12px }
   .theme-sky { width:51px }
 }

@@ -4,7 +4,7 @@ html{scroll-padding-top:24px}
 .app-rail{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#f3f2ef;border-right:1px solid var(--rule);padding:36px 15px 24px;display:flex;flex-direction:column;z-index:7;overflow-y:auto}
 .app-rail .brand{align-self:flex-start;margin-left:12px;gap:7px;letter-spacing:-.072em}
 .app-rail .brand img{width:34px}
-.app-rail .server-mark{display:inline-flex;flex-shrink:0;margin:3px 0 0 2px;padding:4px 6px;border-radius:5px;color:#245948;background:#e1eae5;font:600 11px/1.1 var(--body,system-ui);letter-spacing:0}
+.app-rail .server-mark{display:inline-flex;flex-shrink:0;margin:3px 0 0 2px;padding:4px 6px;border-radius:5px;color:var(--muted);background:var(--quiet-hover);font:600 11px/1.1 var(--body,system-ui);letter-spacing:0}
 .app-rail .brand:has(.server-mark){flex-shrink:0}
 @media(max-width:370px){.app-rail:has(.server-mark){column-gap:10px}.app-rail .server-mark{margin-left:0;padding:4px}}
 .app-rail .current-campaign{font-size:14px;justify-content:space-between}
@@ -12,7 +12,7 @@ html{scroll-padding-top:24px}
 .app-tabs a,.rail-foot button{display:flex;align-items:center;gap:13px;border-radius:11px;padding:12px 14px;min-height:47px;font-size:15px;letter-spacing:-.025em;font-weight:510;color:#63625f;transition:background .15s,color .15s}
 .app-tabs a:hover,.rail-foot button:hover{background:#eae9e5;color:var(--ink)}
 .app-tabs a[aria-current]{background:white;color:var(--ink);box-shadow:0 1px 3px #2019030d;font-weight:605}
-.app-tabs a[aria-current] svg{color:#ef430f;stroke-width:2.14}
+.app-tabs a[aria-current] svg{color:var(--signal);stroke-width:2.14}
 .rail-foot{margin-top:auto;padding-top:26px}
 .rail-foot button{width:100%;font-size:13px;gap:10px;font-weight:470;min-height:42px}
 .rail-foot i{margin:0 5px}
@@ -55,7 +55,7 @@ html{scroll-padding-top:24px}
 .context-more:hover{background:#f5f4f1;color:var(--ink)}
 .project-actions{gap:10px;margin:26px 0 32px;width:max-content;max-width:100%;position:relative}
 .project-actions .btn{min-height:45px;padding:10px 20px;gap:9px;font-size:14px;letter-spacing:-.023em;font-weight:540}
-.project-actions .call-btn{background:#f44912}
+.project-actions .call-btn{background:#c43a0c}
 .project-actions .call-btn svg{width:15px;height:15px}
 .project-actions .stop-next{background:var(--dark)}
 .project-actions .call-btn:hover svg{animation:none}

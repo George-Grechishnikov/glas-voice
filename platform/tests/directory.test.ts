@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import type { State } from '../shared.ts'
+import { journalAnswers } from '../src/activity.ts'
 import { createDraft, templateCatalog } from '../server/campaign-creation.ts'
 import { agro, campaign } from '../server/domain.ts'
 import { campaignFromHash, workspaceHash } from '../src/workspace-link.ts'
@@ -93,3 +94,31 @@ test('Разбор с данными доступен в каталоге и н�
   assert.deepEqual(select('attention'), [])
   assert.deepEqual(select('review'), rows)
 })
+
+for (const variable of ['GLAS_CRM_STATE', 'GLAS_JOURNAL_SNAPSHOT']) {
+  const snapshot = process.env[variable]
+  test('Список кампаний и журнал различают отдельные звонки и охват базы · ' + variable, {
+    skip: !snapshot && 'Нужен локальный снимок ' + variable
+  }, async () => {
+    const state: State = JSON.parse(await readFile(snapshot!, 'utf8'))
+    const rows = campaignIndex(state)
+    for (const c of state.campaigns) {
+      const row = rows.find(r => r.id === c.id)!
+      const contacts = state.contacts.filter(p => p.campaignId === c.id)
+      const calls = state.calls.filter(a => a.campaignId === c.id)
+      const answered = calls.filter(a => a.status === 'answered')
+      const journal = journalAnswers(c, contacts, calls)
+      if (c.version && calls.length && !contacts.length && calls.every(a => !a.contactId)) {
+        assert.deepEqual(row.callCounts, { total: calls.length, answered: answered.length })
+        assert.notEqual(row.label, 'Не запускалась')
+        assert.deepEqual(journal.map(a => a.id), answered.map(a => a.id))
+      } else {
+        const linked = answered.filter(a => a.source === 'platform' && a.contactId)
+        assert.equal(row.callCounts, null)
+        assert.equal(row.spoken, new Set(linked.map(a => a.contactId)).size)
+        assert.equal(row.tried, contacts.filter(p => p.attempts > 0).length)
+        assert.deepEqual(journal.map(a => a.id), linked.map(a => a.id))
+      }
+    }
+  })
+}

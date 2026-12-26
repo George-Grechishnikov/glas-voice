@@ -60,7 +60,7 @@ export function Overview(p:Props){
  const contacts=s.contacts.filter(a=>a.campaignId===c.id)
  const calls=s.calls.filter(a=>a.campaignId===c.id).sort((a,b)=>Date.parse(b.started)-Date.parse(a.started))
  const results=p.list?0:cardsFor(contacts,calls).filter(card=>card.result).length
- const {tried,spoken,items,label,running,live,scheduled}=activity(c,contacts,calls,s.active)
+ const {tried,spoken,items,label,running,live,scheduled,callCounts}=activity(c,contacts,calls,s.active)
  const t2=s.phone.transport==='t2'
  const blocked=!t2&&blockedLine(s.contacts,s.calls)
  const config=c.version?c.config:c.draft
@@ -70,7 +70,7 @@ export function Overview(p:Props){
  const tasks=p.list?[]:workPlan(c,contacts,calls,blockedNumbers(s.contacts,s.calls),Date.now())
    .filter(item=>item.owner==='manager')
  const regular=calls.filter(a=>a.source==='platform')
- const recent=regular.length?regular:calls
+ const recent=callCounts||!regular.length?calls:regular
  const desc=contacts.length?tried+' из '+contacts.length:'Нет контактов'
  const runningHere=!t2&&running&&!c.paused
  const launchLabel=runningHere?'Пауза':!c.version?'Настроить':live?.analysisProgress?'Идёт анализ':c.paused&&anyScheduled?'Продолжить':live?'Идёт звонок':t2?'Тестовый звонок':tried?'Новый запуск':'Запустить'
@@ -94,9 +94,12 @@ export function Overview(p:Props){
     {c.version>0&&<button className="btn configure" onClick={p.edit}><SlidersHorizontal size={16}/>Студия</button>}
    </div>
    <div className="project-stats">
-    <button onClick={p.phone} title="Контакты хотя бы с одной попыткой звонка"><span>Охват</span><strong>{contacts.length?<>{tried}<small> из {contacts.length}</small></>:'0'}</strong>
-    {contacts.length>0?<progress max={contacts.length} value={tried} aria-label={desc}/>:<small>Нет контактов</small>}</button>
-    <button onClick={()=>p.history('answered')}><span>Ответили</span><strong>{spoken}</strong></button>
+    {callCounts?<button onClick={()=>p.history()}><span>Звонки</span><strong>{callCounts.total}</strong></button>
+    :<button onClick={p.phone} title="Контакты хотя бы с одной попыткой звонка"><span>Охват</span><strong>{contacts.length?<>{tried}<small> из {contacts.length}</small></>:'0'}</strong>
+    {contacts.length>0?<progress max={contacts.length} value={tried} aria-label={desc}/>:<small>Нет контактов</small>}</button>}
+    <button onClick={()=>p.history('answered')} title={callCounts?'Звонки с ответом':'Ответившие контакты'}>
+     <span>{callCounts?'С ответом':'Ответили'}</span><strong>{callCounts?.answered??spoken}</strong>
+    </button>
     <button onClick={()=>p.results('table')}><span>Позиции</span><strong>{items}</strong></button>
 
    </div>

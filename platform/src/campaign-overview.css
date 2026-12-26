@@ -6,7 +6,7 @@
 }
 .draft-overview{padding:10px clamp(16px,2vw,28px);container:draft / inline-size}
 .draft-overview:not(:first-of-type),.overview .overview-task{margin-top:14px}
-.draft-overview button:focus-visible,.overview .overview-task:focus-visible{outline:2px solid #20704e;outline-offset:3px}
+.draft-overview button:focus-visible,.overview .overview-task:focus-visible{outline:2px solid var(--signal-ink);outline-offset:3px}
 .draft-heading,.draft-progress,.draft-ready,.draft-progress>div,.draft-progress button,.overview .overview-task{
   display:flex;align-items:center;gap:12px;
 }
@@ -18,10 +18,10 @@
 .draft-heading button:hover{background:var(--soft)}
 .draft-progress{min-height:56px}
 .draft-progress>div{gap:8px}
-.draft-progress svg,.overview-task>svg{color:#256849;flex:none}
+.draft-progress svg,.overview-task>svg{color:var(--ink);flex:none}
 .draft-progress strong,.overview .overview-task strong{font-size:15px;font-weight:585}
 .draft-progress b{background:#f0f1ed;color:#63655e;font-size:13px;font-weight:580;border-radius:6px;padding:2px 6px}
-.draft-progress button{height:40px;gap:4px;font-size:13px;color:#246246;font-weight:540}
+.draft-progress button{height:40px;gap:4px;font-size:13px;color:var(--ink);font-weight:540}
 .draft-progress button:hover{text-decoration:underline}
 .draft-overview button.draft-next{
   display:grid;grid-template-columns:minmax(115px,22%) minmax(0,1fr) auto;
@@ -30,15 +30,15 @@
 }
 .draft-next strong{font-weight:565}
 .draft-next span,.draft-ready span{color:#64655f;overflow-wrap:anywhere}
-.draft-next:hover strong,.draft-next:hover svg{color:#1b6646;text-decoration:underline}
+.draft-next:hover strong,.draft-next:hover svg{color:var(--signal-ink);text-decoration:underline}
 .draft-ready{padding:0 0 12px;font-size:14px}
 .draft-ready .btn{flex:none}
-.overview .overview-task{width:100%;padding:14px clamp(16px,2vw,28px);background:#f2f7f3;border-color:#d2e5d8}
+.overview .overview-task{width:100%;padding:14px clamp(16px,2vw,28px);background:var(--surface);border-color:var(--line)}
 .overview .overview-task[data-urgent=true]{background:#fff6ea;border-color:#f0d6b9}
 .overview .overview-task[data-urgent=true] svg{color:#a04c1d}
 .overview .overview-task span{display:grid;gap:3px;margin-right:auto}
 .overview .overview-task small{color:#51514c;font-size:13px}
-.overview .overview-task:hover{border-color:#94aa9d}
+.overview .overview-task:hover{border-color:var(--muted)}
 .overview .overview-links:has(button:only-child){grid-template-columns:minmax(0,1fr)}
 @container draft (max-width:500px){
   .draft-progress button svg,.draft-progress>div svg{display:none}

@@ -43,7 +43,7 @@ export function campaignIndex(s: Omit<State, 'phone'> & { phone: Pick<State['pho
       label: stats.label, dirty, steps,
       count: contacts.length, tried: stats.tried, review: stats.review,
       results: cardsFor(contacts, records).filter(card => card.result).length,
-      spoken: stats.spoken,
+      spoken: stats.spoken, callCounts: stats.callCounts,
       next: tasks[0]?.kind === 'overdue' ? 'Пропущен перезвон' : tasks[0]?.reason, tasks: tasks.length, urgent: tasks.filter(t => t.priority <= 1).length,
       due: tasks[0]?.dueAt ?? '', priority: tasks[0]?.priority ?? Infinity,
       items: stats.items, key: keywords(c),

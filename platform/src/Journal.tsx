@@ -1,11 +1,13 @@
-import { useEffect, useRef, useId, useState, useSyncExternalStore } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, Headphones, PhoneCall, PhoneMissed, Search, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ChevronLeft, ChevronRight, PhoneCall } from 'lucide-react'
 import type { Call, Campaign, Contact } from '../shared.ts'
-import { analysisStatus } from './analysis-status.ts'
-import { Spin } from './ui.tsx'
-import { Compare } from './journal/CallMetrics.tsx'
+import { cardsFor } from './activity.ts'
 import { Session } from './journal/CallSession.tsx'
-import { duration, filterCalls, heading, itemNames, callStatus, time, titleDate } from './journal/presentation.ts'
+import { downloadJournal } from './journal/export.ts'
+import { emptyFilter, matchingCalls, sortCalls, type JournalSort } from './journal/filters.ts'
+import { JournalFilters } from './journal/JournalFilters.tsx'
+import { JournalRow } from './journal/JournalRow.tsx'
+import { searchCalls, titleDate } from './journal/presentation.ts'
 import './journal.css'
 
 type Props = {
@@ -18,6 +20,11 @@ type Props = {
   focusCall?: number
   select: (id: string, ms?: number) => void
 }
+
+// Resume the manager's current list after a trip to the CRM. Search terms
+// may include personal details, so never persist them in the URL or storage.
+type JournalView = { search: string, filters: typeof emptyFilter, sort: JournalSort }
+const views = new Map<string, JournalView>()
 
 const narrowScreen = () => window.matchMedia('(max-width: 800px)')
 function subscribeWidth(notify: () => void) {
@@ -35,70 +42,87 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
   const mobile = useSyncExternalStore(subscribeWidth, isMobile, () => false)
   const [detail, setDetail] = useState(!!focusCall)
   const [training, setTraining] = useState('')
-  function go(id: string, ms: number) {
-    setSearch(''); setSearchOpen(false); setOnlyAudio(false); setDetail(true)
-    setTraining(id); select(id, ms)
+  const [view, setView] = useState<JournalView>(() => views.get(campaign.id) ??
+    { search: '', filters: emptyFilter, sort: 'newest' })
+  const { search, filters, sort } = view
+  function remember(patch: Partial<JournalView>) {
+    const next = { ...view, ...patch }
+    views.set(campaign.id, next)
+    setView(next)
   }
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [search, setSearch] = useState('')
-  const [onlyAudio, setOnlyAudio] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
-  const back = useRef<HTMLButtonElement>(null)
-  const returnTo = useRef<number | null>(null)
-  const filtersID = useId()
-  useEffect(() => {
-    if (focusCall) {
-      setSearch(''); setOnlyAudio(false); setSearchOpen(false); setDetail(true)
-    }
-  }, [focusCall])
   const zone = campaign.config.phone.timezone
-  const filtered = filterCalls(calls, zone, search, onlyAudio)
+  const people = useMemo(() => new Map(contacts.map(c => [c.id, c])), [contacts])
+  const found = useMemo(() => searchCalls(calls, zone, search, people), [calls, zone, search, people])
+  const filtered = useMemo(() => sortCalls(matchingCalls(found.calls, zone, filters), sort), [found, filters, sort, zone])
+  const durationOrder = sort === 'longest' || sort === 'shortest'
   const index = Math.max(0, filtered.findIndex(c => c.id === selected))
   const selectedCall = filtered[index]
+  const contact = people.get(selectedCall?.contactId ?? '')
+  const linked = contact && contact.campaignId === campaign.id && /^[a-z0-9-]+$/i.test(contact.id)
+    && cardsFor([contact], calls.filter(call => call.contactId === contact.id)).some(card => card.contact)
+  const showDetail = mobile && detail && !!selectedCall
+  const back = useRef<HTMLButtonElement>(null)
+  const returnTo = useRef<number | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const focused = useRef<HTMLButtonElement>(null)
   const focusOnMove = useRef(false)
-  const showDetail = mobile && detail && !!selectedCall
-  const showSearch = !mobile || searchOpen || !!search || onlyAudio
+  const pagerRef = useRef<HTMLElement>(null)
+  const focusPager = useRef<number | undefined>(undefined)
+
+  function reset() {
+    remember({ search: '', filters: emptyFilter })
+  }
+  function go(id: string, ms: number) {
+    if (!filtered.some(c => c.id === id)) reset()
+    setDetail(true)
+    setTraining(id)
+    select(id, ms)
+  }
   function openCall(id: string) {
     setTraining('')
-    if (mobile) returnTo.current = window.scrollY
-    select(id)
+    if (mobile && !showDetail) returnTo.current = window.scrollY
+    select(id, found.hits.get(id)?.ms)
     setDetail(true)
   }
-  function toggleSearch() {
-    if (showSearch) {
-      setSearch(''); setOnlyAudio(false); setSearchOpen(false)
-    } else {
-      setSearchOpen(true)
-      requestAnimationFrame(() => input.current?.focus())
+  useEffect(() => {
+    if (focusCall) {
+      if (!filtered.some(c => c.id === selected)) reset()
+      setDetail(true)
     }
-  }
+  }, [focusCall])
   useEffect(() => {
     if (!mobile) return
     if (showDetail) {
       back.current?.focus({ preventScroll: true })
       back.current?.scrollIntoView({ block: 'start' })
     } else if (returnTo.current !== null) {
-      focused.current?.focus({ preventScroll: true })
+      const row = focused.current
+      row?.focus({ preventScroll: true })
       window.scrollTo(0, returnTo.current)
+      if (row) {
+        const box = row.getBoundingClientRect()
+        if (box.top < 0 || box.bottom > window.innerHeight - 80) row.scrollIntoView({ block: 'center' })
+      }
       returnTo.current = null
     }
   }, [showDetail, mobile])
-  function change(i: number, focus = false) {
-    if (!filtered[i]) return
+
+  function navigate(key: string, i: number) {
+    const next = key === 'Home' ? 0 : key === 'End' ? filtered.length - 1 :
+      ['ArrowRight', 'ArrowDown'].includes(key) ? i + 1 : ['ArrowLeft', 'ArrowUp'].includes(key) ? i - 1 : null
+    if (next === null) return false
+    if (!filtered[next]) return true
     if (mobile) {
-      const row = scroller.current?.querySelectorAll<HTMLButtonElement>('.jr-call')[i]
-      row?.focus()
-      return
+      scroller.current?.querySelectorAll<HTMLButtonElement>('.jr-call')[next]?.focus()
+    } else if (index === next) {
+      focused.current?.focus()
+    } else {
+      focusOnMove.current = true
+      openCall(filtered[next].id)
     }
-    if (index === i) {
-      if (focus) focused.current?.focus()
-      return
-    }
-    focusOnMove.current = focus
-    select(filtered[i].id)
+    return true
   }
+
   useEffect(() => {
     const rail = scroller.current, choice = focused.current
     if (mobile || !rail || !choice) return
@@ -108,73 +132,59 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
     }
     const box = rail.getBoundingClientRect(), item = choice.getBoundingClientRect()
     const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-    if (rail.scrollWidth > rail.clientWidth)
-      rail.scrollBy({ left: item.left - box.left + (item.width - box.width) / 2, behavior })
-    else if (item.top < box.top || item.bottom > box.bottom)
+    if (item.top < box.top || item.bottom > box.bottom)
       rail.scrollBy({ top: item.top - box.top + (item.height - box.height) / 2, behavior })
-  }, [selectedCall?.id, index, mobile])
+  }, [selectedCall?.id, index, mobile, sort, filters, search])
+
+  function pageTo(next: number, keyboard: boolean) {
+    if (keyboard) focusPager.current = next > index ? 1 : 0
+    openCall(filtered[next].id)
+  }
+  useEffect(() => {
+    // A new call remounts the detail pane. Keep keyboard navigation in the pager.
+    const target = focusPager.current
+    if (target == null) return
+    const buttons = pagerRef.current?.querySelectorAll('button')
+    if (buttons?.length) (buttons[target].disabled ? buttons[1 - target] : buttons[target]).focus({ preventScroll: true })
+    focusPager.current = undefined
+  }, [selectedCall?.id])
+  const pager = <nav ref={pagerRef} className="jr-pager" aria-label="Переход по звонкам">
+    <button type="button" disabled={!index} aria-label="Предыдущий звонок"
+      onClick={e => pageTo(index - 1, e.detail === 0)}><ChevronLeft size={17} /></button>
+    <span aria-live="polite">{index + 1} из {filtered.length}</span>
+    <button type="button" disabled={index + 1 >= filtered.length} aria-label="Следующий звонок"
+      onClick={e => pageTo(index + 1, e.detail === 0)}><ChevronRight size={17} /></button>
+  </nav>
 
   return <div className="jr-root">
-    {!showDetail && <aside className="panel jr-index">
-      {(!mobile || calls.length > 0) && <div className="jr-index-head">
-        <div className="jr-line jr-index-nav">
-          {mobile ? <button type="button" className="jr-find" aria-expanded={showSearch} aria-controls={filtersID}
-            onClick={toggleSearch}>{showSearch ? <><X size={16} />Закрыть поиск</> : <><Search size={16} />Поиск</>}</button>
-            : <h3>Звонки <b className="jr-total">{filtered.length}</b></h3>}
-          <Compare calls={filtered} zone={zone} current={mobile ? '' : selectedCall?.id} select={openCall} />
-        </div>
-        <div className="jr-filters" id={filtersID} hidden={!showSearch}>
-          <label className="jr-search"><Search size={16} /><input ref={input} aria-label="Поиск по номеру, компании, голосу или тексту разговора" placeholder="Номер или слова" value={search} onChange={e => setSearch(e.target.value)}
-            onKeyDown={e => { if (mobile && e.key === 'Escape') toggleSearch() }} />
-            {search && <button aria-label="Очистить поиск" onClick={() => setSearch('')}><X size={15} /></button>}</label>
-          <button className="jr-audio-filter" aria-pressed={onlyAudio} onClick={() => setOnlyAudio(!onlyAudio)} title="Только с аудиозаписью" aria-label="Только с аудиозаписью"><Headphones size={17} /></button>
-        </div>
-      </div>}
+    {!showDetail && !!calls.length && <aside className="panel jr-index" aria-label="Список звонков">
+      <JournalFilters zone={zone} total={calls.length} search={search} setSearch={search => remember({ search })} found={found.calls}
+        filters={filters} apply={filters => remember({ filters })} sort={sort} setSort={sort => remember({ sort })} filtered={filtered}
+        current={mobile ? '' : selectedCall?.id} openCall={openCall}
+        download={() => downloadJournal(filtered, campaign, people)} />
       <div className="jr-scroll" ref={scroller}>
-        {filtered.map((c, i) => {
-          const current = c.id === selectedCall?.id
-          const date = titleDate(c.started, zone)
-          const showDay = i === 0 || date !== titleDate(filtered[i - 1].started, zone)
-          const analysis = analysisStatus(c)
-          const status = callStatus(c)
-          const missedMobile = c.metrics.transport === 't2' && c.status === 'no_answer'
-          const products = itemNames(c)
-          const outcome = analysis?.state === 'blocked' ? analysis.label : c.result?.conversationDeclined
-            ? 'Отказ от разговора' : c.result?.callbackAt ? 'Перезвон · ' + time(c.result.callbackAt, zone) : products
-          const Icon = c.status === 'answered' ? PhoneCall : PhoneMissed
-          return <div className="jr-option" key={c.id}>
-            {showDay && <div className="jr-day">{!mobile && <CalendarDays size={13} />}{date}</div>}
-            <button type="button" className="jr-call" ref={current ? focused : null} aria-current={mobile ? undefined : current} onClick={() => openCall(c.id)}
-              aria-label={heading(c) + (outcome ? ', ' + outcome : '') + (c.gigaSpeechkit ? ', SpeechKit и GigaChat Pro' : c.giga ? ', GigaAM и GigaChat Pro' : '') + ', ' + date + ', ' + time(c.started, zone) + ', ' + status + (analysis ? ', ' + analysis.label : '') + ', длительность ' + duration(c.durationMs)}
-              onKeyDown={e => {
-                const target = e.key === 'Home' ? 0 : e.key === 'End' ? filtered.length - 1 :
-                  ['ArrowRight', 'ArrowDown'].includes(e.key) ? i + 1 : ['ArrowLeft', 'ArrowUp'].includes(e.key) ? i - 1 : null
-                if (target != null) { e.preventDefault(); change(target, true) }
-              }}>
-              {!mobile && <span className="jr-icon"><Icon size={16} /></span>}
-              <span className="jr-person"><b>{heading(c)}</b>
-                {analysis?.state === 'pending' || analysis?.state === 'failed'
-                  ? <span className="jr-job-label" data-state={analysis.state}>{analysis.state === 'pending' ? <><Spin />Идёт анализ</> : analysis.label}</span>
-                  : missedMobile ? <span className="jr-call-outcome">{status}</span>
-                  : outcome ? <span className="jr-call-outcome">{outcome}</span>
-                  : (c.gigaSpeechkit || c.giga) && <span>{c.gigaSpeechkit ? 'SpeechKit' : 'GigaAM'} → GigaChat</span>}
-                <span>{c.metrics.transport === 't2' && 'Т2 · '}{mobile ? time(c.started, zone) :
-                  missedMobile ? (c.phone || time(c.started, zone)) : c.company ? (c.phone || status) : c.source === 'sip-lab' ? 'SIP-стенд' : status}</span></span>
-              <span className="jr-stamp">{!mobile && <b>{time(c.started, zone)}</b>}
-                {mobile && outcome && analysis?.state === 'review' && !c.result?.callbackAt &&
-                  <small className="jr-list-review">На проверку</small>}
-                <span>{mobile && !missedMobile && c.status !== 'answered' ? status : duration(c.durationMs)}</span></span>
-              {mobile && <ChevronRight className="jr-more" size={17} />}
-            </button>
-          </div>
+        {filtered.map((call, i) => {
+          const current = call.id === selectedCall?.id
+          const date = titleDate(call.started, zone)
+          const dayHeading = !durationOrder && (i === 0 || date !== titleDate(filtered[i - 1].started, zone))
+          return <JournalRow key={call.id} ref={current ? focused : null} call={call} contact={people.get(call.contactId ?? '')}
+            zone={zone} date={date} dayHeading={dayHeading} durationOrder={durationOrder}
+            mobile={mobile} current={current} hit={found.hits.get(call.id)} search={search}
+            open={() => openCall(call.id)} navigate={key => navigate(key, i)} />
         })}
       </div>
     </aside>}
-    {showDetail && <button className="jr-back" type="button" ref={back}
-      onClick={() => { returnTo.current ??= 0; setDetail(false) }}><ChevronLeft size={18} />К списку</button>}
+    {showDetail && <div className="jr-line jr-mobile-nav">
+      <button className="jr-back" type="button" ref={back}
+        onClick={() => { returnTo.current ??= 0; setDetail(false) }}><ChevronLeft size={18} />К списку</button>
+      {pager}
+    </div>}
     {selectedCall ? (!mobile || showDetail) && <Session
       key={selectedCall.id}
-      latest={contacts.some(c => c.id === selectedCall.contactId && c.lastCallId === selectedCall.id)}
+      pager={mobile ? null : pager}
+      contact={contact}
+      crmLink={linked ? '#results/board/' + contact.id : undefined}
+      latest={contact?.lastCallId === selectedCall.id}
       refresh={refresh}
       campaign={campaign}
       call={selectedCall}
@@ -183,7 +193,9 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
       go={go}
       openTraining={training === selectedCall.id}
     />
-      : <section className="panel jr-empty">{!mobile && <PhoneCall size={24} />}<h3>{calls.length ? 'Нет подходящих звонков' : 'Звонков пока нет'}</h3>
-        {calls.length > 0 && <button className="btn small" onClick={() => { setSearch(''); setOnlyAudio(false) }}>Очистить фильтры</button>}</section>}
+      : <section className="panel jr-empty">{!mobile && <PhoneCall size={24} />}
+        <h3>{calls.length ? 'Нет подходящих звонков' : 'Звонков пока нет'}</h3>
+        {calls.length ? <button className="btn small" onClick={reset}>Очистить поиск и фильтры</button>
+          : <p>Здесь появятся записи и итоги звонков этой кампании.</p>}</section>}
   </div>
 }

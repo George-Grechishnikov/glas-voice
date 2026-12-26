@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { Archive, AudioLines, Check, ChevronRight, Clock3, Wrench, X } from 'lucide-react'
-import type { Call, Campaign, ToolLog } from '../../shared.ts'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Archive, ArrowUpRight, AudioLines, Check, ChevronRight, Clock3, Wrench, X } from 'lucide-react'
+import type { Call, Campaign, Contact, ToolLog } from '../../shared.ts'
 import { analysisStatus } from '../analysis-status.ts'
 import { AnalysisProgress } from '../AnalysisProgress.tsx'
 import { Conversation, LocalReview, Reanalyze, Recording, type TranscriptView } from '../Conversation.tsx'
@@ -35,6 +35,9 @@ function Tools({ logs, zone }: { logs: ToolLog[], zone: string }) {
 
 type SessionProps = {
   call: Call
+  contact?: Contact
+  crmLink?: string
+  pager: ReactNode
   campaign: Campaign
   latest: boolean
   at?: number
@@ -65,24 +68,27 @@ function speechkitNotice(call: Call, info: Route) {
     : 'Локальный модуль проверил неразобранные реплики. '
 }
 
-function SessionHeader({ call, zone, info }: { call: Call, zone: string, info: Route }) {
+function SessionHeader({ call, contact, crmLink, pager, zone, info }: Pick<SessionProps, 'call' | 'contact' | 'crmLink' | 'pager'> & { zone: string, info: Route }) {
   const { giga, speechkit, gigaSpeechkit, localRescue, voiceLabel, route, analysisSummary } = info
   const progress = call.analysisProgress
   const analysis = analysisStatus(call)
+  const title = heading(call, contact)
   return <div className="jr-header">
     <div className="jr-line">
-      <div className="jr-name"><h2>{heading(call)}</h2>
+      <div className="jr-name"><h2>{title}</h2>
         <span role="status" className={'jr-badge' + (call.status === 'answered' ? '' : ' jr-neutral')} data-state={analysis?.state}>
           {progress ? 'Разговор завершён' : analysis?.label ?? callStatus(call)}
         </span>
       </div>
-      <div className="jr-duration"><Clock3 size={15} />{duration(call.durationMs)}</div>
+      {pager}
     </div>
     <div className="jr-meta">
-      {call.metrics.transport === 't2' && <span>Т2 · Bluetooth HFP</span>}
-      {call.phone && call.phone !== heading(call) && <span>{call.phone}</span>}
-      {call.company && <span>{voiceLabel}</span>}
       <span>{titleDate(call.started, zone)} · {time(call.started, zone, true)}</span>
+      <span className="jr-duration"><Clock3 size={15} />{duration(call.durationMs)}</span>
+      {call.phone && call.phone !== title && <span>{call.phone}</span>}
+      {call.company && call.company !== title && <span>При звонке · {call.company}</span>}
+      {title !== voiceLabel && <span>{voiceLabel}</span>}
+      {crmLink && <a className="jr-crm-link" href={crmLink}>В CRM <ArrowUpRight size={14} /></a>}
     </div>
     {progress && <div className="jr-job">
       <AnalysisProgress job={progress} repeat={!!call.ended} />
@@ -93,12 +99,16 @@ function SessionHeader({ call, zone, info }: { call: Call, zone: string, info: R
     {call.error && <p className="jr-problem">{call.error}</p>}
     {progress ? <p className="jr-explain">
       {call.ended && 'Пока показана предыдущая версия. '}Итог обновится автоматически.
-    </p> :
-      giga && <p className="jr-explain">{route}. {gigaSpeechkit && localRescue && 'Резерв GigaAM-v4. '}
-      {analysisSummary}</p>}
-    {!progress && speechkit && !giga && <p className="jr-explain">{route}. {speechkitNotice(call, info)}
-      {analysisSummary}{call.analysis?.status === 'completed' && call.result && ' В карточке ' + count(call.result.items.length, 'позиция', 'позиции', 'позиций') + '.'}
-      {call.result?.action === 'manager_review' && call.recording && ' Сверьте условия по записи.'}{call.yandexOnly && ' OpenAI отключён.'}</p>}
+    </p> : (giga || speechkit || call.metrics.transport === 't2') &&
+      <details className="jr-route" open={analysis?.state === 'failed'}>
+        <summary>Связь и разбор</summary>
+        <p className="jr-explain">
+          {call.metrics.transport === 't2' && 'Т2 · Bluetooth HFP. '}{route}. {gigaSpeechkit && localRescue && 'Резерв GigaAM-v4. '}
+          {speechkit && !giga && speechkitNotice(call, info)}{analysisSummary}
+          {call.analysis?.status === 'completed' && call.result && ' В карточке ' + count(call.result.items.length, 'позиция', 'позиции', 'позиций') + '.'}
+          {call.result?.action === 'manager_review' && call.recording && ' Сверьте условия по записи.'}{call.yandexOnly && ' OpenAI отключён.'}
+        </p>
+      </details>}
   </div>
 }
 
@@ -126,8 +136,8 @@ function EmptySummary({ call }: { call: Call }) {
   </section>
 }
 
-export function Session({ call, campaign, at, select, refresh, latest, go, openTraining }: SessionProps) {
-  const zone = call.schema?.timezone ?? campaign.config.phone.timezone
+export function Session({ call, contact, crmLink, pager, campaign, at, select, refresh, latest, go, openTraining }: SessionProps) {
+  const zone = campaign.config.phone.timezone
   type View = 'talk' | 'summary' | 'tools' | 'metrics'
   const [view, setView] = useState<View>(() => at != null ? 'talk' : call.source === 'sip-lab' ? 'metrics' : call.result ? 'summary' : 'talk')
   const tabs = [['talk', 'Разговор'], ['summary', 'Итог'], ['tools', 'API'], ['metrics', 'Метрики']] as const
@@ -166,7 +176,7 @@ export function Session({ call, campaign, at, select, refresh, latest, go, openT
     if (at != null) { setView('talk'); jump(at) }
   }, [at])
   return <article className="panel jr-session">
-    <SessionHeader call={call} zone={zone} info={info} />
+    <SessionHeader call={call} contact={contact} crmLink={crmLink} pager={pager} zone={zone} info={info} />
     {call.recording && <Recording id={call.id} player={player} position={position} onTime={setPosition} onPlaying={setPlaying} />}
     <div className="jr-views" role="group" aria-label="Данные звонка">
       {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={key === view} onClick={() => { setView(key); openTranscript('lines') }}>

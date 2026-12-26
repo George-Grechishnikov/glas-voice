@@ -369,7 +369,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           focusCall={focusCall}
           campaign={c}
           calls={answeredOnly ? answeredCalls(calls) : calls}
-          selected={selected?.id || calls[0]?.id || ''}
+          selected={selected?.id || ''}
           at={selection.ms}
           select={selectInJournal}
         />}

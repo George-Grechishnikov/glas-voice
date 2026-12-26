@@ -76,7 +76,8 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
  const clock=localTime(settings.timezone,now).slice(-5)
  const overnight=settings.start>settings.end
  const working=overnight?clock>=settings.start||clock<settings.end:clock>=settings.start&&clock<settings.end
- const numbers=Array.from(new Set([...live.callerIds,settings.callerId]))
+ const callerIds=live.callerIds ?? []
+ const numbers=Array.from(new Set([...callerIds,settings.callerId]))
  useEffect(()=>setChecked(undefined),[phone])
  useEffect(()=>{if(error)feedback.current?.focus()},[error])
  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),15000);return()=>clearInterval(timer)},[])
@@ -177,7 +178,7 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
     </div>
     {t2?<p className="ph-fine">Для теста используется SpeechKit → GigaChat Pro → Глас. Расписание и повторы отключены.</p>:<label className="field"><span>Исходящая линия</span>
      <select value={settings.callerId} onChange={e=>patch({callerId:e.target.value})}>
-      {numbers.map(n=><option key={n} value={n} disabled={!live.callerIds.includes(n)}>{n}</option>)}
+      {numbers.map(n=><option key={n} value={n} disabled={!callerIds.includes(n)}>{n}</option>)}
      </select>
     </label>}
     <label className="field"><span>{t2?'Голос в настройках кампании':'Голос менеджера'}</span>

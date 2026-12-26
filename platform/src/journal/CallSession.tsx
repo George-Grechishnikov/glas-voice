@@ -68,7 +68,12 @@ function speechkitNotice(call: Call, info: Route) {
     : 'Локальный модуль проверил неразобранные реплики. '
 }
 
-function SessionHeader({ call, contact, crmLink, pager, zone, info }: Pick<SessionProps, 'call' | 'contact' | 'crmLink' | 'pager'> & { zone: string, info: Route }) {
+type HeaderProps = Pick<SessionProps, 'call' | 'contact' | 'crmLink' | 'pager' | 'select' | 'at'> & {
+  zone: string
+  info: Route
+}
+
+function SessionHeader({ call, contact, crmLink, pager, select, at, zone, info }: HeaderProps) {
   const { giga, speechkit, gigaSpeechkit, localRescue, voiceLabel, route, analysisSummary } = info
   const progress = call.analysisProgress
   const analysis = analysisStatus(call)
@@ -88,7 +93,7 @@ function SessionHeader({ call, contact, crmLink, pager, zone, info }: Pick<Sessi
       {call.phone && call.phone !== title && <span>{call.phone}</span>}
       {call.company && call.company !== title && <span>При звонке · {call.company}</span>}
       {title !== voiceLabel && <span>{voiceLabel}</span>}
-      {crmLink && <a className="jr-crm-link" href={crmLink}>В CRM <ArrowUpRight size={14} /></a>}
+      {crmLink && <a className="jr-crm-link" href={crmLink} onClick={() => select(call.id, at)}>В CRM <ArrowUpRight size={14} /></a>}
     </div>
     {progress && <div className="jr-job">
       <AnalysisProgress job={progress} repeat={!!call.ended} />
@@ -148,6 +153,7 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
       if (target instanceof HTMLDetailsElement) { target.open = true; target.scrollIntoView({ block: 'nearest' }) }
     })
   }
+  const article = useRef<HTMLElement>(null)
   const player = useRef<HTMLAudioElement>(null)
   const [position, setPosition] = useState(at)
   const [playing, setPlaying] = useState(false)
@@ -164,19 +170,19 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
     openTranscript(target)
     if (view !== 'talk') {
       setView('talk')
-      requestAnimationFrame(() => player.current?.closest('.jr-session')?.querySelector('.jr-views')?.scrollIntoView({ block: 'nearest' }))
+      requestAnimationFrame(() => article.current?.querySelector('.jr-transcript')?.scrollIntoView({ block: 'nearest' }))
     }
     jump(ms)
     select(call.id, ms)
     // Only explicit clicks play private audio. Navigation and refresh just cue the player.
     const p = player.current
-    if (p?.paused) void p.play().catch(() => setPlaying(false))
+    if (p?.paused && !p.error) void p.play().catch(() => setPlaying(false))
   }
   useEffect(() => {
     if (at != null) { setView('talk'); jump(at) }
   }, [at])
-  return <article className="panel jr-session">
-    <SessionHeader call={call} contact={contact} crmLink={crmLink} pager={pager} zone={zone} info={info} />
+  return <article ref={article} className="panel jr-session">
+    <SessionHeader call={call} contact={contact} crmLink={crmLink} pager={pager} select={select} at={at} zone={zone} info={info} />
     {call.recording && <Recording id={call.id} player={player} position={position} onTime={setPosition} onPlaying={setPlaying} />}
     <div className="jr-views" role="group" aria-label="Данные звонка">
       {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={key === view} onClick={() => { setView(key); openTranscript('lines') }}>

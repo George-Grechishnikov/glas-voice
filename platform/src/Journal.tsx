@@ -41,6 +41,8 @@ export default function Journal(props: Props) {
 function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts, focusCall = 0 }: Props) {
   const mobile = useSyncExternalStore(subscribeWidth, isMobile, () => false)
   const [detail, setDetail] = useState(!!focusCall)
+  const root = useRef<HTMLDivElement>(null)
+  const [matchVisit, setMatchVisit] = useState(0)
   const [training, setTraining] = useState('')
   const [view, setView] = useState<JournalView>(() => views.get(campaign.id) ??
     { search: '', filters: emptyFilter, sort: 'newest' })
@@ -81,7 +83,11 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
   function openCall(id: string) {
     setTraining('')
     if (mobile && !showDetail) returnTo.current = window.scrollY
-    select(id, found.hits.get(id)?.ms)
+    const hit = found.hits.get(id)
+    // Re-opening a search hit should cue it even when this same call is
+    // already showing a different tab or playing at a later position.
+    if (hit && id === selectedCall?.id) setMatchVisit(n => n + 1)
+    select(id, hit?.ms)
     setDetail(true)
   }
   useEffect(() => {
@@ -91,10 +97,16 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
     }
   }, [focusCall])
   useEffect(() => {
+    const top = root.current?.getBoundingClientRect().top
+    if (top == null) return
+    // The previous detail can be several screens tall. Start at the new
+    // header, leaving the list's own position and its keyboard focus intact.
+    if (showDetail || !mobile && top < 0) window.scrollBy(0, top)
+  }, [selectedCall?.id, mobile, showDetail])
+  useEffect(() => {
     if (!mobile) return
     if (showDetail) {
       back.current?.focus({ preventScroll: true })
-      back.current?.scrollIntoView({ block: 'start' })
     } else if (returnTo.current !== null) {
       const row = focused.current
       row?.focus({ preventScroll: true })
@@ -156,7 +168,7 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
       onClick={e => pageTo(index + 1, e.detail === 0)}><ChevronRight size={17} /></button>
   </nav>
 
-  return <div className="jr-root">
+  return <div ref={root} className="jr-root">
     {!showDetail && !!calls.length && <aside className="panel jr-index" aria-label="Список звонков">
       <JournalFilters zone={zone} total={calls.length} search={search} setSearch={search => remember({ search })} found={found.calls}
         filters={filters} apply={filters => remember({ filters })} sort={sort} setSort={sort => remember({ sort })} filtered={filtered}
@@ -180,7 +192,7 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
       {pager}
     </div>}
     {selectedCall ? (!mobile || showDetail) && <Session
-      key={selectedCall.id}
+      key={selectedCall.id + '-' + matchVisit}
       pager={mobile ? null : pager}
       contact={contact}
       crmLink={linked ? '#results/board/' + contact.id : undefined}
@@ -193,9 +205,14 @@ function CallBrowser({ campaign, calls, selected, at, select, refresh, contacts,
       go={go}
       openTraining={training === selectedCall.id}
     />
-      : <section className="panel jr-empty">{!mobile && <PhoneCall size={24} />}
+      : <section className="panel jr-empty" role="status">
+        <PhoneCall size={22} aria-hidden="true" />
         <h3>{calls.length ? 'Нет подходящих звонков' : 'Звонков пока нет'}</h3>
-        {calls.length ? <button className="btn small" onClick={reset}>Очистить поиск и фильтры</button>
-          : <p>Здесь появятся записи и итоги звонков этой кампании.</p>}</section>}
+        {calls.length ? <>
+          <p>{search.trim() ? 'Попробуйте часть номера, имя или несколько слов из разговора.' :
+            'Измените период или снимите часть фильтров.'}</p>
+          <button className="btn small" onClick={reset}>Очистить поиск и фильтры</button>
+        </> : <p>Здесь появятся записи и итоги звонков этой кампании.</p>}
+      </section>}
   </div>
 }

@@ -145,8 +145,8 @@ export function Compare({ calls, zone, current, select }: { calls: Call[], zone:
     return rows.length ? [{ series, rows, max: rows.reduce((v, row) => Math.max(v, row.median), 0) }] : []
   })
   return <>
-    <button className="jr-compare-trigger" type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">
-      <ChartNoAxesColumn size={15} />Сравнить
+    <button className="jr-compare-trigger" title="Сравнить задержки звонков" aria-label="Сравнить задержки звонков" type="button" onClick={() => dialog.current?.showModal()} aria-haspopup="dialog">
+      <ChartNoAxesColumn size={17} />
     </button>
     <dialog ref={dialog} className="jr-compare" aria-labelledby={title}
       onClick={e => { if (e.target === e.currentTarget) dialog.current?.close() }}>

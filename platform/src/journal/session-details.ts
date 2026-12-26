@@ -13,8 +13,8 @@ const endReasons: Record<string, string> = {
 
 function describeAnalysis(call: Call, giga: boolean) {
   if (call.analysis?.localBackup) return call.analysis.status === 'failed'
-    ? 'Облачный разбор не завершился. Данные сверены локально и оставлены на проверку.'
-    : 'Выполнен локальный разбор без отправки текста на проверку в облако.'
+    ? 'Облачный разбор не завершился. Выполнен локальный разбор.'
+    : 'Текст разобран локально без отправки в облако.'
   if (call.analysis?.model === 'local-evidence-v1') {
     return call.analysis.status === 'completed' ? 'Локальная сверка.' : 'Ошибка локальной сверки.'
   }

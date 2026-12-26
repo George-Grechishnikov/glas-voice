@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArrowUpRight, AudioLines, Check, ChevronRight, Clock3, Wrench, X } from 'lucide-react'
+import { Archive, ArrowUpRight, Headphones, Undo2, AudioLines, Check, ChevronRight, Clock3, Wrench, X } from 'lucide-react'
 import type { Call, Campaign, Contact, ToolLog } from '../../shared.ts'
 import { analysisStatus } from '../analysis-status.ts'
 import { AnalysisProgress } from '../AnalysisProgress.tsx'
@@ -74,7 +74,7 @@ type HeaderProps = Pick<SessionProps, 'call' | 'contact' | 'crmLink' | 'pager' |
 }
 
 function SessionHeader({ call, contact, crmLink, pager, select, at, zone, info }: HeaderProps) {
-  const { giga, speechkit, gigaSpeechkit, localRescue, voiceLabel, route, analysisSummary } = info
+  const { voiceLabel } = info
   const progress = call.analysisProgress
   const analysis = analysisStatus(call)
   const title = heading(call, contact)
@@ -93,7 +93,7 @@ function SessionHeader({ call, contact, crmLink, pager, select, at, zone, info }
       {call.phone && call.phone !== title && <span>{call.phone}</span>}
       {call.company && call.company !== title && <span>При звонке · {call.company}</span>}
       {title !== voiceLabel && <span>{voiceLabel}</span>}
-      {crmLink && <a className="jr-crm-link" href={crmLink} onClick={() => select(call.id, at)}>В CRM <ArrowUpRight size={14} /></a>}
+      {crmLink && <a className="jr-crm-link" href={crmLink} onClick={() => select(call.id, at)} title="Открыть текущую карточку контакта">Карточка CRM <ArrowUpRight size={14} /></a>}
     </div>
     {progress && <div className="jr-job">
       <AnalysisProgress job={progress} repeat={!!call.ended} />
@@ -102,19 +102,26 @@ function SessionHeader({ call, contact, crmLink, pager, select, at, zone, info }
       {recordingNotice(call, info)}
     </div>}
     {call.error && <p className="jr-problem">{call.error}</p>}
-    {progress ? <p className="jr-explain">
+    {progress && <p className="jr-explain">
       {call.ended && 'Пока показана предыдущая версия. '}Итог обновится автоматически.
-    </p> : (giga || speechkit || call.metrics.transport === 't2') &&
-      <details className="jr-route" open={analysis?.state === 'failed'}>
-        <summary>Связь и разбор</summary>
-        <p className="jr-explain">
-          {call.metrics.transport === 't2' && 'Т2 · Bluetooth HFP. '}{route}. {gigaSpeechkit && localRescue && 'Резерв GigaAM-v4. '}
-          {speechkit && !giga && speechkitNotice(call, info)}{analysisSummary}
-          {call.analysis?.status === 'completed' && call.result && ' В карточке ' + count(call.result.items.length, 'позиция', 'позиции', 'позиций') + '.'}
-          {call.result?.action === 'manager_review' && call.recording && ' Сверьте условия по записи.'}{call.yandexOnly && ' OpenAI отключён.'}
-        </p>
-      </details>}
+    </p>}
+    {!progress && analysis?.state === 'failed' && <RouteDetails call={call} info={info} />}
   </div>
+}
+
+function RouteDetails({ call, info }: { call: Call, info: Route }) {
+  const { giga, speechkit, gigaSpeechkit, localRescue, route, analysisSummary } = info
+  const analysis = analysisStatus(call)
+  if (!giga && !speechkit && call.metrics.transport !== 't2') return null
+  return <details className="jr-route" open={analysis?.state === 'failed'}>
+    <summary>Связь и разбор</summary>
+    <p className="jr-explain">
+      {call.metrics.transport === 't2' && 'Т2 · Bluetooth HFP. '}{route}. {gigaSpeechkit && localRescue && 'Резерв GigaAM-v4. '}
+      {speechkit && !giga && speechkitNotice(call, info)}{analysisSummary}
+      {call.analysis?.status === 'completed' && call.result && ' В карточке ' + count(call.result.items.length, 'позиция', 'позиции', 'позиций') + '.'}
+      {call.yandexOnly && ' OpenAI отключён.'}
+    </p>
+  </details>
 }
 
 function SessionMetrics({ call, info }: { call: Call, info: Route }) {
@@ -122,6 +129,7 @@ function SessionMetrics({ call, info }: { call: Call, info: Route }) {
   return <><Metrics call={call} />
     <section className="jr-section">
       <h3><AudioLines size={17} />Данные сеанса</h3>
+      {analysisStatus(call)?.state !== 'failed' && <RouteDetails call={call} info={info} />}
       <dl className="jr-dl">{technical.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </section></>
 }
@@ -153,6 +161,25 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
       if (target instanceof HTMLDetailsElement) { target.open = true; target.scrollIntoView({ block: 'nearest' }) }
     })
   }
+  const [origin, setOrigin] = useState<HTMLElement | null>(null)
+  const [showSummary, mountSummary] = useState(view === 'summary')
+  function changeView(next: View) {
+    if (next === 'summary') {
+      mountSummary(true)
+      const button = origin
+      setOrigin(null)
+      if (button) {
+        player.current?.pause()
+        select(call.id)
+        requestAnimationFrame(() => {
+          if (!button.isConnected) return
+          button.focus({ preventScroll: true })
+          button.scrollIntoView({ block: 'center' })
+        })
+      }
+    }
+    setView(next)
+  }
   const article = useRef<HTMLElement>(null)
   const player = useRef<HTMLAudioElement>(null)
   const [position, setPosition] = useState(at)
@@ -166,11 +193,15 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
     const p = player.current
     if (p && p.readyState > 0) p.currentTime = ms / 1000
   }
-  function seek(ms: number, target: TranscriptView = 'lines') {
+  function seek(ms: number, target: TranscriptView = sourceView(call, ms)) {
     openTranscript(target)
     if (view !== 'talk') {
       setView('talk')
-      requestAnimationFrame(() => article.current?.querySelector('.jr-transcript')?.scrollIntoView({ block: 'nearest' }))
+      requestAnimationFrame(() => {
+        const tabs = article.current?.querySelector('.jr-views')
+        tabs?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true })
+        tabs?.scrollIntoView({ block: 'start' })
+      })
     }
     jump(ms)
     select(call.id, ms)
@@ -181,23 +212,31 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
   useEffect(() => {
     if (at != null) { setView('talk'); jump(at) }
   }, [at])
-  return <article ref={article} className="panel jr-session">
+  return <article ref={article} className="panel jr-session" data-view={view} data-playing={playing}>
     <SessionHeader call={call} contact={contact} crmLink={crmLink} pager={pager} select={select} at={at} zone={zone} info={info} />
     {call.recording && <Recording id={call.id} player={player} position={position} onTime={setPosition} onPlaying={setPlaying} />}
     <div className="jr-views" role="group" aria-label="Данные звонка">
-      {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={key === view} onClick={() => setView(key)}>
-        {title}{key === 'tools' && !!call.tools.length && <small> {call.tools.length}</small>}
-        {key === 'talk' && call.ended && call.transcriptState?.complete === false && <i aria-label="Есть пропуски" />}
-      </button>)}
+      {tabs.map(([key, title]) => key === 'tools' && !call.tools.length && view !== 'tools' ? null :
+        <button type="button" key={key} aria-pressed={key === view} onClick={() => changeView(key)}
+          title={key === 'talk' && call.recording ? 'Открыть запись и расшифровку' : undefined}>
+          {key === 'talk' && call.recording && <Headphones size={15} />}
+          {key === 'summary' && view === 'talk' && origin ? <><Undo2 size={14} />К итогу</> : title}
+          {key === 'tools' && !!call.tools.length && <small> {call.tools.length}</small>}
+          {key === 'talk' && call.ended && call.transcriptState?.complete === false && <i aria-label="Есть пропуски" />}
+        </button>)}
     </div>
     {view === 'talk' && <Conversation call={call} position={position} at={at} playing={playing} pause={() => player.current?.pause()}
       initialView={transcriptView} seek={seek} refresh={refresh} latest={latest} go={go} openTraining={openTraining} />}
     {view === 'summary' && !showResult && <EmptySummary call={call} />}
-    {view === 'summary' && showResult && <>
-      <ReplaySummary key={call.id + '-' + call.analysisAt} campaign={campaign} call={call} seek={seek} openTool={openTool} />
+    {showSummary && showResult && <div hidden={view !== 'summary'} onClickCapture={event => {
+      // Keep the exact source and expanded quotes when returning from the recording.
+      const button = event.target instanceof Element && event.target.closest('button')
+      if (button && button.matches('.jr-jump, .offer-clip')) setOrigin(button)
+    }}>
+      <ReplaySummary active={view === 'summary'} key={call.id + '-' + call.analysisAt} campaign={campaign} call={call} seek={seek} openTool={openTool} />
       {giga && <LocalReview call={call} refresh={refresh} latest={latest} />}
       {latest && !giga && <Reanalyze key={call.id + '-' + call.analysisAt} call={call} refresh={refresh} />}
-    </>}
+    </div>}
     {view === 'tools' && (call.tools.length > 0 ? <Tools logs={call.tools} zone={zone} /> : <section className="jr-section jr-no-data">
       <h3>Нет записей о вызовах инструментов</h3>
       <p>{giga ? 'В личном тесте GigaChat справочники и внешние действия отключены.' : 'Здесь появятся обращения к справочникам, ответы внешних сервисов и ID подтверждённых операций.'}</p></section>)}

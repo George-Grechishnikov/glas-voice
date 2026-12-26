@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { now, review } from '../server/domain.ts'
 import { analysisStage, analysisStatus, crmNotice } from '../src/analysis-status.ts'
@@ -15,17 +16,23 @@ test('Журнал · различает разговор, обработку п
   assert.equal(analysisStatus({ ...live, analysisProgress: progress })?.label, 'Идёт анализ')
   assert.equal(analysisStage[progress.stage], 'Сверяем реплики с записью')
   assert.equal(analysisStatus({ ...saved, analysisProgress: progress })?.label, 'Повторный анализ')
-  assert.equal(analysisStatus(saved)?.state, 'review')
+  assert.equal(analysisStatus(saved), undefined)
 })
 
 test('Архив · уведомление о записи в CRM только после обновления текущего контакта', {
-  skip: process.env.GLAS_TEST_LOCAL_OFFERS !== '1' && 'Требуется локальный архив'
+  skip: !process.env.GLAS_JOURNAL_SNAPSHOT && process.env.GLAS_TEST_LOCAL_OFFERS !== '1' && 'Требуется локальный архив'
 }, async () => {
-  const response = await fetch('http://127.0.0.1:4343/api/state', {
-    redirect: 'error', signal: AbortSignal.timeout(6000)
-  })
-  assert.ok(response.ok)
-  const { calls, contacts }: State = await response.json()
+  const snapshot = process.env.GLAS_JOURNAL_SNAPSHOT
+  let state: State
+  if (snapshot) state = JSON.parse(readFileSync(snapshot, 'utf8'))
+  else {
+    const response = await fetch('http://127.0.0.1:4343/api/state', {
+      redirect: 'error', signal: AbortSignal.timeout(6000)
+    })
+    assert.ok(response.ok)
+    state = await response.json()
+  }
+  const { calls, contacts } = state
   const current = calls.find(c => contacts.some(p => p.lastCallId === c.id && p.result) &&
     c.analysis?.status === 'completed' && !c.error && !c.analysis.localBackup)
   assert.ok(current)
@@ -38,10 +45,12 @@ test('Архив · уведомление о записи в CRM только �
   }
 })
 
-test('Журнал · статус анализа учитывает сбой, ожидание проверки и сохранение результата', () => {
+test('Журнал · статус анализа учитывает сбой, отказ от разговора и сохранение результата', () => {
   const analysis = { model: 'local-evidence-v1', status: 'completed' as const, mentions: [] }
   const completed = { ...saved, analysis }
-  assert.equal(analysisStatus(completed)?.state, 'review')
+  // A fallback action is not evidence of a gap or disputed number.
+  assert.equal(analysisStatus(completed)?.state, 'done')
+  assert.equal(analysisStatus({ ...completed, result: { ...saved.result, conversationDeclined: true } })?.state, 'declined')
   for (const refusal of ['refused_do_not_call', 'refused_non_target'] as const) {
     assert.equal(analysisStatus({ ...completed, result: { ...saved.result, refusal } })?.state, 'blocked')
   }

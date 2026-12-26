@@ -15,7 +15,7 @@ export const outcomes = {
   missing: 'Без результата'
 }
 export const checks = {
-  review: 'На проверку', gaps: 'Пропуски в тексте', pending: 'Идёт анализ',
+  review: 'Есть вопросы', gaps: 'Пропуски в тексте', pending: 'Идёт анализ',
   failed: 'Ошибка анализа', done: 'Анализ завершён'
 }
 export const recordings = { yes: 'С записью', no: 'Без записи' }
@@ -50,7 +50,10 @@ export function matchingCalls(calls: Call[], zone: string, f: JournalFilter) {
     if (f.status && f.status !== call.status) return false
     if (f.audio && call.recording !== (f.audio === 'yes')) return false
     if (f.check === 'gaps' && call.transcriptState?.complete !== false) return false
-    if (f.check && f.check !== 'gaps' && analysisStatus(call)?.state !== f.check) return false
+    // A finished analysis may still contain questions or a refusal.
+    if (f.check === 'done') {
+      if (call.analysisProgress || !call.ended || call.analysis?.status !== 'completed' || !call.result) return false
+    } else if (f.check && f.check !== 'gaps' && analysisStatus(call)?.state !== f.check) return false
     if (day) {
       const date = day(Date.parse(call.started))
       if (!date || f.from && date < f.from || f.to && date > f.to) return false

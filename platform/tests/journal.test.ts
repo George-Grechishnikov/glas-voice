@@ -9,6 +9,8 @@ import { journalScope, journalSelection } from '../src/journal/selection.ts'
 import { answeredCalls } from '../src/activity.ts'
 import { journalCSV } from '../src/journal/export.ts'
 import { activeFilters, emptyFilter, matchingCalls, sortCalls, type JournalFilter } from '../src/journal/filters.ts'
+import { reviewEntry } from '../src/review-model.ts'
+import { reviewCue } from '../src/journal/review.ts'
 import { searchCalls } from '../src/journal/presentation.ts'
 
 test('Журнал · календарный день выбран в часовом поясе кампании, границы включены', () => {
@@ -104,4 +106,44 @@ test('Журнал · ссылка вне фильтра не меняет вы�
     assert.equal(first.outside, false)
   }
   if (!checked) t.skip('Для проверки нужны звонки с ответом и без него в одной кампании')
+})
+
+test('Журнал · переход к спорной сумме, неясной реплике или пропуску собеседника', { skip: !path }, t => {
+  const data: State = JSON.parse(readFileSync(path!, 'utf8'))
+  const before = JSON.stringify(data)
+  let cues = 0, gaps = 0
+  for (const campaign of data.campaigns) {
+    const calls = data.calls.filter(call => call.campaignId === campaign.id)
+    const reviews = matchingCalls(calls, campaign.config.phone.timezone, { ...emptyFilter, check: 'review' })
+    const analyzed = matchingCalls(calls, campaign.config.phone.timezone, { ...emptyFilter, check: 'done' })
+    for (const call of calls) {
+      const { id: key, company, phone, result } = call
+      if (call.analysis?.status === 'completed' && !call.analysisProgress && call.ended && result) {
+        assert.ok(analyzed.includes(call))
+        const { checks, gaps } = reviewEntry({ key, company, phone, call, result }, [])
+        const active = call.status === 'answered' && call.source === 'platform' && result.refusal === 'active' && !result.conversationDeclined
+        assert.equal(reviews.includes(call), active && !!(checks.length || gaps.length))
+      }
+      const cue = reviewCue(call)
+      if (!cue) continue
+      cues++
+      assert.ok(reviews.includes(call))
+      assert.ok(cue.ms >= 0 && cue.ms < call.durationMs)
+      const conflict = call.analysis?.gapPriceConflicts?.[0] ?? call.analysis?.priceCandidates?.[0]
+      if (!call.edited && conflict) assert.equal(cue.ms, conflict.ms)
+      else if (cue.view === 'gaps') {
+        gaps++
+        const candidates = call.transcriptState!.gaps.filter(g => g.speaker === 'user' && !g.reviewed && (!g.acoustic || g.proposal))
+        const gap = candidates.find(g => g.ms === cue.ms)
+        assert.ok(gap)
+        if (!gap.proposal) {
+          assert.ok(!candidates.some(g => g.proposal))
+          assert.equal(gap.endMs - gap.ms, Math.max(...candidates.map(g => g.endMs - g.ms)))
+        }
+      } else assert.ok(!call.edited && call.analysis?.mentions?.some(m => m.status === 'unclear' && m.ms === cue.ms))
+    }
+  }
+  assert.ok(JSON.stringify(data) === before)
+  if (!cues) t.skip('В архиве нет звонков со спорными фрагментами')
+  else t.diagnostic('Проверено меток ' + cues + ', из них пропусков ' + gaps)
 })

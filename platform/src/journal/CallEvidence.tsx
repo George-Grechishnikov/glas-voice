@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ArrowUpRight, ChevronRight, Headphones, Link2 } from 'lucide-react'
+import { memo, useEffect, useRef, useState } from 'react'
+import { ArrowUpRight, ChevronRight, Headphones } from 'lucide-react'
 import { recognitionReview, type Campaign, type Call, type Fact, type Field, type Item, type Mention, type Result } from '../../shared.ts'
 import { reconciliation } from '../../language/evidence.ts'
 import type { TranscriptView } from '../Conversation.tsx'
@@ -8,12 +8,15 @@ import { indicators, projectedMentions, sourceClip, unassigned } from '../positi
 import { positionLabel } from '../Positions.tsx'
 import { OfferSummary } from '../OfferSummary.tsx'
 import { api, err } from '../ui.tsx'
-import { duration } from './presentation.ts'
+import { count, duration } from './presentation.ts'
+import { reviewCue } from './review.ts'
 
 type Seek = (ms: number, view?: TranscriptView) => void
 export function sourceView(call: Call, ms?: number): TranscriptView {
   if (ms != null && !call.transcript.some(l => l.source !== 'local' && l.ms === ms)) {
-    if (call.transcriptState?.secondPass?.some(l => l.ms === ms) || call.transcript.some(l => l.source === 'local' && l.ms === ms)) return 'local'
+    const { secondPass, focusedPass, gigaPass } = call.transcriptState ?? {}
+    if (call.transcript.some(l => l.source === 'local' && l.ms === ms) ||
+      [secondPass, focusedPass, gigaPass].some(pass => pass?.some(l => l.ms === ms))) return 'local'
     const gap = call.transcriptState?.gaps.find(g => !g.reviewed && g.ms === ms)
     if (gap) return gap.acoustic && !gap.proposal ? 'noise' : 'gaps'
   }
@@ -25,11 +28,11 @@ export function PriceReview({ call, seek }: { call: Call, seek: Seek }) {
   const conflicts = call.analysis?.gapPriceConflicts ?? []
   if (call.edited || !hints.length && !conflicts.length) return null
   return <section className="jr-readings">
-    <h4>Возможная цена · требуется сверка</h4>
+    <h4>Возможная цена · черновик</h4>
     {hints.map(({ rubles, ms, relatedMs, kind }) => <div className="jr-difference" key={ms}>
       <b>{rubles.toLocaleString('ru-RU')} ₽/т</b>
-      <p>{kind === 'split' ? 'Сумма прозвучала по частям. Проверьте последнюю поправку продавца.' :
-        'Валюта в потоке и на записи различается. Уточните валюту и партию.'}</p>
+      <p>{kind === 'split' ? 'Сумма прозвучала по частям. Возможна поправка продавца.' :
+        'Валюта в потоке и на записи различается.'}</p>
       {[...new Set([ms, ...relatedMs])].map((at, i) => <button key={at} type="button" className="jr-jump"
         onClick={() => seek(at, sourceView(call, at))}>{i ? 'Сверить' : 'Слушать'} · {duration(at)}</button>)}
     </div>)}
@@ -60,7 +63,7 @@ function Readings({ call, seek, fields }: { call: Call, seek: Seek, fields: Fiel
   }
   return <>
     {(!!differences.length || !!conflicts.length) && <div className="jr-readings">
-      <h4>Сверить по записи</h4>
+      <h4>Расхождения в записи</h4>
       {conflicts.map(({ ms, raw, normalized, source }, i) => <div className="jr-difference" key={'asr-' + i}>
         <b>{source === 'speechkit_late' ? 'Распознаватели по-разному услышали число' : 'Разные варианты числа'}</b>
         <p><button type="button" className="jr-jump" onClick={() => seek(ms)}>{duration(ms)}</button><span>{source === 'speechkit_late' ? 'SpeechKit · поздний ответ' : 'Словами'} · «{raw}»</span></p>
@@ -98,11 +101,20 @@ function Readings({ call, seek, fields }: { call: Call, seek: Seek, fields: Fiel
 
 type EvidenceProps = { campaign: Campaign, call: Call, seek: Seek, openTool: (id: string) => void }
 
-export function ReplaySummary(props: EvidenceProps) {
+// Preserve the preview and expanded sources while the manager checks the audio.
+// Playback ticks need not rebuild a hidden summary. Refresh it whenever shown.
+export const ReplaySummary = memo(ReplayPanel, (previous, next) => !previous.active && !next.active)
+function ReplayPanel(props: EvidenceProps & { active: boolean }) {
   const [preview, setPreview] = useState<Pick<Call, 'analysis' | 'result'>>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const { call } = props
+  const notice = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!preview || !notice.current?.getClientRects().length) return
+    notice.current.focus({ preventScroll: true })
+    notice.current.scrollIntoView({ block: 'center' })
+  }, [preview])
   const canReplay = !call.analysisProgress && call.giga && call.source === 'platform' && call.ended && call.status === 'answered' &&
     call.result?.refusal === 'active' && call.transcript.length > 0
   async function toggle() {
@@ -116,13 +128,17 @@ export function ReplaySummary(props: EvidenceProps) {
     } catch (e) { setError(err(e)) } finally { setPending(false) }
   }
   return <>
-    {canReplay && <div className="jr-local-review">
-      <button type="button" className="btn small" disabled={pending} onClick={toggle} aria-pressed={!!preview}>
-        {preview ? 'Показать сохранённый итог' : pending ? 'Проверяем…' : 'Проверить без сохранения'}</button>
-      {error ? <p role="alert" className="jr-problem">{error}</p> :
-        <p role="status">{preview ? 'Предпросмотр по текущей расшифровке. Карточка и очередь не изменены.' : 'Показан сохранённый итог звонка.'}</p>}
+    {canReplay && preview && <div className="jr-local-review jr-preview">
+      <p role="status">Предпросмотр. Карточка и очередь не изменены.</p>
+      <button type="button" ref={notice} className="btn small" onClick={toggle}>К сохранённому итогу</button>
     </div>}
-    <Evidence {...props} call={canReplay && preview ? { ...call, ...preview } : call} />
+    <Evidence {...props} preview={!!(canReplay && preview)} call={canReplay && preview ? { ...call, ...preview } : call} />
+    {canReplay && !preview && <div className="jr-local-review">
+      <button type="button" className="btn small" disabled={pending} onClick={toggle}>
+        {pending ? 'Разбираем…' : 'Предпросмотр разбора'}</button>
+      {error ? <p role="alert" className="jr-problem">{error}</p> :
+        <p role="status">По текущей расшифровке, без изменения CRM.</p>}
+    </div>}
   </>
 }
 
@@ -203,30 +219,52 @@ function EvidenceGroup({ call, seek, openTool, rows }: EvidenceGroupProps) {
           {proof?.toolCallId && <button type="button" className="jr-jump" onClick={() => openTool(proof.toolCallId!)}>API <ArrowUpRight size={13} /></button>}</dd>
       </div>
     })}</dl>}
-    {!!missing.length && <p className="jr-missing">Нужно уточнить · {missing.map(f => f.label).join(', ')}</p>}
+    {!!missing.length && <p className="jr-missing">Не указано · {missing.map(f => f.label).join(', ')}</p>}
   </>
 }
 
-function Evidence({ campaign, call, seek, openTool }: EvidenceProps) {
+function Evidence({ campaign, call, seek, openTool, preview }: EvidenceProps & { preview: boolean }) {
   const result = call.result
   if (!result) return null
   const schema = call.schema ?? campaign.config
   const { contact, positions, loose, facts } = evidenceRows(call, result, schema)
   const actions = { call, seek, openTool }
   const stage = schema.stages.find(s => s.id === result.stageId)
+  const automatic = !preview && !call.edited && !call.analysisProgress && call.analysis?.status === 'completed' &&
+    call.source === 'platform' && call.ended && call.status === 'answered'
+  const captured = [contact, ...positions.map(p => p.rows)].flatMap(group => group.captured)
+  const saved = captured.filter(row => row.kind === 'saved').length
+  const drafts = captured.length - saved
   const next = actionText[result.action]
+  const cue = reviewCue(call)
+  const reason = result.reason && result.reason !== stage?.label && result.reason
   const zone = call.schema?.timezone ?? campaign.config.phone.timezone
-  return <section className="jr-section"><h3><Link2 size={17} />Результат и источники</h3>
+  return <section className="jr-section jr-result" aria-label="Результат и источники">
     <div className="jr-finding">
       <dl className="jr-dl">
-        <div><dt>Этап</dt><dd>{stage?.label || 'Не определён'}</dd></div>
-        <div><dt>Действие по итогам звонка</dt><dd>{next}</dd></div>
+        <div><dt>Этап после звонка</dt><dd>{stage?.label || 'Не определён'}</dd></div>
+        {result.refusal === 'active' && !result.conversationDeclined && (result.action === 'manager_review' ?
+          <div><dt>Позиций</dt><dd>{result.items.length}</dd></div> :
+          <div><dt>Решение</dt><dd>{next}</dd></div>)}
+        {automatic && captured.length > 0 && <div>
+          <dt>Авторазбор</dt><dd>{[saved && count(saved, 'поле', 'поля', 'полей'),
+            drafts && count(drafts, 'черновик', 'черновика', 'черновиков')].filter(Boolean).join(' · ')}</dd>
+        </div>}
         {result.conversationDeclined && <div><dt>Отказ от разговора</dt><dd>Автоповтор снят. Постоянного запрета нет.</dd></div>}
         {result.refusal !== 'active' && <div><dt>Причина отказа</dt><dd>{result.refusal === 'refused_do_not_call' ? 'Не звонить' : 'Нецелевой'}</dd></div>}
         {result.callbackAt && <div><dt>Запрошенное время</dt><dd>{new Date(result.callbackAt).toLocaleString('ru-RU', { timeZone: zone })} · {zone} · <a href="#phone/contacts">Открыть очередь</a></dd></div>}
       </dl>
-      {result.acceptance?.card && result.action === 'complete' &&
+      {!preview && result.acceptance?.card && result.action === 'complete' &&
         <p className="pos-accepted">Карточка принята автоматически</p>}
+      {(reason || cue) && <div className="jr-context">
+        {reason && <details className="jr-why">
+          <summary><ChevronRight size={15} />Основание решения</summary>
+          <p>{reason}</p>
+        </details>}
+        {cue && <button type="button" className="jr-jump" onClick={() => seek(cue.ms, cue.view ?? sourceView(call, cue.ms))}>
+          {call.recording && <Headphones size={14} />}{cue.label} · {duration(cue.ms)}
+        </button>}
+      </div>}
       <PriceReview call={call} seek={seek} />
       <OfferSummary result={result} fields={schema.fields} seek={seek} />
       <EvidenceGroup rows={contact} {...actions} />
@@ -251,8 +289,6 @@ function Evidence({ campaign, call, seek, openTool }: EvidenceProps) {
           </div>
         })}
       </section>}
-      {result.reason && result.reason !== stage?.label && (call.analysis?.status === 'completed' ?
-        <details className="jr-why"><summary>{result.action === 'manager_review' ? 'Почему нужна проверка' : 'Как принято решение'}</summary><p>{result.reason}</p></details> : <p>{result.reason}</p>)}
     </div>
     <Readings call={call} fields={schema.fields} seek={seek} />
     {!!facts.length && <details className="jr-alternate"><summary>Цитаты к результату · {facts.length}</summary>

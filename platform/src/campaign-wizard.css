@@ -1,0 +1,24 @@
+.modal:has(.campaign-wizard){width:min(540px,100%)}
+.campaign-wizard,.campaign-wizard form,.wizard-bases{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.wizard-steps{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:13px}
+.wizard-steps b{font-weight:530}
+.wizard-steps b[aria-current]{font-weight:640;color:var(--accent)}
+.wizard-steps i{flex:1;background:var(--rule);height:1px}
+.wizard-bases{gap:8px}
+.wizard-bases>button{display:flex;align-items:center;gap:13px;padding:14px 16px;border-radius:13px;border:1px solid var(--rule);font-size:15px;font-weight:580;line-height:1.38}
+.wizard-bases>button:hover{background:var(--paper)}
+.wizard-bases>button[aria-pressed=true]{border-color:#d45126;background:#fff7f1}
+.wizard-bases>button span{flex:1}
+.wizard-bases>button svg{width:19px;height:19px;color:#72716c}
+.wizard-bases>button[aria-pressed=true] svg{color:var(--accent)}
+.wizard-bases small,.campaign-wizard>small,.wizard-basis-label,.wizard-actions>span{display:block;color:var(--muted);font-size:13px;font-weight:440;margin-top:3px}
+.wizard-basis-label{margin:0;font-weight:600}
+.wizard-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.wizard-actions>span{max-width:215px}
+.campaign-wizard [role=alert]{color:#a02c0c}
+@media(max-width:480px){
+ .wizard-bases>button{padding:12px;gap:10px}
+ .wizard-actions .btn{padding:9px 14px;font-size:13px}
+ .wizard-actions{flex-wrap:wrap}
+ .wizard-actions>span{flex:1;min-width:100px}
+}

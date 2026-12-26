@@ -1,11 +1,10 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createDraft, creationInput, templateCatalog } from '../campaign-creation.ts'
 import { z } from 'zod'
 import { pool, one, write, put, version, snapshot } from '../store.ts'
-import { ensure, ensureVoice, Problem, agro, campaign, validate, knowledgeSchema } from '../domain.ts'
+import { ensure, ensureVoice, Problem, validate, knowledgeSchema } from '../domain.ts'
 import { voiceStatus } from '../telephony.ts'
 import { searchKB, validateTools } from '../tools.ts'
-import { defaultVoice, isCampaignVoice, type Config } from '../../shared.ts'
+import { type Config } from '../../shared.ts'
 import { ident } from './http.ts'
 import type { FastifyInstance } from 'fastify'
 
@@ -25,18 +24,14 @@ export function registerCampaigns(app: FastifyInstance) {
     return snapshot(id, version)
   })
 
+  app.get('/api/campaign-templates', async () => templateCatalog())
+
   app.post('/api/campaigns', async req => {
-    const b = z.object({ name: z.string().trim().min(1).max(100), template: z.enum(['agro', 'procurement', 'empty', 'copy']), copyFrom: z.string().optional() }).parse(req.body)
+    const input = creationInput.parse(req.body)
     return write(async q => {
-      const c = b.template === 'copy' ? (await one('campaigns', b.copyFrom ?? '', q)).draft :
-        b.template === 'procurement' ? validate(JSON.parse(readFileSync(join(import.meta.dirname, '../procurement.json'), 'utf8'))) : agro()
-      if (b.template === 'empty') Object.assign(c, { goal: '', instructions: '', manager: 'Голосовой помощник', fields: [], rules: [], stages: [] })
-      if (!isCampaignVoice(c.phone.voice)) c.phone.voice = defaultVoice
-      c.name = b.name
-      if (b.template === 'copy') c.tools.forEach(t => t.enabled = false)
-      const next = campaign(c, 0)
-      next.paused = false
-      next.config = { ...next.draft }
+      const source = input.template === 'copy' && input.copyFrom
+        ? await one('campaigns', input.copyFrom, q) : undefined
+      const next = createDraft(input, source)
       await put('campaigns', next, q)
       return next
     })

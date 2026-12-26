@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, History, CheckCircle2, ArrowRight, UploadCloud, AlertCircle, Radio, ChevronRight, ChevronLeft, X, Undo2, Save } from 'lucide-react'
 import { Switcher, targets, type Jump } from './Switcher.tsx'
+import { CampaignWizard, type Creation } from './CampaignWizard.tsx'
 import { Overview } from './Overview.tsx'
 import { CallLaunchDialog } from './CallLaunchDialog.tsx'
 import { snapshotReader, latestCampaign, appliesTo, updateDraft } from './workspace-state.ts'
@@ -96,8 +97,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   const [issue, warn] = useState('')
   const [busy, working] = useState(false)
   const [versionList, setVersions] = useState<{ number: number, published: string }[]>([])
-  const [name, setName] = useState('')
-  const [template, setTemplate] = useState('procurement')
+  const [copyId, setCopyId] = useState<string>()
   const [launchMode, setLaunchMode] = useState(false)
   const [approval, setApproval] = useState<Pick<Campaign, 'id' | 'version'>>()
   const [publishing, setPublishing] = useState<{ campaign: string, updated: string, edits: Config | null }>()
@@ -208,15 +208,16 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     selectCall({ id, ms })
     if (detail !== 'answered') history.replaceState(history.state, '', callHash(id, ms))
   }
-  async function create() {
+  async function create(input: Creation) {
     if (edits && !confirm('Создать кампанию без сохранения изменений текущего черновика?')) return
     await busyAction(async () => {
-      const saved = await api<Campaign>('campaigns', { name, template, copyFrom: c.id })
+      const saved = await api<Campaign>('campaigns', input)
       await refresh(); setCommitted(saved); setEdits(null); setCid(saved.id); localStorage.setItem('glas.campaign', saved.id); setSection('script')
       close(); navigate('campaigns', 'script'); setNote('Кампания создана в черновике')
     })
   }
-  function newCampaign() { setName(''); setTemplate('procurement'); show('new') }
+  function newCampaign() { setCopyId(undefined); show('new') }
+  function duplicate(id: string) { setCopyId(id); show('new') }
   function versions() { setVersions([]); show('history'); void busyAction(async () => setVersions(await api('campaigns/' + c.id + '/versions'))) }
   useEffect(() => {
     function back(event: HashChangeEvent) {
@@ -381,7 +382,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
         <div className="menu-items">
           <button onClick={() => { close(); navigate('campaigns', 'all') }}>Список кампаний <ChevronRight /></button>
           <button onClick={() => show('pick')}>Быстрый переход {mobile ? <ChevronRight /> : <kbd>⌘ K</kbd>}</button>
-          <button onClick={newCampaign}>Новая кампания <Plus /></button>
+          <button onClick={() => duplicate(c.id)}>Создать копию <Plus /></button>
           <button onClick={() => show('config')}>Настройки кампании <ChevronRight /></button>
           <button onClick={versions}>История версий <span>{c.version ? 'Версия ' + c.version : 'Черновик'}</span></button>
         </div>
@@ -401,11 +402,8 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
       <p>В редактор вернётся последняя сохранённая конфигурация кампании «{c.draft.name}». Несохранённые правки во всех разделах будут потеряны.</p>
       <div className="end"><button className="btn" onClick={close}>Назад</button><button className="btn danger" onClick={() => { setEdits(null); close(); setNote('Возвращены сохранённые настройки') }}>Отменить изменения</button></div>
     </Dialog>}
-    {modal === 'new' && <Dialog title="Новая кампания" onClose={close} locked={busy}>
-      <label className="field"><span>Название</span><input value={name} onChange={e => setName(e.target.value)} maxLength={100} placeholder="Введите название" /></label>
-      <label className="field"><span>Начать с</span><select value={template} onChange={e => setTemplate(e.target.value)}><option value="procurement">Агроцентр · Первый звонок</option><option value="agro">Агро-закупки · Краткий сценарий</option><option value="empty">Чистая кампания</option><option value="copy">Копия сохранённых настроек</option></select></label>
-      <p className="muted">У кампании будет отдельная очередь и история. Для запуска нужно опубликовать настройки.</p>{info}
-      <button className="btn primary" disabled={busy || !name.trim()} onClick={create}>{busy ? <Spin /> : <Plus />}Создать кампанию</button></Dialog>}
+    {modal === 'new' && <CampaignWizard campaigns={s.campaigns} source={copyId}
+      busy={busy} info={info} create={create} close={close} />}
     {modal === 'history' && <Dialog title="История версий" onClose={close}>
       <p className="muted">Восстановление переносит настройки в редактор. Действующая версия останется прежней до публикации.</p>
       {busy ? <Spin /> : !versionList.length ? <div className="empty">Опубликованных версий пока нет</div> : <div className="pick-list">{versionList.map(v => <button key={v.number} onClick={() => { if (!edits || confirm('Заменить изменения в редакторе?')) void busyAction(async () => { change(await api('campaigns/' + c.id + '/versions/' + v.number)); close(); jump('script') }) }}><History size={18} /><span><b>Версия {v.number}{v.number === c.version ? ' · действующая' : ''}</b><small>{pretty(v.published)}</small></span><small>В редактор</small><ChevronRight size={16} /></button>)}</div>}{info}</Dialog>}

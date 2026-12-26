@@ -30,3 +30,56 @@
   .schema-preview-controls > :is(select, button) { width: 100%; min-height: 42px }
   .schema-preview-result { padding: 12px }
 }
+
+.schema-tools {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  column-gap: 24px;
+  margin-bottom: 16px;
+}
+.schema-tools > details {
+  min-width: 0;
+  max-width: 100%;
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.schema-tools > details[open] { flex: 1 0 100% }
+.schema-tools > details > summary {
+  display: inline-flex;
+  align-items: center;
+  list-style: none;
+  min-height: 36px;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 540;
+  color: var(--draft-accent);
+  cursor: pointer;
+}
+.schema-structure > summary::-webkit-details-marker { display: none }
+.schema-structure[open] > summary svg { transform: rotate(90deg) }
+.schema-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+  margin-top: 8px;
+}
+.schema-columns section { padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface) }
+.schema-columns h3 { font-size: 14px; font-weight: 620; margin-bottom: 6px }
+.schema-columns section > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  padding-block: 7px;
+  font-size: 14px;
+  border-top: 1px solid var(--line);
+}
+.schema-columns em { color: var(--draft-accent); font-style: normal }
+.schema-columns small, .schema-structure p { color: var(--muted); font-size: 13px }
+.schema-structure > p { margin-top: 8px; margin-bottom: 14px }
+@container draft (max-width: 660px) {
+  .schema-columns { grid-template-columns: minmax(0, 1fr) }
+  .schema-tools { column-gap: 12px }
+}

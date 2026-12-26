@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { AnalysisReceipt, Call, Config, Field, Result } from '../shared.ts'
-import { roleProblem } from '../field-roles.ts'
+import { fieldTypes, schemaIssue } from './editor-model.ts'
 import { api, err, pretty, Spin } from './ui.tsx'
 import { actionText } from './activity.ts'
 import { itemAmount } from './position-data.ts'
@@ -11,6 +11,26 @@ import './schema-preview.css'
 type Props = { config: Config, campaignId: string, calls: Call[] }
 type Report = { result: Result, analysis: AnalysisReceipt }
 type Request = Pick<Config, 'fields' | 'stages' | 'rules'> & { campaignId: string }
+
+function Structure({ fields }: { fields: Field[] }) {
+  return <details className="schema-structure">
+    <summary><ChevronRight size={16} />Структура карточки</summary>
+    <div className="schema-columns">
+      {(['contact', 'item'] as const).map(scope => {
+        const rows = fields.filter(f => f.scope === scope)
+        return <section key={scope}>
+          <h3>{scope === 'contact' ? 'Контакт' : 'Каждая позиция'} · {rows.length}</h3>
+          {!rows.length && <p>Поля ещё не добавлены</p>}
+          {rows.map(f => <div key={f.id}>
+            <span>{f.label || 'Без названия'}{f.required && <em aria-label="Обязательное поле"> *</em>}</span>
+            <small>{fieldTypes[f.type]}</small>
+          </div>)}
+        </section>
+      })}
+    </div>
+    <p>* Обязательные поля. Порядок и состав обновляются по мере редактирования.</p>
+  </details>
+}
 
 function Readings({ fields, row }: { fields: Field[], row: Result['fields'] }) {
   const missing = fields.filter(f => f.required && row[f.id]?.value == null)
@@ -47,7 +67,7 @@ function Findings({ request, report, zone }: { request: Request, report: Report,
     <strong>{stage || 'Этап не определён'} · {actionText[result.action]}</strong>
     <p>{result.refusal !== 'active' && refusalText[result.refusal] + '. '}{result.reason}</p>
     {result.callbackAt && <p>Просьба о перезвоне · {pretty(result.callbackAt, zone)}</p>}
-    <Readings fields={contact} row={result.fields} />
+    {!!contact.length && <section><strong>Контакт</strong><Readings fields={contact} row={result.fields} /></section>}
     {item.length > 0 && !result.items.length && <p>Подтверждённых позиций нет.</p>}
     {result.items.map((row, i) => <section key={row.itemId}>
       <strong>Позиция {i + 1}</strong>
@@ -67,7 +87,7 @@ function Run({ request, callId, zone }: { request: Request, callId: string, zone
   const [busy, setBusy] = useState(false)
   const [report, setReport] = useState<Report>()
   const [error, setError] = useState('')
-  const problem = roleProblem(request.fields)
+  const problem = schemaIssue(request)
   async function check() {
     setBusy(true)
     setReport(undefined)
@@ -92,21 +112,25 @@ export function SchemaPreview({ config, campaignId, calls }: Props) {
     c.ended && c.status === 'answered' && c.transcript.some(t => t.speaker === 'user' && t.text.trim()))
     .sort((a, b) => Date.parse(b.started) - Date.parse(a.started))
   const call = past.find(c => c.id === selection) ?? past[0]
-  if (!call) return null
+  const structure = <Structure fields={config.fields} />
+  if (!call) return <div className="schema-tools">{structure}</div>
   const { fields, stages, rules } = config
   const request = { campaignId, fields, stages, rules }
   // An old response must disappear when the user changes a rule or call.
   const key = JSON.stringify([call.id, call.analysisAt, request])
-  return <details className="schema-preview">
-    <summary><ChevronRight size={16} />Проверить на разговоре</summary>
-    <p>Проверка по сохранённому тексту. Без звонка, отправки в облако и изменений в CRM или очереди.</p>
-    <div className="schema-preview-controls">
-      <select aria-label="Разговор для проверки" value={call.id} onChange={e => select(e.target.value)}>
-        {past.map(c => <option key={c.id} value={c.id}>
-          {pretty(c.started, c.schema?.timezone)} · {timestamp(c.durationMs)} · версия {c.version}
-        </option>)}
-      </select>
-      <Run key={key} request={request} callId={call.id} zone={call.schema?.timezone} />
-    </div>
-  </details>
+  return <div className="schema-tools">
+    {structure}
+    <details className="schema-preview">
+      <summary><ChevronRight size={16} />Проверить на разговоре</summary>
+      <p>Проверка по сохранённому тексту. Без звонка, отправки в облако и изменений в CRM или очереди.</p>
+      <div className="schema-preview-controls">
+        <select aria-label="Разговор для проверки" value={call.id} onChange={e => select(e.target.value)}>
+          {past.map(c => <option key={c.id} value={c.id}>
+            {pretty(c.started, c.schema?.timezone)} · {timestamp(c.durationMs)} · версия {c.version}
+          </option>)}
+        </select>
+        <Run key={key} request={request} callId={call.id} zone={call.schema?.timezone} />
+      </div>
+    </details>
+  </div>
 }

@@ -1,6 +1,5 @@
 .field-edit .field-settings {
   min-width: 0;
-  margin-top: -6px;
   container-type: inline-size;
 }
 .field-settings summary {
@@ -37,7 +36,6 @@
 }
 .field-settings .field-options :is(input, select) { min-width: 0; width: 100% }
 .field-settings .field-warning { font-size: 13px; color: #963e34; margin-top: 3px }
-.builder .script-pane > .hint.script-compatibility { display: flex }
 .fields-editor .fields-toolbar {
   display: flex;
   justify-content: space-between;
@@ -65,8 +63,6 @@
   place-items: center;
   color: var(--muted);
 }
-.fields-editor .fields-found { font-size: 13px; color: var(--muted); margin: -5px 0 }
-.fields-editor .field-edit { grid-template-columns: minmax(0, 1fr) minmax(150px, 26%) auto 34px }
 .fields-editor .field-edit textarea.field-label, .stage-edit textarea {
   field-sizing: content;
   min-height: 46px;
@@ -76,28 +72,18 @@
 @supports (field-sizing: content) {
   .field-edit textarea.field-label, .stage-edit textarea { resize: none }
 }
-.script-pane .instructions { display: grid; gap: 8px; min-width: 0 }
-.instructions label { font-size: 14px; font-weight: 550 }
-.instructions small { font-size: 12px; color: var(--muted); white-space: nowrap }
-.instructions textarea[data-full=false] { max-height: min(52vh, 420px); min-height: 180px }
-.instructions .journal-link { justify-self: start; font-size: 14px; color: var(--accent); min-height: 32px }
-@media (max-width: 760px) {
-  .fields-editor .field-edit { grid-template-columns: minmax(0, 1fr) auto 34px; gap: 8px }
-  .fields-editor .field-edit .field-label { grid-column: 1 / -1; font-weight: 520 }
-  .fields-editor .field-edit > select { padding: 10px 8px }
-  .fields-editor .field-edit .check { align-items: center; gap: 6px; min-height: 42px }
-  .fields-editor .fields-search { max-width: none }
-  .fields-search input[type=search] { font-size: 16px }
-  .fields-editor .field-edit .field-settings { margin-top: -3px }
-}
-@media (max-width: 600px) {
-  .editor .fields-editor .block-head { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px }
-  .fields-editor .block-head > div { display: contents }
-  .fields-editor .block-head p { grid-column: 1 / -1; grid-row: 2 }
+
+.fields-toolbar > select { width: auto; font-size: 14px; min-height: 42px; padding: 8px 12px }
+.fields-toolbar .fields-search { max-width: none }
+.field-settings .block-links { margin-top: 6px }
+@container draft (max-width: 675px) {
   .fields-toolbar .tabs { width: 100%; flex-wrap: nowrap }
   .fields-toolbar .tabs button { flex: 1 1 auto; padding: 9px 5px }
-  .stage-edit .row:has(> .stage-label) { display: grid; grid-template-columns: 1fr auto }
-  .stage-edit .stage-label { grid-column: 1 / -1; grid-row: 2 }
+  .fields-search input[type=search] { font-size: 16px }
+  .fields-toolbar > select { font-size: 16px; flex: 1 0 auto }
+  .builder .editor .pane .block-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px }
+  .builder .pane .block-head > div { display: contents }
+  .builder .pane .block-head p { grid-column: 1 / -1; grid-row: 2 }
 }
 @container (max-width: 560px) {
   .field-settings .field-options { grid-template-columns: minmax(0, 1fr) }

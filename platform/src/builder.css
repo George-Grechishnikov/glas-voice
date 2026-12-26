@@ -1,0 +1,152 @@
+/* Scope layout to the campaign editor. Width depends on the app sidebar. */
+.builder .editor { container: draft / inline-size; --draft-accent: #23654b; --draft-wash: #edf5f0 }
+.builder .pane :is(.field-edit, .stage-edit, .script-block, .rule-editor, .list-options > div) {
+  scroll-margin-block: 96px;
+  min-width: 0;
+}
+.builder .editor-note, .builder .editor-issue { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere }
+.builder .editor-note { color: var(--muted) }
+.builder .editor-issue, .builder .draft-link.invalid, .builder .field-warning { color: #9b412e }
+.builder .editor-controls { display: flex; align-items: center; flex: none }
+.builder .editor-controls .iconbtn { width: 32px; height: 34px; color: #626862 }
+.builder .editor-controls button:disabled { opacity: .32 }
+.builder .editor-controls button:not(:disabled):hover { background: #eef2ee; color: var(--draft-accent) }
+.builder .editor-controls .remove:not(:disabled):hover { background: #fff3ec; color: #973c2f }
+.builder .draft-index {
+  display: inline-grid;
+  place-items: center;
+  background: var(--draft-wash);
+  color: var(--draft-accent);
+  border-radius: 8px;
+  min-width: 27px;
+  min-height: 27px;
+  font-size: 13px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.builder :is(.related-rules, .block-links) { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center }
+.builder :is(.block-links button, .draft-link) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 530;
+  color: var(--draft-accent);
+  min-height: 30px;
+  text-align: left;
+}
+.builder :is(.block-links button, .draft-link):not(:disabled):hover { text-decoration: underline; text-underline-offset: 3px }
+.builder .block-links { justify-content: space-between }
+.builder .section-tabs button.on { border-bottom-color: var(--draft-accent, #23654b) }
+.builder .tabs .active { color: #20563f }
+.builder :is(.script-block, .rule-editor) {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.builder :is(.script-block[data-open=true], .rule-editor:focus-within) { border-color: #aec6b9 }
+.builder .script-compatibility {
+  display: flex;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--muted);
+  align-items: flex-start;
+  margin-block: -8px;
+}
+.builder .script-compatibility svg { margin-top: 2px; flex-shrink: 0 }
+.builder .instructions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px }
+.builder .script-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between }
+.builder .script-toolbar small { font-size: 13px; color: var(--muted); white-space: nowrap }
+.builder .script-block-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 12px;
+  align-items: center;
+}
+.builder .script-block-title > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  min-height: 35px;
+  font-weight: 560;
+  font-size: 15px;
+}
+.builder .script-block-title > button span:nth-child(2) { text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.builder .script-block-title > button svg { color: var(--muted) }
+.builder .script-block-title > button[aria-expanded=true] svg { transform: rotate(90deg) }
+.builder .script-block-body { padding: 0 14px 10px; display: grid; gap: 8px }
+.builder .script-block-body textarea { min-height: 108px; max-height: 54vh; resize: vertical }
+.builder .instructions > textarea { min-height: 300px; max-height: 68vh }
+.builder .stage-rows, .builder .field-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-block: 1px solid var(--line);
+}
+.builder .stage-rows:empty, .builder .field-rows:empty { display: none }
+.builder :is(.field-rows .field-edit, .stage-rows .stage-edit) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 16px 0;
+  border: 0;
+}
+.builder :is(.field-edit + .field-edit, .stage-edit + .stage-edit) { border-top: 1px solid var(--line) }
+.builder :is(.field-core, .stage-core) { display: grid; gap: 10px; align-items: center; min-width: 0 }
+.builder .field-core { grid-template-columns: minmax(0, 1fr) minmax(140px, 22%) auto auto }
+.builder .stage-core { grid-template-columns: auto minmax(0, 1fr) auto }
+.builder .field-core .check { font-size: 13px; gap: 6px }
+.builder :is(.field-core textarea, .stage-core textarea) { font-weight: 535 }
+.builder .stage-edit > textarea { color: #525853; background: transparent; border-color: transparent; box-shadow: none; font-size: 14px; padding: 6px 10px; min-height: 35px }
+.builder .stage-edit > textarea:is(:hover,:focus) { border-color: var(--line); background: var(--surface) }
+.builder .stage-edit .related-rules { padding-left: 10px }
+.builder .related-rules:empty { display: none }
+.builder .remove-stage {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #fff3ec;
+}
+.builder .rule-heading { margin-top: 18px }
+.builder .rule-editor { display: grid; gap: 16px; padding: 16px 18px 20px }
+.builder .rule-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px }
+.builder .rule-grid:has(.field:nth-child(3)) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) }
+.builder .rule-grid + .rule-grid { padding-top: 15px; border-top: 1px solid var(--line) }
+.builder .list-options { display: grid; gap: 8px; padding: 14px; background: var(--soft); border-radius: 12px }
+.builder .list-options > div:not(.spread) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px }
+.builder .list-options small { color: var(--muted); font-size: 12px }
+.builder .list-options .draft-link { justify-self: start }
+@container draft (max-width: 720px) {
+  .builder .field-core { grid-template-columns: minmax(0, 1fr) auto auto }
+  .builder .field-core .field-label { grid-column: 1 / -1 }
+  .builder .rule-grid:has(.field:nth-child(3)) { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row }
+  .builder .rule-grid:has(.field:nth-child(3)) .field:first-child { grid-column: 1 / -1 }
+}
+@container draft (max-width: 520px) {
+  .builder .editor-controls .iconbtn { width: 37px; height: 38px }
+  .builder .script-block-title { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 9px 11px }
+  .builder .script-block-title .editor-controls { justify-self: end }
+  .builder .script-block-title:has([aria-expanded=false]) .editor-controls { display: none }
+  .builder .script-toolbar small { font-size: 12px }
+  .builder .script-block-body { padding: 0 10px 10px }
+  .builder .field-core { grid-template-columns: minmax(0, 1fr) auto; gap: 7px }
+  .builder .field-core > select { grid-column: 1 / -1 }
+  .builder .field-core .check { font-size: 12px; min-height: 38px }
+  .builder .stage-core { grid-template-columns: 1fr auto; gap: 5px }
+  .builder .stage-core .draft-index { justify-self: start }
+  .builder .stage-core .stage-label { grid-row: 2; grid-column: 1 / -1 }
+  .builder .rule-editor { padding: 11px 12px 16px; gap: 12px }
+  .builder .rule-grid, .builder .rule-grid:has(.field:nth-child(3)) { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr) }
+  .builder :is(.block-links button, .draft-link) { min-height: 36px }
+  .builder .list-options { padding: 10px }
+  .builder .list-options .iconbtn { width: 32px }
+  .builder :is(.stage-edit > textarea, .field-core select, .list-options input) { font-size: 16px }
+}
+@container draft (max-width: 310px) {
+  .builder .field-core .editor-controls .iconbtn, .builder .rule-editor .iconbtn { width: 32px }
+  .builder .remove-stage .row { flex-wrap: wrap }
+}

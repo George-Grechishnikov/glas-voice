@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { fieldRole, roleChoices } from '../field-roles.ts'
 import type { Field } from '../shared.ts'
@@ -5,6 +6,7 @@ import './field-settings.css'
 
 type Props = {
   field: Field
+  children?: ReactNode
   warning?: string
   change: (patch: Partial<Field>) => void
 }
@@ -18,7 +20,7 @@ function roleHint(role: string | undefined, custom: boolean) {
   return 'Если название совпадёт с известным полем, назначение подберётся автоматически.'
 }
 
-export function FieldSettings({ field, warning, change }: Props) {
+export function FieldSettings({ field, warning, change, children }: Props) {
   const choices = roleChoices(field)
   const role = fieldRole(field)
   const title = (id?: string) => choices.find(option => option.id === id)?.label
@@ -52,6 +54,7 @@ export function FieldSettings({ field, warning, change }: Props) {
             : 'Менеджер может использовать вопрос по смыслу. Значение проверяется по правилам назначения.'}</small>
         </label>
       </div>
+      {children}
     </details>
     {warning && <p className="field-warning" role="status">{warning}</p>}
   </div>

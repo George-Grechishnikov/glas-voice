@@ -50,6 +50,7 @@
 .jr-csv:not(:disabled):hover,.jr-pager button:not(:disabled):hover{background:#f4f3ef}
 .jr-pager{color:var(--jr-dim);gap:8px;font-size:12px;font-weight:530;font-variant-numeric:tabular-nums;flex:none}
 .jr-pager button{color:var(--jr-ink)}
+.jr-outside{color:#8f4b12;background:#fff2db;white-space:nowrap;border-radius:8px;padding:5px 9px;font-size:12px;font-weight:540}
 .jr-name{flex:1;min-width:150px}
 .jr-stamp>span{justify-content:flex-end}
 .jr-options{gap:0;margin-top:3px;font-weight:530}

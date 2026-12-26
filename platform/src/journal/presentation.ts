@@ -67,12 +67,12 @@ export function searchCalls(calls: Call[], zone: string, search: string, contact
   if (!query) return { calls, hits }
   const phone = /^[+\d() .–—-]+$/u.test(query) ? phoneDigits(query) : ''
   const found = calls.filter(call => {
-    if (phone && phoneDigits(call.phone).includes(phone)) return true
     const line = call.transcript.find(line => normalize(line.text).includes(query))
     if (line) {
       hits.set(call.id, line)
       return true
     }
+    if (phone && phoneDigits(call.phone).includes(phone)) return true
     return searchText(call, zone, contacts?.get(call.contactId ?? '')).includes(query)
   })
   return { calls: found, hits }

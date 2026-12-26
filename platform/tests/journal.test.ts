@@ -5,6 +5,8 @@ import { parse } from 'csv-parse/sync'
 import type { State } from '../shared.ts'
 import { dayInZone, recentDates } from '../src/filter-utils.ts'
 import { csvCell } from '../src/position-export.ts'
+import { journalScope, journalSelection } from '../src/journal/selection.ts'
+import { answeredCalls } from '../src/activity.ts'
 import { journalCSV } from '../src/journal/export.ts'
 import { activeFilters, emptyFilter, matchingCalls, sortCalls, type JournalFilter } from '../src/journal/filters.ts'
 import { searchCalls } from '../src/journal/presentation.ts'
@@ -72,4 +74,34 @@ test('Журнал · поиск, фильтры, порядок и экспор
   }
   assert.ok(hits && total && before === JSON.stringify(data))
   t.diagnostic('Звонков ' + total + ', проверенных переходов к тексту ' + hits)
+})
+
+test('Журнал · ссылка вне фильтра не меняет выбор, счётчик и выгрузку', { skip: !path }, t => {
+  const data: State = JSON.parse(readFileSync(path!, 'utf8'))
+  let checked = 0
+  for (const campaign of data.campaigns) {
+    assert.notEqual(journalScope(campaign.id, true), journalScope(campaign.id, false))
+    const all = data.calls.filter(call => call.campaignId === campaign.id)
+    const answered = answeredCalls(all)
+    const linked = all.find(c => c.status !== 'answered')
+    const saved = answered.at(-1)
+    if (!linked || !saved) continue
+    const prior = answered.map(c => c.id)
+    for (const rows of [answered, []]) {
+      const detail = journalSelection(all, rows, saved.id, linked.id)
+      assert.equal(detail.call?.id, linked.id)
+      assert.equal(detail.outside, true)
+      assert.equal(detail.index, -1)
+      const [, ...csv] = parse(journalCSV(rows, campaign, new Map()), { delimiter: ';', bom: true })
+      assert.deepEqual(csv.map(row => row[0]), rows.length ? prior : [])
+      const list = journalSelection(all, rows, saved.id, '')
+      assert.equal(list.outside, false)
+      assert.equal(list.call?.id, rows.length ? saved.id : undefined)
+      checked++
+    }
+    const first = journalSelection(all, answered, saved.id, answered[0].id)
+    assert.equal(first.index, 0)
+    assert.equal(first.outside, false)
+  }
+  if (!checked) t.skip('Для проверки нужны звонки с ответом и без него в одной кампании')
 })

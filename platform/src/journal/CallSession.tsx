@@ -185,7 +185,7 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
     <SessionHeader call={call} contact={contact} crmLink={crmLink} pager={pager} select={select} at={at} zone={zone} info={info} />
     {call.recording && <Recording id={call.id} player={player} position={position} onTime={setPosition} onPlaying={setPlaying} />}
     <div className="jr-views" role="group" aria-label="Данные звонка">
-      {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={key === view} onClick={() => { setView(key); openTranscript('lines') }}>
+      {tabs.map(([key, title]) => <button type="button" key={key} aria-pressed={key === view} onClick={() => setView(key)}>
         {title}{key === 'tools' && !!call.tools.length && <small> {call.tools.length}</small>}
         {key === 'talk' && call.ended && call.transcriptState?.complete === false && <i aria-label="Есть пропуски" />}
       </button>)}

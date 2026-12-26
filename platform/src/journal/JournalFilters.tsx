@@ -11,6 +11,7 @@ import {
 } from './filters.ts'
 
 type FilterProps = {
+  answeredOnly: boolean
   zone: string
   found: Call[]
   filters: JournalFilter
@@ -24,7 +25,7 @@ const criteria = [
   ['audio', 'Аудиозапись', recordings]
 ] as const
 
-function FilterDialog({ filters, zone, found, apply, close }: FilterProps & { close: () => void }) {
+function FilterDialog({ filters, zone, found, apply, close, answeredOnly }: FilterProps & { close: () => void }) {
   const [draft, setDraft] = useState(filters)
   const invalid = !!draft.from && !!draft.to && draft.from > draft.to
   const amount = matchingCalls(found, zone, draft).length
@@ -54,7 +55,7 @@ function FilterDialog({ filters, zone, found, apply, close }: FilterProps & { cl
         </div>
       </fieldset>
       <div className="jr-filter-grid">
-        {criteria.map(([key, label, options]) => <label key={key}>{label}
+        {criteria.map(([key, label, options]) => key === 'status' && answeredOnly ? null : <label key={key}>{label}
           <select value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value })}>
             <option value="">Все</option>
             {Object.entries(options).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
@@ -84,7 +85,7 @@ type Props = FilterProps & {
 }
 
 export function JournalFilters({
-  zone, found, filters, apply, total, search, setSearch, sort, setSort, filtered, current, openCall, download
+  zone, found, filters, apply, total, answeredOnly, search, setSearch, sort, setSort, filtered, current, openCall, download
 }: Props) {
   const [open, setOpen] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -128,6 +129,6 @@ export function JournalFilters({
         onClick={() => apply({ ...filters, [key]: '' })}>{label}<X size={13} /></button>)}
       {active.length > 1 && <button type="button" className="jr-reset" onClick={() => apply(emptyFilter)}>Сбросить все</button>}
     </div>}
-    {open && <FilterDialog zone={zone} filters={filters} found={found} apply={apply} close={() => setOpen(false)} />}
+    {open && <FilterDialog answeredOnly={answeredOnly} zone={zone} filters={filters} found={found} apply={apply} close={() => setOpen(false)} />}
   </div>
 }

@@ -64,3 +64,4 @@
  .dir-tools select{font-size:12px;padding-inline:8px 23px}
 }
 .dir-actions button.dir-resume{background:#eaf3ee;color:#165c41;margin-right:auto}
+.dir-actions .dir-review[data-urgent=true]{background:#fff0df;color:#8d390e}

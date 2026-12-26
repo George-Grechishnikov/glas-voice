@@ -6,7 +6,7 @@ import { campaignIndex, directoryRows, initialDirectory } from '../src/campaign-
 
 test('История браузера различает кампании, в том числе на одном и том же экране', () => {
   const id = campaign(agro()).id
-  for (const [page, section] of [['results', 'review'], ['results', 'board'], ['campaigns','rules'], ['history', 'answered'], ['phone', 'contacts'], ['results', 'table']]) {
+  for (const [page, section] of [['results', 'review'], ['results', 'board'], ['campaigns','rules'], ['history', 'answered'], ['phone', 'contacts'], ['results', 'table'], ['results', 'tasks']]) {
     assert.equal(campaignFromHash(workspaceHash(page, section, id)), id)
   }
   assert.equal(campaignFromHash(workspaceHash('history', undefined, id)), id)

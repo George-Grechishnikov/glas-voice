@@ -5,7 +5,7 @@ import type { State } from '../shared.ts'
 import { campaignIndex, directoryRows, initialDirectory, orders, scopes, type DirectoryFilter } from './campaign-directory.ts'
 import './campaign-directory.css'
 
-export type CampaignTarget = 'script' | 'fields' | 'rules' | 'results' | 'history' | 'review' | 'table' | 'answered' | 'contacts'
+export type CampaignTarget = 'script' | 'fields' | 'rules' | 'results' | 'history' | 'review' | 'tasks' | 'table' | 'answered' | 'contacts'
 export type DirectoryActions = {
   activate: (id: string, target?: CampaignTarget) => void, duplicate: (id: string) => void
 }
@@ -84,7 +84,10 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
         <div className="dir-actions">
           {!row.version && <button className="dir-resume" onClick={() => activate(row.id, 'script')}>Продолжить настройку</button>}
           {!!row.version && <button onClick={() => activate(row.id, 'results')}>CRM</button>}
-          {row.review > 0 && <button className="dir-review" onClick={() => activate(row.id, 'review')}>На проверку · {row.review}</button>}
+          {row.tasks > 0 ? <button className="dir-review" data-urgent={row.urgent > 0}
+            title="Задачи менеджера" onClick={() => activate(row.id, 'tasks')}>
+            {row.urgent ? 'Срочно · ' + row.urgent : 'Задачи · ' + row.tasks}
+          </button> : row.review > 0 && <button className="dir-review" onClick={() => activate(row.id, 'review')}>На проверку · {row.review}</button>}
           {!!row.version && <button aria-label="Журнал" title="Журнал" onClick={() => activate(row.id, 'history')}><FileClock size={16}/><span>Журнал</span></button>}
           {!!row.version && <button aria-label="Настройки" title="Настройки" onClick={() => activate(row.id, 'script')}><SlidersHorizontal size={16}/><span>Настройки</span></button>}
           <button aria-label="Создать копию" title="Создать копию" onClick={() => duplicate(row.id)}><Copy size={16}/></button>

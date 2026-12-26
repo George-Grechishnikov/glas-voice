@@ -31,12 +31,12 @@ type Page = typeof pages[number][0]
 const icons = { campaigns: LayoutGrid, phone: Phone, results: ChartNoAxesColumn, history: FileClock }
 type Modal = 'resume' | 'new' | 'test' | 'help' | 'history' | 'publish' | 'pick' | 'discard' | 'menu' | 'config' | null
 const pageOf = () => pages.find(a => location.hash.split('/')[0] === '#' + a[0])?.[0] ?? 'campaigns'
-type Destination = Section | 'all' | 'overview' | 'import' | 'contacts' | 'answered' | 'table' | 'review' | 'refusals'
+type Destination = Section | 'all' | 'overview' | 'import' | 'contacts' | 'answered' | 'tasks' | 'table' | 'review' | 'refusals'
 const detailOf = () => location.hash.split('/')[1] || ''
 // Bookmarks contain only a local call identifier and the playback position.
 // Resolving the fragment must not start audio or change the saved campaign.
 function contactLink(s: State) {
-  const id = /^#(?:phone\/contacts|results\/board)\/([a-z0-9-]+)$/i.exec(location.hash)?.[1]
+  const id = /^#(?:phone\/contacts|results\/(?:board|task))\/([a-z0-9-]+)$/i.exec(location.hash)?.[1]
   return id ? s.contacts.find(p => p.id === id) : undefined
 }
 function resultCampaign(s: State) {
@@ -204,7 +204,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     } else if (target === 'history' || target === 'answered') {
       selectCall({ id: '' }); navigate('history', target === 'answered' ? target : undefined, id)
     } else if (target === 'contacts') navigate('phone', 'contacts', id)
-    else if (target === 'review' || target === 'results' || target === 'table') navigate('results', target === 'results' ? undefined : target, id)
+    else if (target === 'review' || target === 'results' || target === 'table' || target === 'tasks') navigate('results', target === 'results' ? undefined : target, id)
     else if (page === 'campaigns' && (!editing || id !== c.id)) navigate('campaigns', 'overview', id)
     else if (id !== c.id && page !== 'campaigns') {
       const tab = page === 'results' && (detail === 'table' || detail === 'review' || detail === 'refusals') ? detail : undefined
@@ -373,11 +373,12 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           refresh={refresh}
         />}
         {page === 'results' && <Funnel
+          showTasks={detail === 'tasks'}
           key={c.id + (focusId ?? '')}
           focusId={focusId}
           phoneStatus={s.phone}
           bans={bans}
-          view={detail === 'table' || detail === 'review' || detail === 'refusals' ? detail : 'board'}
+          view={detail === 'task' && focusId ? 'review' : detail === 'table' || detail === 'review' || detail === 'refusals' ? detail : 'board'}
           setView={v => navigate('results', v === 'board' ? undefined : v)}
           campaign={c}
           contacts={contacts}

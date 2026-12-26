@@ -10,12 +10,13 @@ import {ReviewFields} from './ReviewFields.tsx'
 import {isPrice,unassigned as unassignedMentions} from './position-data.ts'
 import {fieldRole} from '../field-roles.ts'
 import {BlockSwitcher} from './CrmBlocks.tsx'
+import {TaskPanel} from './TaskPanel.tsx'
 import {CrmFilters} from './CrmFilters.tsx'
 import {callLabels as statusText,filterCards,filterCount,initialFilters,type Filters} from './crm-filters.ts'
 import {columnKey,tableFields} from './position-fields.ts'
 
 type Props = {
-  phoneStatus:PhoneStatus,bans:ReadonlySet<string>,focusId?:string,
+  phoneStatus:PhoneStatus,bans:ReadonlySet<string>,focusId?:string,showTasks?:boolean,
   view:View,setView:(v:View)=>void,
   campaign:Campaign, contacts:Contact[], calls:Call[],
   openCall:(id:string,ms?:number)=>void, refresh:()=>void,editStages:()=>void,editFields?:()=>void
@@ -175,7 +176,7 @@ function Editor({edit,live,close,success,refresh,openCall}:{
   </dialog>
 }
 
-export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,contacts,calls,openCall,refresh,editStages,editFields}:Props){
+export default function Funnel({phoneStatus,bans,focusId,showTasks,view,setView,campaign,contacts,calls,openCall,refresh,editStages,editFields}:Props){
   const [preferences,setPreferences]=useState(()=>!focusId&&views.get(campaign.id)||{filters:initialFilters,columns:undefined})
   const {filters,columns}=preferences
   function remember(next:typeof preferences){
@@ -199,10 +200,11 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
   const visibleFields=shown.map(key=>available.find(f=>columnKey(f)===key)!)
   const cards=useMemo(()=>filterCards(all,campaign,filters),[all,campaign,filters])
   const refusals=useMemo(()=>filterCards(blocked,campaign,filters),[blocked,campaign,filters])
-  const review=cards.filter(needsReview)
+  const taskId=view==='review'?focusId:undefined
+  const review=taskId?cards.filter(c=>c.contact?.id===taskId):cards.filter(needsReview)
   const lots=cards.filter(c=>hasRows(c,campaign))
   const visible=view==='refusals'?refusals:view==='review'?review:view==='table'?lots:cards
-  const effective=expanded && !visible.some(card=>card.key===expanded) ? undefined : expanded
+  const effective=taskId?review[0]?.key:expanded && !visible.some(card=>card.key===expanded) ? undefined : expanded
   const total=view==='refusals'?blocked.length:view==='review'?all.filter(needsReview).length:
     view==='table'?lotCount(all.filter(c=>hasRows(c,campaign))):all.length
   const searching=!!filters.query.trim()||!!filterCount(filters)
@@ -250,7 +252,11 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
         <button className="btn small" title={'Скачать выборку JSON · '+count} disabled={!visible.length} onClick={()=>exportCards(visible,campaign,'json',view)}><FileJson size={15}/>JSON</button>
       </div>}
     </div>
-    {(all.length>0||blocked.length>0||searching)&&<CrmFilters value={filters} change={next=>remember({...preferences,filters:next})}
+    {taskId?<div className="history-scope"><span>Карточка из задач менеджера</span>
+      <button type="button" onClick={()=>setView('review')}>Все проверки <X size={15}/></button></div>:
+      (view==='board'||view==='review')&&contacts.length>0&&<TaskPanel key={String(!!showTasks)} initiallyOpen={showTasks} campaign={campaign} contacts={contacts}
+        calls={calls} phoneStatus={phoneStatus} bans={bans} openCall={openCall} refresh={refresh}/>}
+    {!taskId&&(all.length>0||blocked.length>0||searching)&&<CrmFilters value={filters} change={next=>remember({...preferences,filters:next})}
       campaign={campaign} fields={available} count={count} total={total}
       exportTable={()=>download(serializeTable(visible,campaign,visibleFields),'csv','columns')}
       columns={view==='table'&&available.length?shown:undefined} setColumns={next=>remember({...preferences,columns:next})}/>}
@@ -290,7 +296,7 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
           <div className="fn-bar">{identity(c)}
             <div className="fn-links">
               {journal(c,proof?.ms)}
-              {canInspect&&<button type="button" className="btn small fn-inspect" aria-expanded={opened}
+              {canInspect&&!taskId&&<button type="button" className="btn small fn-inspect" aria-expanded={opened}
                 onClick={()=>expand(opened?null:c.key)}>{opened?'Свернуть':'Проверить'}<ChevronDown size={15}/></button>}
             </div>
           </div>

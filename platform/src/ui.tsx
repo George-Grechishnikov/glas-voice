@@ -5,7 +5,7 @@ import {newRequestId} from './request-id.ts'
 export const api=async<T=any>(path:string,body?:unknown,signal?:AbortSignal):Promise<T>=>{
  const res=await fetch('/api/'+path,body===undefined?{cache:'no-store',signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  const val=await res.json()
- if(!res.ok)throw Error(val.error||'Не удалось выполнить операцию')
+ if(!res.ok)throw Object.assign(Error(val.error||'Не удалось выполнить операцию'),{status:res.status})
  return val
 }
 export const err=(e:unknown)=>e instanceof Error?e.message:'Ошибка подключения'

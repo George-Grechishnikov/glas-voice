@@ -129,7 +129,7 @@ html{scroll-padding-top:24px}
  .full-label{display:none}
  .find-campaign{max-width:none}
  .workspace .draft-dock,.workspace .save-error,.toast{bottom:calc(var(--bottom) + 10px)}
- body:has(.draft-dock) .toast{bottom:calc(var(--bottom) + 78px)}
+ body:has(.draft-dock) .toast, .workspace:has(.draft-dock) .save-error{bottom:calc(var(--bottom) + 78px)}
  .workspace .editing-head{margin:0 0 14px}
  .project-actions{margin:21px 0 24px}
  .current-project .handset{top:12px;height:169px}

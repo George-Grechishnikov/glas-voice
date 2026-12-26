@@ -5,7 +5,8 @@ import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, History, Chec
 import { Switcher, targets, type Jump } from './Switcher.tsx'
 import { workspaceHash, campaignFromHash } from './workspace-link.ts'
 import type { CampaignTarget } from './CampaignDirectory.tsx'
-import { publicationIssues } from './campaign-review.ts'
+import { DraftMerge } from './DraftMerge.tsx'
+import { equal, publicationIssues } from './campaign-review.ts'
 import { Changes, PublicationChecks, VersionHistory } from './CampaignReview.tsx'
 import { CampaignWizard, type Creation } from './CampaignWizard.tsx'
 import { Overview } from './Overview.tsx'
@@ -29,7 +30,7 @@ import './workspace.css'
 const pages = [['campaigns', 'Кампании'], ['phone', 'Телефония'], ['results', 'CRM'], ['history', 'Журнал звонков']] as const
 type Page = typeof pages[number][0]
 const icons = { campaigns: LayoutGrid, phone: Phone, results: ChartNoAxesColumn, history: FileClock }
-type Modal = 'resume' | 'new' | 'test' | 'help' | 'history' | 'publish' | 'pick' | 'discard' | 'menu' | 'config' | null
+type Modal = 'resume' | 'new' | 'test' | 'help' | 'history' | 'publish' | 'pick' | 'discard' | 'merge' | 'menu' | 'config' | null
 const pageOf = () => pages.find(a => location.hash.split('/')[0] === '#' + a[0])?.[0] ?? 'campaigns'
 type Destination = Section | 'all' | 'overview' | 'import' | 'contacts' | 'answered' | 'tasks' | 'table' | 'review' | 'refusals'
 const detailOf = () => location.hash.split('/')[1] || ''
@@ -63,15 +64,15 @@ function App() {
     response => { setData(response); setError('') },
     failure => setError(err(failure))
   ))
+  const channel = React.useRef<BroadcastChannel | null>(null)
   useEffect(() => { poll(); return cancel }, [poll, cancel])
   useEffect(() => {
-    // Another tab can edit this contact. Re-read state rather than copying
-    // transcripts, phone numbers or permissions through the channel.
-    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('glas-queue') : null
+    // Send only a change notification. Campaigns and contacts stay out of the channel.
+    try { channel.current = new BroadcastChannel('glas-queue') } catch { /* polling still works */ }
     const sync = () => { void refresh() }
-    channel?.addEventListener('message', sync)
+    channel.current?.addEventListener('message', sync)
     window.addEventListener('focus', poll)
-    return () => { channel?.close(); window.removeEventListener('focus', poll) }
+    return () => { channel.current?.close(); channel.current = null; window.removeEventListener('focus', poll) }
   }, [refresh, poll])
   const pollMs = data?.calls.some(c => c.analysisProgress) ? 1200 : data?.active ? 1800 : 14000
   useEffect(() => {
@@ -79,9 +80,9 @@ function App() {
     return () => clearInterval(timer)
   }, [pollMs, poll])
   if (!data) return <div className="loader"><img src="/mark.svg" alt="Глас" />{error || 'Открываем кампании…'}{error && <button className="btn" onClick={refresh}>Повторить</button>}</div>
-  return <Workspace state={data} refresh={refresh} offline={error} />
+  return <Workspace state={data} refresh={refresh} notify={() => channel.current?.postMessage('campaign')} offline={error} />
 }
-function Workspace({ state: s, refresh, offline }: { state: State, refresh: () => Promise<void>, offline: string }) {
+function Workspace({ state: s, refresh, notify, offline }: { state: State, refresh: () => Promise<void>, notify: () => void, offline: string }) {
   const mobile = React.useSyncExternalStore(listen, () => narrow.matches)
   const [panel, setPanel] = useState(sectionOf)
   const [detail, setDetail] = useState(detailOf)
@@ -113,12 +114,14 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
 
   const initial = s.campaigns.find(c => c.id === cid)
   const [edits, setEdits] = useState<Config | null>(null)
-  const [revision, setRevision] = useState('')
+  const [baseline, setBaseline] = useState<Pick<Campaign, 'draft' | 'updated'>>()
   const [committed, setCommitted] = useState<Campaign | null>(null)
   const c = latestCampaign(initial, committed, cid) ?? s.campaigns[0]
   const approved = appliesTo(approval, c)
+  const revision = baseline?.updated ?? c.updated
+  const outdated = !!edits && revision !== c.updated
   const stalePublish = publishing?.campaign !== c.id || publishing.updated !== c.updated ||
-    publishing.edits !== edits || !!edits && revision !== c.updated
+    publishing.edits !== edits || outdated
   const d = edits ?? c.draft
   const dirty = !!edits || c.dirty
   const problems = modal === 'publish' ? publicationIssues(d) : []
@@ -157,8 +160,16 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   const draftHint = [voiceNotice(draftVoice, !!s.phone.vpnHost), voiceProblem(draftVoice, s.phone)].filter(Boolean).join(' ')
   const selected = calls.find(a => a.id === selection.id)
   function change(p: Partial<Config>) {
-    if (!edits) setRevision(c.updated)
-    setEdits(current => updateDraft(current, p, c.draft, busy))
+    if (!edits) setBaseline({ draft: c.draft, updated: c.updated })
+    const original = edits && baseline ? baseline.draft : c.draft
+    setEdits(current => updateDraft(current, p, original, busy))
+  }
+  function applyMerge(merged: Config) {
+    const unchanged = equal(merged, c.draft)
+    setBaseline({ draft: c.draft, updated: c.updated })
+    setEdits(unchanged ? null : merged)
+    close()
+    setNote(unchanged ? 'Открыта сохранённая версия' : 'Правки объединены. Проверьте и сохраните черновик.')
   }
   function navigate(next: Page, sub?: Destination, id = c.id) {
     setFocusId(undefined); setDetail(sub ?? '')
@@ -168,6 +179,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     setPage(next); setPanel(sectionOf()); window.scrollTo(0, 0)
   }
   function show(m: Modal) {
+    if (m === 'publish' && outdated) m = 'merge'
     if (m === 'test' || m === 'resume') setApproval({ id: c.id, version: c.version })
     else setApproval(undefined)
     setPublishing(m === 'publish' ? { campaign: c.id, updated: c.updated, edits } : undefined)
@@ -185,13 +197,26 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     try { await fn() } catch (e) { warn(err(e)) } finally { working(false) }
   }
   async function save(publish: boolean) {
+    if (outdated) return show('merge')
     if (publish && (stalePublish || problems.length)) return
     await busyAction(async () => {
       const submitted = edits
       // Keep old drafts editable without assigning a replacement voice.
       const config = publish || hasDraftVoice ? d : { ...d, phone: { ...d.phone, voice: undefined } }
       const saved = await api<Campaign>('campaigns/' + c.id + '/save', { config, publish, updated: edits ? revision : c.updated })
-      setCommitted(saved); setEdits(now => now === submitted ? null : now); setRevision(saved.updated); close(); setNote(publish ? 'Версия ' + saved.version + ' опубликована' : 'Черновик сохранён')
+        .catch(async error => {
+          if (error.status === 409) {
+            await refresh()
+            close()
+          }
+          throw error
+        })
+      notify()
+      setCommitted(saved)
+      setEdits(now => now === submitted ? null : now)
+      setBaseline({ draft: saved.draft, updated: saved.updated })
+      close()
+      setNote(publish ? 'Версия ' + saved.version + ' опубликована' : 'Черновик сохранён')
       await refresh()
     })
   }
@@ -234,6 +259,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     if (edits && !confirm('Создать кампанию без сохранения изменений текущего черновика?')) return
     await busyAction(async () => {
       const saved = await api<Campaign>('campaigns', input)
+      notify()
       await refresh(); setCommitted(saved); setEdits(null); setCid(saved.id); setPreference('glas.campaign', saved.id); setSection('script')
       close(); navigate('campaigns', 'script', saved.id); setNote('Кампания создана в черновике')
     })
@@ -294,10 +320,12 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     <button className="state-text" aria-label="История версий" title="Открыть историю версий" onClick={versions}><History size={16} />История версий</button>
   </div>
   const draftBar = dirty && (editing || page === 'phone' || edits) ? <div className="draft-dock" role="region" aria-label="Действия с черновиком">
-    <span className="draft-state"><i className={'dot ' + (edits ? 'warm' : '')} />{edits ? 'Есть изменения' : 'Черновик сохранён'}</span>
+    <span className="draft-state"><i className={'dot ' + (edits ? 'warm' : '')} />{outdated ? 'Есть новая версия' : edits ? 'Есть изменения' : 'Черновик сохранён'}</span>
     {edits && <button className="undo" aria-label="Отменить несохранённые изменения" disabled={busy} title="Отменить изменения" onClick={() => show('discard')}><Undo2 size={16} /></button>}
+    {outdated ? <button className="btn small primary" disabled={busy} onClick={() => show('merge')}>Сверить изменения</button> : <>
     {edits && <button className="btn small" disabled={busy} title="Сохранить черновик (⌘S)" onClick={() => save(false)}><Save size={15} />Сохранить</button>}
     <button className="btn small primary" disabled={busy} onClick={() => show('publish')}><UploadCloud size={16} />Опубликовать</button>
+    </>}
   </div> : null
   const info = (modal && issue) ? <div role="alert" className="notice error"><AlertCircle size={18} />{issue}</div> : null
   return <>
@@ -340,7 +368,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           </button>
         </div>
       })}
-      {!modal && issue && <div className="notice error save-error" role="alert">{issue}<button className="iconbtn" onClick={() => warn('')}><X size={15} /></button></div>}
+      {!modal && issue && !outdated && <div className="notice error save-error" role="alert">{issue}<button className="iconbtn" aria-label="Закрыть сообщение об ошибке" onClick={() => warn('')}><X size={15} /></button></div>}
       {page === 'campaigns' && !editing &&
         <Overview list={list} all={() => navigate('campaigns', 'all')} campaign={c} state={s} busy={busy} dirty={dirty} compact={compact} pausedMotion={paused}
           activate={choose} duplicate={duplicate} edit={() => jump('script')} create={newCampaign} more={() => show('menu')}
@@ -389,6 +417,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           refresh={refresh}
         />}
         {page === 'history' && <Journal
+          answeredOnly={answeredOnly}
           refresh={refresh}
           contacts={contacts}
           key={detail + String(!!focusCall)}
@@ -425,6 +454,8 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
         <button onClick={versions}>История версий <History /></button></div></div>
     </Dialog>}
     {modal === 'pick' && <Switcher campaigns={s.campaigns} id={c.id} choose={choose} create={newCampaign} jump={jump} close={close} />}
+    {modal === 'merge' && baseline && edits && <DraftMerge key={c.id + ':' + c.updated}
+      base={baseline.draft} local={edits} server={c.draft} apply={applyMerge} close={close}/>}
     {modal === 'discard' && <Dialog title="Отменить изменения?" onClose={close}>
       <p>В редактор вернётся последняя сохранённая конфигурация кампании «{c.draft.name}». Несохранённые правки во всех разделах будут потеряны.</p>
       <div className="end"><button className="btn" onClick={close}>Назад</button><button className="btn danger" onClick={() => { setEdits(null); close(); setNote('Возвращены сохранённые настройки') }}>Отменить изменения</button></div>

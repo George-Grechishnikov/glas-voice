@@ -19,15 +19,14 @@ export function campaignIndex(s: Omit<State, 'phone'> & { phone: Pick<State['pho
     const records = calls.get(c.id) ?? []
     const contacts = people.get(c.id) ?? []
     const stats = activity(c, contacts, records, s.active)
-    const archive = false
     const name = (c.version ? c.config.name : c.draft.name) || 'Без названия'
     const updated = records.reduce((stamp, call) => Math.max(stamp, Date.parse(call.started)), Date.parse(c.updated))
-    const status = archive ? 'archive' : !c.version ? 'draft' : c.paused ? 'paused' : stats.live || stats.running ? 'live' : 'idle'
+    const status = !c.version ? 'draft' : c.paused ? 'paused' : stats.live || stats.running ? 'live' : 'idle'
     return {
       id: c.id, name, status, updated, created: Date.parse(c.created), version: c.version,
-      label: archive ? 'Архив тестов' : stats.label, archive, dirty: !archive && (!c.version || c.dirty),
-      count: archive ? records.length : contacts.length, tried: stats.tried, review: stats.review,
-      spoken: archive ? records.filter(call => call.status === 'answered').length : stats.spoken,
+      label: stats.label, dirty: !c.version || c.dirty,
+      count: contacts.length, tried: stats.tried, review: stats.review,
+      spoken: stats.spoken,
       items: stats.items, key: keywords(c)
     }
   })

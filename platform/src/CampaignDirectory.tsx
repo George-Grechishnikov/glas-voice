@@ -67,19 +67,18 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
           </button>
         </div>
         <div className="dir-stats">
-          <div><small>{row.archive ? 'Звонки' : 'Охват'}</small><b>{row.archive ? row.count : row.count ? row.tried + ' из ' + row.count : '—'}</b>
-            {!row.archive && row.count > 0 && <progress max={row.count} value={row.tried} aria-label="Охват"/>}</div>
+          <div><small>Охват</small><b>{row.count ? row.tried + ' из ' + row.count : '—'}</b>
+            {row.count > 0 && <progress max={row.count} value={row.tried} aria-label="Охват"/>}</div>
           <div><small>Ответили</small><b>{row.spoken}</b></div>
           <div><small>Позиции</small><b>{row.items}</b></div>
         </div>
         <div className="dir-actions">
-          <button onClick={() => activate(row.id, 'results')}>CRM</button>
+          {!row.version && <button className="dir-resume" onClick={() => activate(row.id, 'script')}>Продолжить настройку</button>}
+          {!!row.version && <button onClick={() => activate(row.id, 'results')}>CRM</button>}
           {row.review > 0 && <button className="dir-review" onClick={() => activate(row.id, 'review')}>На проверку · {row.review}</button>}
-          <button aria-label="Журнал" title="Журнал" onClick={() => activate(row.id, 'history')}><FileClock size={16}/><span>Журнал</span></button>
-          {!row.archive && <>
-            <button aria-label="Настройки" title="Настройки" onClick={() => activate(row.id, 'script')}><SlidersHorizontal size={16}/><span>Настройки</span></button>
-            <button aria-label="Создать копию" title="Создать копию" onClick={() => duplicate(row.id)}><Copy size={16}/></button>
-          </>}
+          {!!row.version && <button aria-label="Журнал" title="Журнал" onClick={() => activate(row.id, 'history')}><FileClock size={16}/><span>Журнал</span></button>}
+          {!!row.version && <button aria-label="Настройки" title="Настройки" onClick={() => activate(row.id, 'script')}><SlidersHorizontal size={16}/><span>Настройки</span></button>}
+          <button aria-label="Создать копию" title="Создать копию" onClick={() => duplicate(row.id)}><Copy size={16}/></button>
         </div>
       </article>
     })}

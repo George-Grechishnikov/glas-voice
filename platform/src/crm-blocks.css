@@ -15,3 +15,11 @@
 .crm-block-choices input[type=checkbox]{margin:0;accent-color:#196544}
 .crm-block-choices label span{min-width:0;overflow-wrap:anywhere}
 @media(max-width:640px){.crm-block-chips button{min-height:39px}.crm-block-heading .btn{font-size:13px;padding:9px 12px}}
+.crm-block-order{display:grid;gap:3px;padding:0;margin:0;list-style:none}
+.crm-block-order li{display:flex;align-items:center;background:#f1f5f2;color:#214d3b;min-width:0;padding:2px 4px 2px 12px;border-radius:9px}
+.crm-block-order span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:530}
+.crm-block-order button{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:7px}
+.crm-block-order button:hover:not(:disabled){background:white}
+.crm-block-order button:disabled{opacity:.3}
+.crm-block-order button:focus-visible{outline:2px solid currentColor}
+@media(max-width:640px){.crm-block-order button{width:39px;height:39px}.crm-block-choices label{min-height:45px}}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, Layers3, Plus, Settings2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Layers3, Plus, Settings2, X } from 'lucide-react'
 import type { Config, CrmBlock, Field } from '../shared.ts'
 import { Dialog, uid } from './ui.tsx'
 import { columnKey } from './position-fields.ts'
@@ -60,9 +60,29 @@ export function CrmBlocksEditor({ config, change }: EditorProps) {
         onChange={e => setEditing({ ...editing, title: e.target.value })} aria-invalid={duplicate}/>
         {duplicate && <small role="alert">Такой блок уже есть.</small>}</label>
       <div className="crm-block-heading"><b>Порядок столбцов</b><span>{selected.length} из 6</span></div>
-      {!!selected.length && <div className="crm-block-chips">{selected.map((id, i) =>
-        <button type="button" key={id} onClick={() => setEditing({ ...editing, fields: selected.filter(k => k !== id) })}>
-          {i + 1}. {byId.get(id)?.label || 'Без названия'}<X size={14}/></button>)}</div>}
+      {!!selected.length && <ol className="crm-block-order" aria-label="Порядок столбцов">
+        {selected.map((id, i) => {
+          const label = byId.get(id)?.label || 'Без названия'
+          function move(step: -1 | 1) {
+            if (!editing || !selected[i + step]) return
+            const next = [...selected]
+            next[i] = selected[i + step]
+            next[i + step] = id
+            setEditing({ ...editing, fields: next })
+          }
+          return <li key={id}>
+            <span>{i + 1}. {label}</span>
+            {selected.length > 1 && <>
+              <button type="button" aria-label={'Выше · ' + label} disabled={!i}
+                onClick={() => move(-1)}><ArrowUp size={15}/></button>
+              <button type="button" aria-label={'Ниже · ' + label} disabled={i === selected.length - 1}
+                onClick={() => move(1)}><ArrowDown size={15}/></button>
+            </>}
+            <button type="button" aria-label={'Убрать из блока · ' + label}
+              onClick={() => setEditing({ ...editing, fields: selected.filter(k => k !== id) })}><X size={15}/></button>
+          </li>
+        })}
+      </ol>}
       {fields.length > 8 && <input type="search" placeholder="Найти поле" aria-label="Найти поле для блока"
         value={search} onChange={e => setSearch(e.target.value)}/>}
       <div className="crm-block-choices">
@@ -75,7 +95,7 @@ export function CrmBlocksEditor({ config, change }: EditorProps) {
         {!matches.length && <p>Нет подходящих полей.</p>}
       </div>
       {changed ? <p role="alert">Состав полей изменился в другом окне. Откройте блок заново.</p> :
-        <p className="muted">Столбцы появятся в порядке выбора. После публикации блок будет доступен всей команде.</p>}
+        <p className="muted">После публикации команда увидит блок в разделе «Позиции».</p>}
       <div className="crm-block-heading">
         {existing && <button className="btn small danger" onClick={remove} disabled={!!changed}>Удалить блок</button>}
         <button className="btn small primary" onClick={save} disabled={duplicate || !editing.title.trim() || !selected.length || !!changed}>В черновик</button>

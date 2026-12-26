@@ -10,16 +10,25 @@ type Props={
   initial:Contact, live?:Contact, campaign:Campaign, phone:PhoneStatus, blocked:boolean,
   onClose:()=>void, onSaved:(message:string,updated:Contact)=>void,
   // Moving a card and explicitly authorising a call are separate operations.
+  requestedAt?:string
   move?:{to:string|null}
 }
 const revision=(p:Contact)=>p.stageUpdatedAt??p.stageOverride?.updatedAt??null
-export function ContactPlan({initial:p,live,campaign,phone,blocked,onClose,onSaved,move}:Props){
+export function ContactPlan({initial:p,live,campaign,phone,blocked,onClose,onSaved,move,requestedAt}:Props){
   const [version]=useState(campaign.version)
   const {timezone:zone,start,end,attempts}=campaign.config.phone
   const old=stageId(p)
   const [stage,setStage]=useState<string|null>(move?move.to:old)
-  const [savedAt]=useState(()=>p.scheduled?localTime(zone,Date.parse(p.scheduled)):'')
-  const [at,setAt]=useState(savedAt)
+  const [savedAt]=useState(()=>{
+    const time=p.scheduled?Date.parse(p.scheduled):NaN
+    return Number.isFinite(time)?localTime(zone,time):''
+  })
+  // A recovered request is a suggestion. Only an explicit save creates a plan.
+  const [at,setAt]=useState(()=>{
+    if(p.scheduled||!requestedAt||blocked||move)return savedAt
+    const requested=Date.parse(requestedAt)
+    return requested>Date.now()?localTime(zone,requested):''
+  })
   const [arm,setArm]=useState(false)
   const [review,setReview]=useState(false)
   const [confirm,setConfirm]=useState(false)
@@ -36,6 +45,8 @@ export function ContactPlan({initial:p,live,campaign,phone,blocked,onClose,onSav
     stageId(live)!==old||live.paused!==p.paused||live.authorizedVersion!==p.authorizedVersion||
     version!==campaign.version||['dialing','ringing'].includes(live.status)
   const job=p.callbackJob
+  const request=job&&job.callId===p.lastCallId?job:
+    requestedAt&&p.lastCallId?{callId:p.lastCallId,requestedAt}:undefined
   const canArm=phone.transport!=='t2'&&!changed&&!p.result?.conversationDeclined&&!!job&&job.callId===p.lastCallId&&
     ['giga','giga-speechkit'].includes(job.route)&&p.phone==='sip:labuser'&&p.phone==='sip:'+phone.extension&&
     p.attempts<attempts&&!campaign.paused&&!blocked&&!stale
@@ -85,23 +96,28 @@ export function ContactPlan({initial:p,live,campaign,phone,blocked,onClose,onSav
       {stop?<label className="check"><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>setConfirm(e.target.checked)}/>
         Проверил разговор. Контакт не занимается производством или продажей сельхозпродукции. Отменить все планы и запретить звонки на этот номер во всех кампаниях.
       </label>:<>
-        {job&&<section className="qp-request">
-          <b>Просьба на {pretty(job.requestedAt,zone)}</b>
+        {request&&<section className="qp-request">
+          <b>Просьба на {pretty(request.requestedAt,zone)}</b>
           {p.result?.evidence?.callback?.quote&&<div>{[...p.result.evidence.callback.related??[],p.result.evidence.callback].map((q,i)=>
-            <a key={i} href={'#history/'+job.callId+'/'+q.ms} onClick={onClose}>«{q.quote}» ↗ </a>)}</div>}
-          <span>{state.label}{state.reason?' · '+state.reason:''}</span>
+            <a key={i} href={'#history/'+request.callId+'/'+q.ms} onClick={onClose}>«{q.quote}» ↗ </a>)}</div>}
+          <span>{requestedAt ? Date.parse(requestedAt)<=Date.now() ?
+            'Это время уже прошло. Выберите новый срок.' : 'В очереди нет записи. Проверьте предложенное время.' :
+            state.label+(state.reason?' · '+state.reason:'')}</span>
         </section>}
-        <label className="field"><span>{move?'Следующий звонок':'Дата и время'}{move&&!later&&!savedAt?' · необязательно':''}</span>
+        <label className="field"><span>{move?'Следующий звонок':'Дата и время'}{move&&!later&&!p.scheduled?' · необязательно':''}</span>
           <input type="datetime-local" value={at} disabled={busy} onChange={e=>{
             setAt(e.target.value);setReview(false);setArm(false);setError('')
           }}/>
         </label>
         <small className="qp-hours"><CalendarClock size={15}/>{zone} · {start}–{end}</small>
+        {p.scheduled&&!savedAt&&!at&&<p className="qp-warn" role="alert">
+          В плане некорректная дата. Укажите новое время или отмените план{move?' в «Время контакта»':''}.
+        </p>}
         {outside&&<p className="qp-warn">Время вне рабочего окна. Автодозвон недоступен.</p>}
         {noTime?<label className="check"><input type="checkbox" checked={review} disabled={busy} onChange={e=>setReview(e.target.checked)}/>
           Время не согласовано. Снять прежний план и передать контакт на проверку без звонка.</label>:
          changed&&savedAt&&!at?<p className="qp-warn">Для отмены плана откройте «Время контакта».</p>:
-         canArm&&!outside&&<label className="check"><input type="checkbox" checked={arm} disabled={busy} onChange={e=>setArm(e.target.checked)}/>
+         canArm&&at&&!outside&&<label className="check"><input type="checkbox" checked={arm} disabled={busy} onChange={e=>setArm(e.target.checked)}/>
            Разрешаю один перезвон в согласованное время голосом «{voiceName(job.voice)}». Подтверждаю согласие участников на запись, передачу текста и сценария в GigaChat{job.route==='giga-speechkit'?' и речи в SpeechKit':''} и расходы.
          </label>}
         {!noTime&&<p className="qp-fine">{arm?'Набор только в выбранную минуту.':

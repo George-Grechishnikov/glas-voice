@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ArrowUpRight, Columns3, Download, FileJson, ListChecks, PhoneOff, Table2, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ArrowUpRight, Columns3, Download, FileJson, ListChecks, PhoneOff, Table2, X } from 'lucide-react'
 import type { Call, Campaign, Contact, Fact, Result, PhoneStatus } from '../shared.ts'
 import {cardsFor,needsReview,refusalCards,manualStage,type Card} from './activity.ts'
 import {serializeCards,serializeTable,refusalText,fmt,timestamp,source,stageLabel,stepLabel,enabled} from './position-export.ts'
@@ -17,7 +17,7 @@ import {columnKey,tableFields} from './position-fields.ts'
 
 type Props = {
   phoneStatus:PhoneStatus,bans:ReadonlySet<string>,focusId?:string,showTasks?:boolean,
-  view:View,setView:(v:View)=>void,
+  view:View,setView:(v:View|'tasks')=>void,
   campaign:Campaign, contacts:Contact[], calls:Call[],
   openCall:(id:string,ms?:number)=>void, refresh:()=>void,editStages:()=>void,editFields?:()=>void
 }
@@ -201,14 +201,16 @@ export default function Funnel({phoneStatus,bans,focusId,showTasks,view,setView,
   const cards=useMemo(()=>filterCards(all,campaign,filters),[all,campaign,filters])
   const refusals=useMemo(()=>filterCards(blocked,campaign,filters),[blocked,campaign,filters])
   const taskId=view==='review'?focusId:undefined
-  const review=taskId?cards.filter(c=>c.contact?.id===taskId):cards.filter(needsReview)
+  // A task opens the full contact, including positions excluded by the
+  // current search. The previous selection remains intact on return.
+  const review=taskId?all.filter(c=>c.contact?.id===taskId):cards.filter(needsReview)
   const lots=cards.filter(c=>hasRows(c,campaign))
   const visible=view==='refusals'?refusals:view==='review'?review:view==='table'?lots:cards
   const effective=taskId?review[0]?.key:expanded && !visible.some(card=>card.key===expanded) ? undefined : expanded
   const total=view==='refusals'?blocked.length:view==='review'?all.filter(needsReview).length:
     view==='table'?lotCount(all.filter(c=>hasRows(c,campaign))):all.length
   const searching=!!filters.query.trim()||!!filterCount(filters)
-  const noMatches=searching&&total>0
+  const noMatches=!taskId&&searching&&total>0
   const count=view==='table'?lotCount(lots):visible.length
   const tabs=[
     {id:'board',label:'Канбан',icon:Columns3,count:cards.length},
@@ -253,7 +255,7 @@ export default function Funnel({phoneStatus,bans,focusId,showTasks,view,setView,
       </div>}
     </div>
     {taskId?<div className="history-scope"><span>Карточка из задач менеджера</span>
-      <button type="button" onClick={()=>setView('review')}>Все проверки <X size={15}/></button></div>:
+      <button type="button" onClick={()=>setView('tasks')}><ChevronLeft size={15}/>К задачам</button></div>:
       (view==='board'||view==='review')&&contacts.length>0&&<TaskPanel key={String(!!showTasks)} initiallyOpen={showTasks} campaign={campaign} contacts={contacts}
         calls={calls} phoneStatus={phoneStatus} bans={bans} openCall={openCall} refresh={refresh}/>}
     {!taskId&&(all.length>0||blocked.length>0||searching)&&<CrmFilters value={filters} change={next=>remember({...preferences,filters:next})}
@@ -277,8 +279,8 @@ export default function Funnel({phoneStatus,bans,focusId,showTasks,view,setView,
     </div>}
     {!visible.length&&(view==='review'||view==='refusals')&&<div className="fn-blank panel" key={view}>
      {view==='review'?<ListChecks size={25}/>:<PhoneOff size={25}/>}
-     <h3>{noMatches?'Ничего не найдено':view==='review'?'Нет задач на проверку':'Отказов пока нет'}</h3>
-     <p>{noMatches?'Измените условия или сбросьте фильтры.':view==='review'?
+     <h3>{taskId?'Карточка недоступна':noMatches?'Ничего не найдено':view==='review'?'Нет задач на проверку':'Отказов пока нет'}</h3>
+     <p>{taskId?'Вернитесь к актуальному списку задач.':noMatches?'Измените условия или сбросьте фильтры.':view==='review'?
        'Здесь можно проверить спорные данные по цитате и записи разговора.':
        'Здесь появятся запреты на звонки и нецелевые контакты. Отказ от текущего разговора попадёт в «На проверку».'}</p>
     </div>}

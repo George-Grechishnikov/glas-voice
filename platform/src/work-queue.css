@@ -34,6 +34,9 @@
 .wq-groups button{min-height:34px;font-weight:510;color:#626a64;border-radius:8px;padding:5px 10px}
 .wq-groups button:hover,.wq-groups button[aria-pressed=true]{background:var(--wq-mint);color:var(--wq-green)}
 .wq-list{list-style:none;margin:0;padding:0}
+.wq-list li:has(.wq-source){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.work-queue .wq-source{display:grid;place-items:center;width:42px;height:42px;margin-right:5px;border-radius:8px;color:var(--wq-green)}
+.work-queue .wq-source:hover{background:var(--wq-mint)}
 .wq-list .wq-task{
   width:100%;
   display:grid;

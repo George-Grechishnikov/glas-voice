@@ -1,5 +1,5 @@
 import { hasProvisionalFacts, type Call, type Campaign, type Contact } from './shared.ts'
-import { manualStage, nextStep, permitted, workingAt } from './contact-state.ts'
+import { belongsToContact, manualStage, nextStep, permitted, workingAt } from './contact-state.ts'
 export { blockedNumbers } from './contact-state.ts'
 
 // Fixed descriptions keep personal data and transcript contents out of the
@@ -28,33 +28,52 @@ export type WorkItem = {
   contactId: string, callId?: string, dueAt?: string, reason: string, priority: number
 }
 
+function itemId(c: Campaign, p: Contact, kind: WorkItem['kind'], callId?: string, dueAt?: string) {
+  return [c.id, c.version, p.id, callId ?? '-', kind, dueAt ?? '-'].join('/')
+}
+
 function decide(c: Campaign, p: Contact, call: Call | undefined, banned: boolean, now: number): WorkItem {
   const r = p.result ?? call?.result
   const scheduled = p.scheduled ? Date.parse(p.scheduled) : NaN
   const due = Number.isFinite(scheduled) ? new Date(scheduled).toISOString() : undefined
   const item = (kind: WorkItem['kind'], owner: WorkItem['owner'], priority: number, dueAt?: string): WorkItem => ({
-    id: [c.id, c.version, p.id, call?.id ?? '-', kind, dueAt ?? '-'].join('/'),
+    id: itemId(c, p, kind, call?.id, dueAt),
     kind, owner, priority, contactId: p.id, callId: call?.id, dueAt, reason: reasons[kind]
   })
   if (banned || (r && r.refusal !== 'active')) return item('blocked', 'closed', 9)
   if (call?.analysisProgress) return item('analysis', 'system', 5)
   if (p.status === 'dialing' || p.status === 'ringing' || (call && !call.ended && call.status === 'answered'))
     return item('live', 'system', 5)
-  if (r?.conversationDeclined) return item('declined', 'closed', 9)
+  const manual = !!p.lastCallId && p.planOverride === p.lastCallId
+  if (r?.conversationDeclined && !(manual && p.scheduled)) return item('declined', 'closed', 9)
   if (!c.version) return item('draft', 'pending', 8)
 
   const action = nextStep(p, r)
   const { timezone, start, end } = c.config.phone
+  // A recorded request can survive a lost queue entry. It is evidence for
+  // the manager, never an instruction to start or reinstate a job. A failed
+  // follow-up may carry the previous call's result and must not revive it.
+  if (!p.scheduled && !manual && call?.ended && call.status === 'answered' &&
+      r?.callbackAt && call.result?.callbackAt === r.callbackAt &&
+      call.result.evidence?.callback?.value === r.callbackAt && Number.isFinite(Date.parse(r.callbackAt))) {
+    const at = Date.parse(r.callbackAt)
+    const expired = now >= at + 60_000
+    return { ...item(expired ? 'overdue' : 'schedule', 'manager',
+      expired ? 0 : at <= now + 15 * 60_000 ? 1 : 3, new Date(at).toISOString()),
+      reason: expired ? 'Время из разговора прошло. Проверьте пропущенный перезвон' :
+        'Перезвон согласован, но в очереди нет даты. Проверьте запись' }
+  }
   if (p.scheduled) {
-    const fixed = !!p.callbackJob || p.paused || !!p.planOverride ||
+    const held = p.paused && action !== 'retry' && !p.retryJob
+    const fixed = !!p.callbackJob || held || manual ||
       action === 'schedule_date' || action === 'callback_evening'
     if (!due) return item('schedule', 'manager', 2)
     if (fixed && now >= scheduled + 60_000) return item('overdue', 'manager', 0, due)
-    const stale = (p.callbackJob && (p.callbackJob.callId !== p.lastCallId || p.callbackJob.requestedAt !== p.scheduled || !!p.callbackJob.hold)) ||
+    const stale = ((p.callbackJob || p.retryJob) && call?.version !== c.version) ||
+      (p.callbackJob && (p.callbackJob.callId !== p.lastCallId || p.callbackJob.requestedAt !== p.scheduled || !!p.callbackJob.hold)) ||
       (p.retryJob && (p.retryJob.callId !== p.lastCallId || p.retryJob.scheduled !== p.scheduled))
     if (stale || !permitted(c, p) || (fixed && !workingAt(timezone, start, end, scheduled)))
       return item('schedule', 'manager', scheduled <= now + 15 * 60_000 ? 1 : 3, due)
-    if (c.paused) return item('paused', 'pending', 7, due)
   }
 
   if (call?.analysis?.status === 'failed' || (call?.ended && call.status === 'answered' && !call.result && !r))
@@ -65,6 +84,8 @@ function decide(c: Campaign, p: Contact, call: Call | undefined, banned: boolean
     const failed = ['busy', 'no_answer', 'failed', 'rejected'].includes(p.status)
     return item(failed ? 'error' : 'review', 'manager', 3, due)
   }
+  // Pausing automatic processing must not hide review work.
+  if (due && c.paused) return item('paused', 'pending', 7, due)
   if (due) return item('planned', 'system', 6, due)
   if (action === 'schedule_date' || action === 'callback_evening' || action === 'retry' || p.callbackJob || p.retryJob)
     return item('time', 'manager', 3)
@@ -77,12 +98,44 @@ function decide(c: Campaign, p: Contact, call: Call | undefined, banned: boolean
 // One current decision per contact. A subsequent snapshot can reveal the
 // next issue once a higher-priority task is resolved, without stale jobs.
 export function workPlan(campaign: Campaign, contacts: Contact[], calls: Call[], bans: ReadonlySet<string>, now: number) {
-  const attempts = new Map(calls.filter(c => c.campaignId === campaign.id && c.source === 'platform').map(c => [c.id, c]))
+  const attempts = new Map(calls.map(c => [c.id, c]))
+  const history = new Map<string, Call[]>()
+  for (const call of calls) {
+    if (call.campaignId !== campaign.id || call.source !== 'platform' || !call.contactId || !call.result) continue
+    const bucket = history.get(call.contactId) ?? []
+    bucket.push(call)
+    history.set(call.contactId, bucket)
+  }
   const items: WorkItem[] = []
   for (const contact of contacts) {
     if (contact.campaignId !== campaign.id) continue
-    const call = contact.lastCallId ? attempts.get(contact.lastCallId) : undefined
-    items.push(decide(campaign, contact, call?.contactId === contact.id ? call : undefined, bans.has(contact.phone), now))
+    const candidate = contact.lastCallId ? attempts.get(contact.lastCallId) : undefined
+    const attempt = candidate && belongsToContact(candidate, contact) ? candidate : undefined
+    const own = history.get(contact.id)?.filter(c => c.phone === contact.phone) ?? []
+    // A number-wide stop still applies across campaigns. The link, however,
+    // must be the local proof of refusal, never an unrelated recent attempt.
+    const refusal = own.filter(c => c.result?.refusal !== 'active').sort((a, b) =>
+      Number(b.result?.refusal === 'refused_do_not_call') - Number(a.result?.refusal === 'refused_do_not_call') ||
+      b.started.localeCompare(a.started))[0]
+    if (bans.has(contact.phone) || refusal || contact.result && contact.result.refusal !== 'active') {
+      items.push(decide(campaign, contact, refusal, true, now))
+      continue
+    }
+    if (candidate && !attempt) {
+      items.push({ id: itemId(campaign, contact, 'error'), contactId: contact.id,
+        kind: 'error', owner: 'manager', priority: 1, reason: 'Проверьте привязку последнего звонка к контакту' })
+      continue
+    }
+    const item = decide(campaign, contact, attempt, false, now)
+    // A technical attempt can preserve the previous conversation in CRM.
+    // Only point to a transcript when its result is the one under review.
+    if ((item.kind === 'review' || item.kind === 'conflict') && contact.result && contact.result !== attempt?.result) {
+      const signature = JSON.stringify(contact.result)
+      const source = own.filter(a => JSON.stringify(a.result) === signature).sort((a, b) => b.started.localeCompare(a.started))[0]
+      item.callId = source?.id
+      item.id = itemId(campaign, contact, item.kind, item.callId, item.dueAt)
+    }
+    items.push(item)
   }
   return items.sort((a, b) => a.priority - b.priority || (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999') || a.id.localeCompare(b.id))
 }

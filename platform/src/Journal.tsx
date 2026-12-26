@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronLeft, ChevronRight, PhoneCall } from 'lucide-react'
 import type { Call, Campaign, Contact } from '../shared.ts'
-import { cardsFor } from './activity.ts'
+import { cardsFor, contactForCall } from './activity.ts'
 import { Session } from './journal/CallSession.tsx'
 import { downloadJournal } from './journal/export.ts'
 import { emptyFilter, matchingCalls, sortCalls, type JournalSort } from './journal/filters.ts'
@@ -69,7 +69,7 @@ function CallBrowser({
   const { call: selectedCall, index, outside } = journalSelection(
     calls, filtered, lastSelection.get(scope) ?? selected, focusCall !== dismissed ? selected : ''
   )
-  const contact = people.get(selectedCall?.contactId ?? '')
+  const contact = selectedCall && contactForCall(selectedCall, people)
   const linked = contact && contact.campaignId === campaign.id && /^[a-z0-9-]+$/i.test(contact.id)
     && cardsFor([contact], calls.filter(call => call.contactId === contact.id)).some(card => card.contact)
   const showDetail = mobile && detail && !!selectedCall
@@ -202,7 +202,7 @@ function CallBrowser({
           const current = call.id === selectedCall?.id
           const date = titleDate(call.started, zone)
           const dayHeading = !durationOrder && (i === 0 || date !== titleDate(filtered[i - 1].started, zone))
-          return <JournalRow key={call.id} ref={current ? focused : null} call={call} contact={people.get(call.contactId ?? '')}
+          return <JournalRow key={call.id} ref={current ? focused : null} call={call} contact={contactForCall(call, people)}
             zone={zone} date={date} dayHeading={dayHeading} durationOrder={durationOrder}
             mobile={mobile} current={current} hit={found.hits.get(call.id)} search={search}
             open={() => openCall(call.id)} navigate={key => navigate(key, i)} />

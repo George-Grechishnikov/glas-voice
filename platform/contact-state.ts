@@ -3,6 +3,17 @@ import type {Action,Call,Campaign,Contact,Result} from './shared.ts'
 export type Card = {
   key:string, call?:Call, attempt?:Call, contact?:Contact, company:string, phone:string, result:Result|null
 }
+// A historical contact ID alone is insufficient when the number changed.
+export function belongsToContact(call: Call, contact: Contact) {
+  return call.source === 'platform' && call.campaignId === contact.campaignId &&
+    call.contactId === contact.id && call.phone === contact.phone
+}
+
+export function contactForCall(call: Call, contacts?: ReadonlyMap<string, Contact>) {
+  const contact = call.contactId && contacts?.get(call.contactId)
+  return contact && belongsToContact(call, contact) ? contact : undefined
+}
+
 export function manualStage(p?:Contact){
   return p?.stageOverride&&p.stageOverride.callId===p.lastCallId?p.stageOverride:undefined
 }

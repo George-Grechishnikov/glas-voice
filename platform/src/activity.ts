@@ -1,6 +1,6 @@
 import type {Call,Campaign,Contact} from '../shared.ts'
 export * from '../contact-state.ts'
-import {type Card,manualStage,needsReview,permitted,blockedNumbers} from '../contact-state.ts'
+import {type Card,belongsToContact,manualStage,needsReview,permitted,blockedNumbers} from '../contact-state.ts'
 
 // One business result per contact. A subsequent unsuccessful attempt is not a new offer.
 export function cardsFor(contacts:Contact[],calls:Call[]):Card[] {
@@ -8,13 +8,15 @@ export function cardsFor(contacts:Contact[],calls:Call[]):Card[] {
   const latest = new Map<string,Call>()
   const history = new Map<string,Call[]>()
   const byId = new Map(calls.map(c=>[c.id,c]))
-  const represented = new Set(contacts.map(c=>c.id))
+  const represented = new Map(contacts.map(c=>[c.id,c]))
   for (const call of calls) {
     if (call.source!=='platform'||!call.result) continue
     if (!call.contactId) {
       list.push({key:'call-'+call.id,call,company:call.company,phone:call.phone,result:call.result})
       continue
     }
+    const owner = represented.get(call.contactId)
+    if (owner && !belongsToContact(call, owner)) continue
     const prev = latest.get(call.contactId)
     if (!prev || Date.parse(call.started)>Date.parse(prev.started)) latest.set(call.contactId,call)
     if(!history.has(call.contactId)) history.set(call.contactId,[])
@@ -22,9 +24,12 @@ export function cardsFor(contacts:Contact[],calls:Call[]):Card[] {
   }
   for(const contact of contacts) {
     const linked = contact.lastCallId ? byId.get(contact.lastCallId) : undefined
-    const attempt = linked?.contactId===contact.id && linked.source==='platform' ? linked : undefined
+    const attempt = linked && belongsToContact(linked, contact) ? linked : undefined
     const candidate = attempt?.result ? attempt : latest.get(contact.id)
-    const result = contact.result ?? candidate?.result ?? null
+    // A broken reference is a task for review. Don't display an old number's
+    // cached values as an offer by the current recipient.
+    const cached = linked && !attempt ? null : contact.result
+    const result = cached ?? candidate?.result ?? null
     if(!result) {
       // Technical attempts have no business facts, stages or quotations.
       if(manualStage(contact)||['busy','no_answer','failed','rejected'].includes(contact.status))

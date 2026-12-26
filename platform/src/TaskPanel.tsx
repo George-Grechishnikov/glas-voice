@@ -11,10 +11,13 @@ type Props = {
 }
 
 export function TaskPanel({ initiallyOpen, campaign, contacts, calls, phoneStatus, bans, openCall, refresh }: Props) {
-  const [selection, select] = useState<{ contact: Contact, stage: boolean }>()
+  const [selection, select] = useState<{ contact: Contact, task: WorkItem }>()
   const [notice, setNotice] = useState('')
   // Use the same snapshot as the board, including its permission and stop-list updates.
   const items = workPlan(campaign, contacts, calls, bans, Date.now())
+
+  const sources = new Set(calls.filter(call => call.ended && call.status === 'answered' &&
+    call.source === 'platform' && call.campaignId === campaign.id).map(call => call.id))
 
   function open(item: WorkItem) {
     const contact = contacts.find(p => p.id === item.contactId)
@@ -25,24 +28,27 @@ export function TaskPanel({ initiallyOpen, campaign, contacts, calls, phoneStatu
       case 'time':
       case 'schedule':
       case 'overdue':
-        select({ contact, stage: item.kind === 'stage' })
+        select({ contact, task: item })
         return
       case 'conflict':
       case 'review':
-        location.hash = '#results/task/' + contact.id
+        location.hash = (contact.result || item.callId && sources.has(item.callId) ? '#results/task/' : '#phone/contacts/') + contact.id
         return
       default:
-        if (item.callId && !item.dueAt) openCall(item.callId)
+        if (item.callId && (!item.dueAt || item.kind === 'error')) openCall(item.callId)
         else location.hash = '#phone/contacts/' + contact.id
     }
   }
 
   return <>
-    <WorkQueue initiallyOpen={initiallyOpen} items={items} contacts={contacts} timezone={campaign.config.phone.timezone} open={open}/>
+    <WorkQueue initiallyOpen={initiallyOpen} items={items} contacts={contacts} timezone={campaign.config.phone.timezone}
+      open={open} sources={sources} openSource={openCall}/>
     {notice && <div className="kb-message" role="status">{notice}</div>}
     {selection && <ContactPlan initial={selection.contact}
-      move={selection.stage ? { to: null } : undefined}
-      live={contacts.find(p => p.id === selection.contact.id)} campaign={campaign}
+      move={selection.task.kind === 'stage' ? { to: null } : undefined}
+      requestedAt={!selection.contact.scheduled && selection.task.callId === selection.contact.lastCallId &&
+        (selection.task.kind === 'schedule' || selection.task.kind === 'overdue') ? selection.task.dueAt : undefined}
+      live={contacts.find(p => p.id === selection.contact.id && p.phone === selection.contact.phone)} campaign={campaign}
       blocked={bans.has(selection.contact.phone)} phone={phoneStatus} onClose={() => select(undefined)}
       onSaved={message => { setNotice(message); select(undefined); refresh() }}/>}
   </>

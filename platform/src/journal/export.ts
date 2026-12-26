@@ -1,3 +1,4 @@
+import { contactForCall } from '../../contact-state.ts'
 import type { Call, Campaign, Contact } from '../../shared.ts'
 import { actionText } from '../activity.ts'
 import { analysisStatus } from '../analysis-status.ts'
@@ -20,7 +21,7 @@ export function journalCSV(calls: Call[], campaign: Campaign, contacts: Readonly
     const stages = call.schema?.stages ?? config.stages
     return [
       call.id, config.name, stamp(call.started), Math.floor(call.durationMs / 1000),
-      contacts.get(call.contactId ?? '')?.company || call.company, call.phone, callStatus(call),
+      contactForCall(call, contacts)?.company || call.company, call.phone, callStatus(call),
       call.recording ? 'Да' : 'Нет', analysisStatus(call)?.label,
       stages.find(stage => stage.id === result?.stageId)?.label,
       result && actionText[result.action],

@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { cardsFor, contactForCall } from '../src/activity.ts'
 import { blockedNumbers, workPlan } from '../work-plan.ts'
 import type { Contact, State } from '../shared.ts'
+import { setPausedPlan } from '../server/contact-stage.ts'
 import { planCallback } from '../server/follow-up.ts'
 import { agro, campaign } from '../server/domain.ts'
 
@@ -66,4 +68,79 @@ test('История CRM · приоритет, дедлайн и запрет �
   assert.ok(replayed > 0 && callbacks > 0 && stopped > 0, 'Нужны попытки, перезвоны и отказ из истории CRM')
   assert.equal(JSON.stringify(state), before)
   t.diagnostic('Попыток ' + replayed + ', перезвонов ' + callbacks + ', контактов с запретом ' + stopped)
+})
+
+test('План отличает пропущенное время от ручной отмены и ведёт к верной записи', {
+  skip: !path && 'Требуется GLAS_JOURNAL_SNAPSHOT'
+}, async t => {
+  const { contacts, calls, campaigns }: State = JSON.parse(await readFile(path!, 'utf8'))
+  const bans = blockedNumbers(contacts, calls)
+  let replayed = 0, stopped = 0, unrelated = 0
+  for (const call of calls) {
+    const result = call.result
+    if (!result?.callbackAt || result.evidence?.callback?.value !== result.callbackAt ||
+        call.source !== 'platform' || !call.ended || call.status !== 'answered') continue
+    const campaign = campaigns.find(c => c.id === call.campaignId)
+    const contact = contacts.find(p => p.id === call.contactId && p.phone === call.phone)
+    if (!campaign || !contact) continue
+    // Replay a saved result before its follow-up entered the queue.
+    const p: Contact = { ...contact, status: call.status, lastCallId: call.id, result,
+      nextAction: result.action, scheduled: null }
+    const due = Date.parse(result.callbackAt)
+    const after = due + 60_000
+    const atCall = blockedNumbers([p], [call])
+    const evaluate = (now: number) => workPlan(campaign, [p], [call], atCall, now)[0]
+    assert.equal(evaluate(due).kind, 'schedule')
+    assert.equal(evaluate(after).kind, 'overdue')
+    assert.equal(evaluate(after).owner, 'manager')
+    assert.equal(evaluate(after).callId, call.id)
+    assert.equal(evaluate(after).dueAt, result.callbackAt)
+    assert.equal(p.scheduled, null)
+    const refusal = calls.find(a => a.source === 'platform' && a.campaignId === campaign.id &&
+      a.contactId === p.id && a.phone === p.phone && a.result && a.result.refusal !== 'active')
+    if (refusal) {
+      const [local] = workPlan(campaign, [p], [call, refusal], bans, after)
+      assert.equal(local.kind, 'blocked')
+      assert.equal(local.callId, refusal.id)
+      const [external] = workPlan(campaign, [p], [call], bans, after)
+      assert.equal(external.kind, 'blocked')
+      assert.equal(external.callId, undefined)
+      stopped++
+    }
+    const other = calls.find(a => a.source !== 'platform' || a.campaignId !== campaign.id ||
+      a.contactId !== p.id || a.phone !== p.phone)
+    if (other) {
+      const stale = { ...p, lastCallId: other.id, scheduled: result.callbackAt }
+      const [issue] = workPlan(campaign, [stale], [call, other], atCall, after)
+      assert.equal(issue.kind, 'error')
+      assert.equal(issue.callId, undefined)
+      assert.equal(issue.dueAt, undefined)
+      unrelated++
+    }
+    setPausedPlan(p, null, false)
+    assert.notEqual(evaluate(after).kind, 'overdue')
+    assert.equal(evaluate(after).dueAt, undefined)
+    replayed++
+  }
+  assert.ok(replayed, 'В истории нужны согласованные даты с подтверждением в записи')
+  t.diagnostic('Восстановление и отмена ' + replayed + ', стоп-лист ' + stopped + ', чужая запись ' + unrelated)
+})
+
+test('Карточка и журнал не связывают запись без совпадения кампании и номера', {
+  skip: !path && 'Требуется GLAS_JOURNAL_SNAPSHOT с контактами и записями'
+}, async () => {
+  const { contacts, calls }: State = JSON.parse(await readFile(path!, 'utf8'))
+  const call = calls.find(a => a.source === 'platform' && a.result && a.phone &&
+    contacts.some(p => p.id === a.contactId && p.phone === a.phone && p.campaignId === a.campaignId))
+  assert.ok(call?.result)
+  const owner = contacts.find(p => p.id === call.contactId)!
+  const contact = { ...owner, lastCallId: call.id, result: call.result }
+  const people = new Map([[owner.id, contact]])
+  assert.equal(contactForCall(call, people), contact)
+  assert.equal(cardsFor([contact], [call])[0]?.call, call)
+  for (const invalid of [{ ...call, phone: '' }, { ...call, campaignId: '' }]) {
+    assert.equal(contactForCall(invalid, people), undefined)
+    const rows = cardsFor([contact], [invalid])
+    assert.ok(rows.every(row => !row.result && !row.call && !row.attempt))
+  }
 })

@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react'
-import { ArrowUpRight, ChevronDown, ChevronRight, ListChecks } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, FileAudio2, ListChecks } from 'lucide-react'
 import type { Contact } from '../shared.ts'
 import type { WorkItem } from '../work-plan.ts'
 import './work-queue.css'
@@ -10,6 +10,8 @@ type Props = {
   contacts: Contact[]
   timezone: string
   open: (item: WorkItem) => void
+  sources: ReadonlySet<string>
+  openSource: (callId: string) => void
 }
 
 type Owner = WorkItem['owner']
@@ -22,7 +24,7 @@ const categories = [
 const pageSize = 5
 const urgent = (item: WorkItem) => item.owner === 'manager' && item.priority <= 1
 
-export function WorkQueue({ initiallyOpen = false, items, contacts, timezone, open }: Props) {
+export function WorkQueue({ initiallyOpen = false, items, contacts, timezone, open, sources, openSource }: Props) {
   const id = useId()
   const [expanded, setExpanded] = useState(initiallyOpen)
   const [owner, setOwner] = useState<Owner>('manager')
@@ -76,6 +78,8 @@ export function WorkQueue({ initiallyOpen = false, items, contacts, timezone, op
         {!!visible.length && <ol className="wq-list">
           {visible.map(({ item, contact }) => {
             const at = item.dueAt ? Date.parse(item.dueAt) : NaN
+            const source = item.owner === 'manager' && item.kind !== 'error' &&
+              item.callId && sources.has(item.callId) ? item.callId : undefined
             return <li key={item.id}>
               <button type="button" className="wq-task" onClick={() => open(item)}>
                 <strong>{contact.company || contact.phone || 'Без названия'}</strong>
@@ -83,6 +87,9 @@ export function WorkQueue({ initiallyOpen = false, items, contacts, timezone, op
                 {Number.isFinite(at) && <time dateTime={item.dueAt}>{stamp.format(at)}</time>}
                 <ChevronRight size={16}/>
               </button>
+              {source && <button type="button" className="wq-source" onClick={() => openSource(source)}
+                aria-label={'Открыть исходный разговор · ' + (contact.company || contact.phone)}
+                title="Открыть исходный разговор в журнале"><FileAudio2 size={17}/></button>}
             </li>
           })}
         </ol>}

@@ -1,3 +1,4 @@
+import { contactForCall } from '../../contact-state.ts'
 import { profileName as profile, type Call, type Contact, type Line } from '../../shared.ts'
 import { positionTitle } from '../position-data.ts'
 import { normalize, phoneDigits } from '../filter-utils.ts'
@@ -73,7 +74,7 @@ export function searchCalls(calls: Call[], zone: string, search: string, contact
       return true
     }
     if (phone && phoneDigits(call.phone).includes(phone)) return true
-    return searchText(call, zone, contacts?.get(call.contactId ?? '')).includes(query)
+    return searchText(call, zone, contactForCall(call, contacts)).includes(query)
   })
   return { calls: found, hits }
 }

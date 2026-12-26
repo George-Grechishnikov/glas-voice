@@ -4,9 +4,10 @@ import { readFile } from 'node:fs/promises'
 import { parse } from 'csv-parse/sync'
 import { provisionalFact, type Item, type State } from '../shared.ts'
 import { cardsFor, stageId } from '../src/activity.ts'
-import { conditionProblem, filterCards, filterCount, initialFilters, type Condition } from '../src/crm-filters.ts'
+import { conditionProblem, fieldProblem, filterCards, filterCount, initialFilters, type Condition } from '../src/crm-filters.ts'
 import { dayInZone, normalize, recentDates } from '../src/filter-utils.ts'
-import { columnKey } from '../src/position-fields.ts'
+import { agro } from '../server/domain.ts'
+import { columnKey, itemFact } from '../src/position-fields.ts'
 import { serializeCards, serializeTable } from '../src/position-export.ts'
 
 test('Даты CRM считаются в календаре кампании, включая обе границы', () => {
@@ -29,6 +30,23 @@ test('Фильтры распознают десятичную запятую и
   assert.equal(normalize('1 000'), normalize(1000))
 })
 
+test('Смена типа, удаление поля и недопустимые значения не ослабляют фильтр', () => {
+  const fields = agro().fields
+  const price = fields.find(f => f.id === 'price')!
+  const date = fields.find(f => f.type === 'date')!
+  const range: Condition = { field: columnKey(price), mode: 'range', value: '', upper: '' }
+  assert.equal(fieldProblem(range, price), '')
+  assert.ok(fieldProblem(range))
+  assert.ok(fieldProblem(range, date))
+  assert.ok(fieldProblem({ ...range, value: '1 2' }, price))
+  assert.ok(fieldProblem({ ...range, mode: 'saved', value: '1' }, price))
+  assert.ok(fieldProblem({ ...range, mode: 'equals', value: '2026-02-30' }, date))
+  const options = fields.map(f => f.label)
+  const choice: Condition = { ...range, mode: 'equals', value: options[0] }
+  assert.equal(fieldProblem(choice, { ...price, type: 'enum', options }), '')
+  assert.ok(fieldProblem(choice, { ...price, type: 'enum', options: options.slice(1) }))
+})
+
 // Optional, read-only. Pass a private /api/state snapshot, never commit it.
 const snapshot = process.env.GLAS_CRM_STATE
 test('Архив · выборка на одной позиции, заявленные цены, экспорт и сохранность оригинала', {
@@ -41,6 +59,31 @@ test('Архив · выборка на одной позиции, заявле�
     const all = cardsFor(state.contacts.filter(c => c.campaignId === campaign.id),
       state.calls.filter(c => c.campaignId === campaign.id))
     total += all.length
+    for (const sort of ['priceLow', 'priceHigh'] as const) {
+      const ordered = filterCards(all, campaign, { ...initialFilters, sort })
+      const ranks = ordered.map(card => {
+        const schema = card.call?.schema?.fields ?? campaign.config.fields
+        const positions = card.result?.items ?? []
+        const values = positions.map(item => {
+          const fact = itemFact(item, schema, 'price')
+          return fact && typeof fact.value === 'number' && fact.value > 0 && !provisionalFact(fact)
+            ? fact.value * (sort === 'priceHigh' ? -1 : 1) : Infinity
+        })
+        assert.deepEqual(values, values.toSorted((a, b) => a - b))
+        return values[0] ?? Infinity
+      })
+      assert.deepEqual(ranks, ranks.toSorted((a, b) => a - b))
+      const [header, ...rows]: string[][] = parse(serializeCards(ordered, campaign, 'csv'), { delimiter: ';', bom: true })
+      assert.equal(new Set(header).size, header.length)
+      const ids = ordered.flatMap(c => c.result?.items.map(i => i.itemId) ?? [])
+      assert.deepEqual(rows.map(row => row[header.indexOf('ID позиции')]).filter(Boolean), ids)
+    }
+    const fields = campaign.config.fields.filter(f => f.scope === 'item')
+    if (fields.length > 1) {
+      const columns = fields.map(f => ({ ...f, label: 'Контакт' }))
+      const [header]: string[][] = parse(serializeTable(all, campaign, columns), { delimiter: ';', bom: true })
+      assert.equal(new Set(header).size, header.length)
+    }
     const day = dayInZone(campaign.config.phone.timezone)
     const byDate = filterCards(all, campaign, { ...initialFilters, sort: 'earliest' })
     const times = byDate.map(c => Date.parse(c.attempt?.started ?? c.call?.started ?? '')).filter(Number.isFinite)
@@ -68,6 +111,8 @@ test('Архив · выборка на одной позиции, заявле�
           splits++
           assert.ok(filtered[0].originalResult === result && filtered[0].call === call)
           const [columns, ...compact]: string[][] = parse(serializeTable(filtered, campaign, [field]), { delimiter: ';', bom: true })
+          const copied = filtered.map(card => ({ ...card, result: structuredClone(card.result) }))
+          assert.equal(serializeTable(copied, campaign, [field]), serializeTable(filtered, campaign, [field]))
           assert.equal(columns.length, 3)
           assert.equal(columns[2], field.label)
           assert.deepEqual(compact.map(row => row.slice(1)), expected.map((i): string[] => [String(result.items.indexOf(i) + 1), value]))

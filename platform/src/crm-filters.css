@@ -139,3 +139,6 @@
 .cf-tools .cf-dates .cf-link[aria-pressed=true]{background:var(--cf-pale);color:var(--cf-green);box-shadow:inset 0 0 0 1px #b9d8c7}
 .cf-tools .cf-presets-list>.cf-text:disabled{text-decoration:none}
 .cf-tools .cf-panel :is(button,input,select):focus-visible{outline:2px solid var(--cf-green);outline-offset:2px}
+
+.cf-tools .cf-sort-note{font-size:12px;color:var(--muted);line-height:1.45}
+.cf-tools .cf-warning{justify-self:start;text-align:left;color:#9c391d;text-decoration:underline;text-underline-offset:3px}

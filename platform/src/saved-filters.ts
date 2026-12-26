@@ -4,12 +4,12 @@ import { normalize, recentDates } from './filter-utils.ts'
 
 const keys = <T extends string>(labels: Record<T, string>) => z.enum(Object.keys(labels) as T[])
 const date = z.union([z.literal(''), z.iso.date()])
-const condition = z.object({
+const condition = z.strictObject({
   field: z.string().min(1), mode: keys(conditionLabels), value: z.string(), upper: z.string()
 }).refine(c => !conditionProblem(c))
 const schema = z.object({
   name: z.string().trim().min(1).max(60),
-  filters: z.object({
+  filters: z.strictObject({
     stage: z.string(), status: keys(callLabels).or(z.literal('')), outcome: keys(resultLabels).or(z.literal('')),
     sort: keys(sortLabels), from: date, to: date, recent: z.literal([1, 7, 30]).optional(),
     conditions: z.array(condition)
@@ -31,7 +31,8 @@ export function parseFilters(raw: string | null): SavedFilter[] {
 }
 
 export function saveFilter(list: SavedFilter[], name: string, filters: Filters) {
-  const entry = schema.parse({ name, filters })
+  const { query: _query, ...saved } = filters
+  const entry = schema.parse({ name, filters: saved })
   return [entry, ...list.filter(item => normalize(item.name) !== normalize(name))]
 }
 

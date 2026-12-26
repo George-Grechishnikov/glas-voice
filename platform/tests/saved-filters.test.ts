@@ -22,3 +22,11 @@ test('Быстрый период сдвигается в часовом поя�
   assert.equal(applyFilter(recent, zone, now).from, '2026-12-26')
   assert.equal(applyFilter(recent, zone, now).to, '2027-01-01')
 })
+
+test('Неизвестное условие из другой версии не превращается в более широкую выборку', () => {
+  const [entry] = saveFilter([], 'Сортировка', { ...initialFilters, sort: 'priceHigh' })
+  const stale = { ...entry, filters: { ...entry.filters, query: 'поиск' } }
+  const clause = { field: 'price', mode: 'saved', value: '', upper: '', unsupported: true }
+  const incompatible = { ...entry, filters: { ...entry.filters, conditions: [clause] } }
+  assert.deepEqual(parseFilters(JSON.stringify([stale, entry, incompatible])), [entry])
+})

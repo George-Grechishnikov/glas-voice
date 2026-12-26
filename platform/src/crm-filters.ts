@@ -3,7 +3,7 @@ import { needsReview, nextStep, stageId, type Card } from './activity.ts'
 import { declaredTax } from '../language/tax.ts'
 import { fieldRole } from '../field-roles.ts'
 import { cell, factText, indicators, rowsFor } from './position-data.ts'
-import { fieldIndex } from './position-fields.ts'
+import { fieldIndex, itemFact } from './position-fields.ts'
 import { refusalText, source, stageLabel, stepLabel, type ProjectedCard } from './position-export.ts'
 import { dayInZone, normalize, phoneDigits } from './filter-utils.ts'
 
@@ -19,7 +19,8 @@ export const resultLabels = {
 }
 export const sortLabels = {
   latest: 'Сначала новые', earliest: 'Сначала старые', company: 'Контакт А → Я',
-  scheduled: 'Ближайший перезвон', items: 'Больше позиций', attempts: 'Больше попыток'
+  scheduled: 'Ближайший перезвон', items: 'Больше позиций', attempts: 'Больше попыток',
+  priceLow: 'Мин. цена с места ↑', priceHigh: 'Макс. цена с места ↓'
 }
 export const conditionLabels = {
   saved: 'Заполнено', missing: 'Не сохранено', draft: 'Черновик',
@@ -43,12 +44,14 @@ export function filterCount(f: Filters) {
 }
 
 function numberValue(value: string) {
-  const normalized = value.trim().replace(/\s+/gu, '').replace(',', '.')
-  return /^[-+]?(?:\d+\.?\d*|\.\d+)$/u.test(normalized) ? Number(normalized) : NaN
+  const raw = value.trim()
+  if (!/^[-+]?(?:(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[.,]\d*)?|[.,]\d+)$/u.test(raw)) return NaN
+  return Number(raw.replace(/\s/gu, '').replace(',', '.'))
 }
 
 export function conditionProblem(c: Condition) {
   const { mode, value, upper } = c
+  if (mode !== 'range' && upper || !['range', 'contains', 'equals'].includes(mode) && value) return 'Проверьте тип условия.'
   if (mode === 'range') {
     const min = numberValue(value), max = numberValue(upper)
     if ((value.trim() && !Number.isFinite(min)) || (upper.trim() && !Number.isFinite(max))) return 'Укажите число.'
@@ -59,7 +62,26 @@ export function conditionProblem(c: Condition) {
 
 const latest = (c: Card) => c.attempt?.started ?? c.call?.started
 const nameOrder = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
-function orderBy(sort: Filters['sort']) {
+// Compare only saved ex-works rates for the matching positions. Keep each
+// call together so its shared notes and evidence are exported just once.
+function byPrice(cards: ProjectedCard[], campaign: Campaign, direction: 1 | -1) {
+  return cards.map(card => {
+    const { result, call } = card
+    const schema = call?.schema?.fields ?? campaign.config.fields
+    const ranked = (result?.items ?? []).map(item => {
+      const fact = itemFact(item, schema, 'price')
+      const rank = fact && typeof fact.value === 'number' && Number.isFinite(fact.value) &&
+        fact.value > 0 && !provisionalFact(fact) ? direction * fact.value : Infinity
+      return { item, rank }
+    }).sort((a, b) => a.rank - b.rank)
+    const rank = ranked[0]?.rank ?? Infinity
+    if (!result || ranked.every(({ item }, i) => result.items[i] === item)) return { rank, card }
+    const items = ranked.map(entry => entry.item)
+    return { rank, card: { ...card, originalResult: card.originalResult ?? result, result: { ...result, items } } }
+  }).sort((a, b) => a.rank - b.rank).map(entry => entry.card)
+}
+
+function orderBy(sort: Exclude<Filters['sort'], 'priceLow' | 'priceHigh'>) {
   const time = (v?: string | null) => v && Number.isFinite(Date.parse(v)) ? Date.parse(v) : Infinity
   return (a: Card, b: Card) => {
     switch (sort) {
@@ -90,6 +112,31 @@ function outcomeMatches(c: Card, outcome: Filters['outcome']) {
 
 export const taxField = (field: Field) => ['vat', 'floor_vat', 'delivered_vat'].includes(fieldRole(field) ?? '')
 
+export const modes: Record<Field['type'], Condition['mode'][]> = {
+  number: ['range'], text: ['contains', 'equals'], boolean: ['equals'], enum: ['equals'],
+  date: ['equals'], datetime: ['contains', 'equals']
+}
+
+export function operatorsFor(field?: Field) {
+  const choices: Condition['mode'][] = []
+  if (field && taxField(field)) choices.push('included', 'excluded')
+  if (field) choices.push(...modes[field.type], 'saved', 'missing', 'draft')
+  return choices
+}
+
+export function fieldProblem(c: Condition, field?: Field) {
+  if (!field) return 'Поле больше недоступно. Уберите условие.'
+  if (!operatorsFor(field).includes(c.mode)) return 'Выберите подходящее условие.'
+  if (c.mode !== 'equals' || !c.value.trim()) return conditionProblem(c)
+  if (field.type === 'enum' && !field.options?.includes(c.value) ||
+      field.type === 'boolean' && !['Да', 'Нет'].includes(c.value)) return 'Значение больше недоступно. Выберите другое.'
+  if (field.type === 'date' && (!/^\d{4}-\d\d-\d\d$/u.test(c.value) ||
+      !Number.isFinite(Date.parse(c.value)) || new Date(c.value).toISOString().slice(0, 10) !== c.value)) return 'Укажите дату.'
+  return conditionProblem(c)
+}
+
+const exact = (text: string) => text.trim().toLocaleLowerCase('ru').replace(/\s+/gu, ' ')
+
 function matchesFact(c: Condition, field: Field, card: Card, item: Item | null) {
   if (field.scope === 'item' && !item) return false
   const fact = cell(card.result, item, field)
@@ -104,8 +151,10 @@ function matchesFact(c: Condition, field: Field, card: Card, item: Item | null) 
       (!c.value.trim() || fact.value >= numberValue(c.value)) &&
       (!c.upper.trim() || fact.value <= numberValue(c.upper))
     case 'contains': return normalize(factText(field, fact.value)).includes(normalize(c.value))
-    case 'equals': return normalize(fact.value) === normalize(c.value) ||
-      normalize(factText(field, fact.value)) === normalize(c.value)
+    case 'equals':
+      if (field.type === 'enum') return fact.value === c.value
+      if (field.type === 'boolean') return fact.value === (c.value === 'Да')
+      return exact(String(fact.value)) === exact(c.value)
     case 'draft': return false // Requires the original row's evidence, handled below.
   }
 }
@@ -128,6 +177,7 @@ function selectItems(card: Card, campaign: Campaign, conditions: Condition[], qu
   if (!conditions.length && !searchRows) return card
   const schema = call?.schema?.fields ?? campaign.config.fields
   const byColumn = fieldIndex(schema)
+  if (conditions.some(c => fieldProblem(c, byColumn.get(c.field)))) return
   const matches = rowsFor(result).filter(item => {
     let readings: ReturnType<typeof indicators> | undefined
     const read = () => readings ??= indicators(result, call, item, schema)
@@ -171,5 +221,6 @@ export function filterCards(cards: Card[], campaign: Campaign, filters: Filters)
     const match = selectItems(card, campaign, conditions, needle)
     if (match) selected.push(match)
   }
+  if (sort === 'priceLow' || sort === 'priceHigh') return byPrice(selected, campaign, sort === 'priceLow' ? 1 : -1)
   return selected.sort(orderBy(sort))
 }

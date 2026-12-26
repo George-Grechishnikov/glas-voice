@@ -5,7 +5,7 @@ import type {Call,Field,Item,Fact} from '../shared.ts'
 import type {ProjectedCard as Card} from './position-export.ts'
 import {fieldRole} from '../field-roles.ts'
 import {cell,indicators,isPrice,itemAmount,positionTitle,type Indicator} from './position-data.ts'
-import {columnKey,itemFact} from './position-fields.ts'
+import {columnKey,itemFact,positionNumber} from './position-fields.ts'
 import './positions.css'
 
 export type Edit={call:Call,itemId:string|null,field:Field,fact:Fact}
@@ -127,7 +127,7 @@ export function Positions({fields,visible,cards,caption,details,openCall,edit}:L
           const expanded=opened===key
           const termsSaved=item&&r?.acceptance?.terms.includes(item.itemId)
           const displayName=card.company||card.phone||'Без названия'
-          const ordinal=card.originalResult&&item ? card.originalResult.items.indexOf(item)+1 : batch.length>1 ? index+1 : 0
+          const ordinal=card.originalResult&&item ? positionNumber(card.originalResult,item)??0 : batch.length>1 ? index+1 : 0
           const tag=ordinal ? ' · № '+ordinal : ''
           const toggle=()=>setOpen(expanded?undefined:key)
           return <Fragment key={key}>
@@ -144,11 +144,11 @@ export function Positions({fields,visible,cards,caption,details,openCall,edit}:L
               {visible.map(f=>{
                 const row=byColumn.get(columnKey(f))
                 const role=fieldRole(f)
-                const extra=role==='quality'?rows.find(v=>!v.field&&v.id.startsWith('local-')):undefined
-                const amount=role==='price'&&row?.kind!=='saved'?rows.find(v=>v.basis):undefined
+                const extra=role==='quality'&&row?rows.find(v=>!v.field&&v.id.startsWith('local-')):undefined
+                const amount=role==='price'&&row&&row.kind!=='saved'?rows.find(v=>v.basis):undefined
                 const reading=role==='quality'&&row?.kind==='empty'?qualityPreview(rows,visibleKeys):undefined
                 const shown=amount??reading??row
-                const calculation=role==='price'&&!amount&&row?.kind!=='saved'&&itemFact(item,schema,'buyer_quote_request')?.value
+                const calculation=role==='price'&&!amount&&row&&row.kind!=='saved'&&itemFact(item,schema,'buyer_quote_request')?.value
                 const jump=call&&shown?.kind!=='empty'&&(isPrice(f)||role==='vat')?shown?.ms:undefined
                 const optional=role==='quality'||role==='shipping'
                 const style=optional?'is-'+role+(!extra&&(!shown||shown.kind==='empty')?' is-empty':''):jump!=null?'pos-rate':''

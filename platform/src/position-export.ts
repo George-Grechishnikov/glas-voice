@@ -2,7 +2,7 @@ import type { Campaign,Contact,Fact,Result,Field } from '../shared.ts'
 import { provisionalFact } from '../shared.ts'
 import {actionText,nextStep,permitted,stageId,manualStage,type Card} from './activity.ts'
 import {cell,evidenceClips,factStatus,indicators,isPrice,itemAmount,projectedMentions,rowsFor,unassigned as unassignedMentions} from './position-data.ts'
-import {columnKey,fieldIndex,roleIndex,tableFields} from './position-fields.ts'
+import {columnKey,fieldIndex,positionNumber,roleIndex,tableFields} from './position-fields.ts'
 
 export const refusalText = {active:'Без отказа',refused_non_target:'Нецелевой',refused_do_not_call:'Не звонить'}
 export const fmt = (v:Fact['value']|undefined) => v == null ? '—' : typeof v==='boolean' ? v?'Да':'Нет' : String(v)
@@ -21,17 +21,31 @@ export const stepLabel = (c:Card) => {
 }
 export const enabled=(campaign:Campaign,p?:Contact)=>!!p?.scheduled&&!campaign.paused&&permitted(campaign,p)
 
+// Reserve metadata and all evidence headers together. Labels may recur
+// when two versions of a campaign assign different meanings to a field.
+function fieldHeaders(fields: Field[], reserved: string[], suffixes = ['']) {
+  const used = new Set(reserved)
+  return fields.flatMap(field => {
+    const base = (field.scope === 'contact' ? 'По контакту · ' : '') + field.label
+    let label = base
+    for (let n = 2; suffixes.some(suffix => used.has(label + suffix)); n++) label = base + ' · ' + n
+    const headers = suffixes.map(suffix => label + suffix)
+    headers.forEach(header => used.add(header))
+    return headers
+  })
+}
+
 export type ProjectedCard = Card & {originalResult?:Result}
 // Keep a compact sheet for comparing offers separate from the full audit
 // export. Never substitute an unconfirmed quote or a lump sum for a unit price.
 export function serializeTable(cards:ProjectedCard[], campaign:Campaign, fields:Field[]) {
-  const header = ['Контакт', '№ позиции', ...fields.map(field =>
-    (field.scope === 'contact' ? 'По контакту · ' : '') + field.label)]
+  const fixed = ['Контакт', '№ позиции']
+  const header = [...fixed, ...fieldHeaders(fields, fixed)]
   const rows = cards.flatMap(({ company, phone, call, result, originalResult }) => {
     const index = fieldIndex(call?.schema?.fields ?? campaign.config.fields)
     const all = originalResult ?? result
     return rowsFor(result).map(item => {
-      const ordinal = item && all ? all.items.indexOf(item) + 1 : null
+      const ordinal = positionNumber(all, item)
       return [company || phone || 'Без названия', ordinal, ...fields.map(column => {
         const field = index.get(columnKey(column))
         if (!field) return null
@@ -87,20 +101,15 @@ export function serializeCards(cards:ProjectedCard[],campaign:Campaign,format:'c
     // Keep retired fields alongside the current schema. A change of meaning
     // under the same ID must not relabel an earlier value or its evidence.
     const columns=tableFields(fields,cards)
-    const used=new Set<string>()
-    const header=['Звонок','Контакт','Версия','Начало','Предприятие','Телефон','Статус','Этап',
+    const fixed=['Звонок','Контакт','Версия','Начало','Предприятие','Телефон','Статус','Этап',
       'Действие','Статус отказа','Причина по разговору','Источник отказа','Запрос перезвона','Перезвон UTC','План UTC',
       'Последняя попытка','Время попытки UTC','Попыток','Контакт на паузе','Кампания на паузе','Автоповтор разрешён','ID позиции',
       'Названная сумма, ₽','За что названа сумма','Сумма · цитаты с ролями',
-      ...columns.flatMap(f=>{
-        const base=f.scope==='contact'?'По контакту · '+f.label:f.label
-        let label=base
-        for(let n=2;used.has(label);n++)label=base+' · '+n
-        used.add(label)
-        return [label,label+' · источник',label+' · пересказ робота, мс',label+' · подтверждение продавца, мс',label+' · цитаты с ролями',
-          label+' · статус',label+' · источник, мс']
-      }),
-      'Черновики','Цитаты к черновикам','Без привязки к партии · по звонку']
+    ]
+    const end=['Черновики','Цитаты к черновикам','Без привязки к партии · по звонку']
+    const suffixes=['',' · источник',' · пересказ робота, мс',' · подтверждение продавца, мс',
+      ' · цитаты с ролями',' · статус',' · источник, мс']
+    const header=[...fixed,...fieldHeaders(columns,[...fixed,...end],suffixes),...end]
     const data=cards.flatMap(card=>{
       const {company,phone,call,attempt,contact,result:r}=card
       const schema=call?.schema?.fields??fields
@@ -118,9 +127,9 @@ export function serializeCards(cards:ProjectedCard[],campaign:Campaign,format:'c
           amount?.clips.map(q=>q.label+' · '+timestamp(q.ms)+' · «'+q.text+'»').join(' | '),
           ...columns.flatMap(column=>{
             const f=indexByKey.get(columnKey(column))
-            if(!f)return Array(7).fill('')
+            if(!f)return Array(suffixes.length).fill('')
             const v=cell(index&&f.scope==='contact'?null:r,item,f)
-            if(v.value==null||provisionalFact(v))return Array(7).fill('')
+            if(v.value==null||provisionalFact(v))return Array(suffixes.length).fill('')
             return [v.value,source(v),v.readbackMs,v.confirmedMs,
               evidenceClips(call,v).map(q=>q.label+' · '+timestamp(q.ms)+' · «'+q.text+'»').join(' | '),factStatus(f,v),v.ms]
           }),

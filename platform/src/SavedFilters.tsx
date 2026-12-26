@@ -52,7 +52,7 @@ export function SavedFilters({ campaignId, timezone, value, invalid, change }: P
     <div className="cf-presets-list">
       {list.map(item => <span key={item.name}>
         <button type="button" title={item.name} onClick={() => {
-          change(applyFilter(item, timezone))
+          change({ ...applyFilter(item, timezone), query: value.query })
           setNotice('Применён фильтр «' + item.name + '»')
         }}>{item.name}</button>
         <button type="button" aria-label={'Удалить фильтр «' + item.name + '»'} onClick={() => {
@@ -74,7 +74,7 @@ export function SavedFilters({ campaignId, timezone, value, invalid, change }: P
         if (canSave && name.trim()) update(current => saveFilter(current, name, value), 'Фильтр сохранён')
       }}>
         <label className="field">Название<input autoFocus required maxLength={60} value={name} onChange={e => setName(e.target.value)}/></label>
-        <p className="muted">Условия и сортировка сохранятся для этой кампании в этом браузере. При применении фильтра строка поиска очистится.</p>
+        <p className="muted">Условия и сортировка сохранятся для этой кампании в этом браузере. Строка поиска не сохраняется. При применении останется текущий поисковый запрос.</p>
         {value.recent && <p>Период обновится при применении фильтра. {value.recent === 1 ? 'Будет выбран текущий день.' : 'Дней в периоде · ' + value.recent}</p>}
         {duplicate && <p role="status">Фильтр с таким названием уже есть. Его условия будут заменены.</p>}
         {error && <small role="alert">{error}</small>}

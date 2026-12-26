@@ -173,7 +173,7 @@ function PhonePage({target,focusId,campaign,config,change,contacts,phone,refresh
      </div>
      <div className="ph-link">
       <span className="ph-icon"><Smartphone size={19}/></span>
-      <span>{t2?<>iPhone · SIM Т2<small>Bluetooth HFP</small></>:<>{sipClient(live)}<small>sip:{live.extension}</small></>}</span><span className="ph-signal" data-online={live.registered&&!live.busy}>{!pbx?'Нет данных':live.busy?'Занято':live.registered?'На связи':t2?'Недоступно':'Не в сети'}</span>
+      <span>{t2?<>iPhone · SIM Т2<small>Bluetooth HFP</small></>:<>{sipClient(live)}{live.extension && <small>sip:{live.extension}</small>}</>}</span><span className="ph-signal" data-online={live.registered&&!live.busy}>{!pbx?'Нет данных':live.busy?'Занято':live.registered?'На связи':t2?'Недоступно':'Не в сети'}</span>
      </div>
     </div>
     {t2?<p className="ph-fine">Для теста используется SpeechKit → GigaChat Pro → Глас. Расписание и повторы отключены.</p>:<label className="field"><span>Исходящая линия</span>

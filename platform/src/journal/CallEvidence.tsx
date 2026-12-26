@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ChevronRight, Headphones } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, MessageSquareText, Check, CircleDashed } from 'lucide-react'
 import { recognitionReview, type Campaign, type Call, type Fact, type Field, type Item, type Mention, type Result } from '../../shared.ts'
 import { reconciliation } from '../../language/evidence.ts'
 import type { TranscriptView } from '../Conversation.tsx'
@@ -85,7 +85,7 @@ function Readings({ call, seek, fields }: { call: Call, seek: Seek, fields: Fiel
       </details>)}
     {!!mentions.length && <details className="jr-alternate">
       <summary>История упоминаний · {mentions.length}</summary>
-      <p className="jr-explain">В истории есть черновики и исправления. Нажмите на время, чтобы прослушать исходную реплику.</p>
+      <p className="jr-explain">В истории есть черновики и исправления. Нажмите на время, чтобы перейти к реплике.</p>
       {[...groups.values(), shared, unassigned].filter(group => group.quotes.length).map(({ title, quotes }) =>
         <section className="jr-readings" key={title}>
           <h4>{title}</h4>
@@ -202,7 +202,7 @@ function EvidenceGroup({ call, seek, openTool, rows }: EvidenceGroupProps) {
       const ms = row.field && sourceView(call, row.ms) === 'local' ?
         row.clips.findLast(c => sourceView(call, c.ms) === 'lines')?.ms ?? row.ms : row.ms
       const isDraft = row.kind === 'check'
-      const value = <><b>{row.text}</b><small>{isDraft ? 'Черновик · ' : ''}{row.note}</small></>
+      const value = <><b>{row.text}</b><small>{isDraft && <span>Черновик</span>}{row.note}</small></>
       return <div key={row.id} className={isDraft ? 'jr-draft' : ''}>
         <dt>{row.label}</dt>
         <dd>{row.clips.length ? <details className="jr-quotes">
@@ -215,7 +215,7 @@ function EvidenceGroup({ call, seek, openTool, rows }: EvidenceGroupProps) {
           {proof?.confirmedMs != null && !row.clips.some(c => c.ms === proof.confirmedMs) && <button type="button" className="jr-jump" onClick={() => seek(proof.confirmedMs!)}>Подтверждение · {duration(proof.confirmedMs)}</button>}
         </details> : value}</dd>
         <dd>{ms != null && <button type="button" className="jr-jump" title={proof?.quote ?? row.clips.find(q => q.ms === ms)?.text}
-          aria-label={'К записи · ' + row.label + ' · ' + duration(ms)} onClick={() => seek(ms, sourceView(call, ms))}><Headphones size={14} />{duration(ms)}</button>}
+          aria-label={'К реплике · ' + row.label + ' · ' + duration(ms)} onClick={() => seek(ms, sourceView(call, ms))}><MessageSquareText size={14} />{duration(ms)}</button>}
           {proof?.toolCallId && <button type="button" className="jr-jump" onClick={() => openTool(proof.toolCallId!)}>API <ArrowUpRight size={13} /></button>}</dd>
       </div>
     })}</dl>}
@@ -241,14 +241,17 @@ function Evidence({ campaign, call, seek, openTool, preview }: EvidenceProps & {
   const zone = call.schema?.timezone ?? campaign.config.phone.timezone
   return <section className="jr-section jr-result" aria-label="Результат и источники">
     <div className="jr-finding">
-      <dl className="jr-dl">
-        <div><dt>Этап после звонка</dt><dd>{stage?.label || 'Не определён'}</dd></div>
+      <dl className="jr-dl jr-insight">
+        <div className="jr-stage"><dt>Этап после звонка</dt><dd>{stage?.label || 'Не определён'}</dd></div>
         {result.refusal === 'active' && !result.conversationDeclined && (result.action === 'manager_review' ?
-          <div><dt>Позиций</dt><dd>{result.items.length}</dd></div> :
+          <div className="jr-position-count"><dt>Позиций</dt><dd>{result.items.length}</dd></div> :
           <div><dt>Решение</dt><dd>{next}</dd></div>)}
-        {automatic && captured.length > 0 && <div>
-          <dt>Авторазбор</dt><dd>{[saved && count(saved, 'поле', 'поля', 'полей'),
-            drafts && count(drafts, 'черновик', 'черновика', 'черновиков')].filter(Boolean).join(' · ')}</dd>
+        {automatic && captured.length > 0 && <div className="jr-insight-counts">
+          <dt>Авторазбор</dt>
+          <dd>
+            {saved > 0 && <span><Check size={15} />{count(saved, 'поле', 'поля', 'полей')}</span>}
+            {drafts > 0 && <span><CircleDashed size={14} />{count(drafts, 'черновик', 'черновика', 'черновиков')}</span>}
+          </dd>
         </div>}
         {result.conversationDeclined && <div><dt>Отказ от разговора</dt><dd>Автоповтор снят. Постоянного запрета нет.</dd></div>}
         {result.refusal !== 'active' && <div><dt>Причина отказа</dt><dd>{result.refusal === 'refused_do_not_call' ? 'Не звонить' : 'Нецелевой'}</dd></div>}
@@ -262,13 +265,13 @@ function Evidence({ campaign, call, seek, openTool, preview }: EvidenceProps & {
           <p>{reason}</p>
         </details>}
         {cue && <button type="button" className="jr-jump" onClick={() => seek(cue.ms, cue.view ?? sourceView(call, cue.ms))}>
-          {call.recording && <Headphones size={14} />}{cue.label} · {duration(cue.ms)}
+          <MessageSquareText size={14} />{cue.label} · {duration(cue.ms)}
         </button>}
       </div>}
       <PriceReview call={call} seek={seek} />
       <OfferSummary result={result} fields={schema.fields} seek={seek} />
       <EvidenceGroup rows={contact} {...actions} />
-      {positions.map(({ id, title, rows }) => <section className="jr-readings" key={id}>
+      {positions.map(({ id, title, rows }) => <section className="jr-readings jr-position" key={id}>
         <h4>{title}</h4>
         <EvidenceGroup rows={rows} {...actions} />
       </section>)}

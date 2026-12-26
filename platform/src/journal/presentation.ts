@@ -26,6 +26,19 @@ export function itemNames(call: Call) {
   if (!names.length) return items.length ? count(items.length, 'позиция', 'позиции', 'позиций') : ''
   return names.slice(0, 2).join(' · ') + (items.length > 2 ? ' +' + (items.length - 2) : '')
 }
+export function outcomeText(call: Call, zone: string) {
+  const result = call.result
+  if (call.status !== 'answered') return callStatus(call)
+  if (result?.refusal === 'refused_do_not_call') return 'Не звонить'
+  if (result?.refusal === 'refused_non_target') return 'Нецелевой контакт'
+  if (result?.conversationDeclined) return 'Отказ от разговора'
+  if (result?.callbackAt) {
+    const date = day(result.callbackAt, zone, { day: 'numeric', month: 'short' })
+    return 'Перезвон · ' + date + ' ' + time(result.callbackAt, zone)
+  }
+  return itemNames(call) || (call.source === 'sip-lab' ? 'SIP-стенд' : callStatus(call))
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>()
 export const day = (iso: string, zone: string, opts: Intl.DateTimeFormatOptions) => {
   try {

@@ -3,7 +3,7 @@ import { CalendarDays, ChevronRight, Headphones, PhoneCall, PhoneMissed } from '
 import type { Call, Contact, Line } from '../../shared.ts'
 import { analysisStatus } from '../analysis-status.ts'
 import { Spin } from '../ui.tsx'
-import { callStatus, day, duration, heading, itemNames, time } from './presentation.ts'
+import { callStatus, day, duration, heading, outcomeText, time } from './presentation.ts'
 
 type RowProps = {
   ref?: Ref<HTMLButtonElement>
@@ -34,19 +34,6 @@ function MatchingPhrase({ line, search }: { line: Line, search: string }) {
   </span>
 }
 
-function outcomeText(call: Call, zone: string) {
-  const result = call.result
-  if (call.status !== 'answered') return callStatus(call)
-  if (result?.refusal === 'refused_do_not_call') return 'Не звонить'
-  if (result?.refusal === 'refused_non_target') return 'Нецелевой контакт'
-  if (result?.conversationDeclined) return 'Отказ от разговора'
-  if (result?.callbackAt) {
-    const date = day(result.callbackAt, zone, { day: 'numeric', month: 'short' })
-    return 'Перезвон · ' + date + ' ' + time(result.callbackAt, zone)
-  }
-  return itemNames(call) || (call.source === 'sip-lab' ? 'SIP-стенд' : callStatus(call))
-}
-
 export function JournalRow({
   ref, call, contact, zone, date, dayHeading, durationOrder, current, mobile, hit, search, open, navigate
 }: RowProps) {
@@ -55,12 +42,14 @@ export function JournalRow({
   const Icon = call.status === 'answered' ? PhoneCall : PhoneMissed
   const title = heading(call, contact)
   const outcome = outcomeText(call, zone)
+  // A line shared by many tests is easier to scan by outcome. Named companies stay first.
+  const byOutcome = !contact?.company && !call.company && !hit && !['pending', 'failed'].includes(analysis?.state ?? '')
   const stamp = time(call.started, zone)
   const phone = title !== call.phone ? call.phone : ''
   const route = call.gigaSpeechkit ? 'SpeechKit и GigaChat Pro' : call.giga ? 'GigaAM и GigaChat Pro' : ''
   const caption = [
     durationOrder && day(call.started, zone, { day: 'numeric', month: 'short', year: 'numeric' }),
-    analysis?.state === 'review' && analysis.label, phone, call.metrics.transport === 't2' && !title.includes('Т2') && 'Т2'
+    phone, call.metrics.transport === 't2' && !title.includes('Т2') && 'Т2'
   ].filter(Boolean).join(' · ')
   const accessible = [...new Set([
     title, phone, date, stamp, status, analysis?.label, outcome, route, 'длительность ' + duration(call.durationMs),
@@ -71,16 +60,16 @@ export function JournalRow({
     <button type="button" className="jr-call" ref={ref} aria-current={mobile ? undefined : current}
       aria-label={accessible} title={accessible} onClick={open}
       onKeyDown={e => { if (navigate(e.key)) e.preventDefault() }}>
-      {!mobile && <span className="jr-icon"><Icon size={16} /></span>}
+      <span className="jr-icon" data-missed={call.status !== 'answered' && !!call.ended} aria-hidden="true"><Icon size={16} /></span>
       <span className="jr-person">
-        <b>{title}</b>
+        <b>{byOutcome ? outcome : title}</b>
         {analysis?.state === 'pending' || analysis?.state === 'failed'
           ? <span className="jr-job-label" data-state={analysis.state}>{analysis.state === 'pending' && <Spin />}{analysis.label}</span>
-          : <span className="jr-call-outcome" data-state={analysis?.state}>{outcome}</span>}
-        {caption && <span className="jr-row-caption" data-review={analysis?.state === 'review'}>{caption}</span>}
+          : <span className="jr-call-outcome" data-state={analysis?.state}>{byOutcome ? title : outcome}</span>}
+        {caption && <span className="jr-row-caption">{caption}</span>}
         {hit && <MatchingPhrase line={hit} search={search} />}
       </span>
-      <span className="jr-stamp"><b>{stamp}</b>
+      <span className="jr-stamp"><b>{analysis?.state === 'review' && <i title={analysis.label} aria-label={analysis.label} />}{stamp}</b>
         <span>{call.recording && <Headphones size={13} aria-label="С записью" />}{duration(call.durationMs)}</span>
       </span>
       {mobile && <ChevronRight className="jr-more" size={17} />}

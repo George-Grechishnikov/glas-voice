@@ -91,8 +91,12 @@ export function JournalFilters({
   const input = useRef<HTMLInputElement>(null)
   const active = activeFilters(filters)
   const reviewing = filters.check === 'review'
-  const reviewCount = !filters.check ? matchingCalls(filtered, zone, { ...emptyFilter, check: 'review' }).length : 0
-  const chips = active.filter(item => !reviewing || item.key !== 'check')
+  const positions = filters.outcome === 'items'
+  const reviewCount = reviewing ? filtered.length : !filters.check
+    ? matchingCalls(filtered, zone, { ...emptyFilter, check: 'review' }).length : 0
+  const itemCount = positions ? filtered.length : !filters.outcome
+    ? filtered.filter(call => call.result?.items.length).length : 0
+  const chips = active.filter(item => !(reviewing && item.key === 'check' || positions && item.key === 'outcome'))
   const excerpt = !!active.length || !!search.trim()
   const exportLabel = 'Скачать журнал в CSV · ' + count(filtered.length, 'звонок', 'звонка', 'звонков')
   return <div className="jr-index-head">
@@ -100,10 +104,6 @@ export function JournalFilters({
       <h3 aria-live="polite"><span className="jr-index-title">Звонки</span>
         <b className="jr-total">{excerpt ? filtered.length + ' из ' + total : total}</b>
       </h3>
-      {(reviewing || reviewCount > 0) && <button type="button" className="jr-review-toggle" aria-pressed={reviewing}
-        onClick={() => apply({ ...filters, check: reviewing ? '' : 'review' })}>
-        Есть вопросы {reviewing ? <X size={14} /> : reviewCount}
-      </button>}
       <Compare calls={filtered} zone={zone} current={current} select={openCall} />
       <button type="button" className="jr-csv" aria-label={exportLabel} title={exportLabel}
         disabled={!filtered.length} onClick={download}><Download size={16} /></button>
@@ -122,6 +122,16 @@ export function JournalFilters({
         title="Только с аудиозаписью" aria-label="Только с аудиозаписью"
         onClick={() => apply({ ...filters, audio: filters.audio === 'yes' ? '' : 'yes' })}><Headphones size={17} /></button>
     </div>
+    {(itemCount > 0 || positions || reviewCount > 0 || reviewing) && <div className="jr-quick" role="group" aria-label="Быстрые фильтры звонков">
+      {(itemCount > 0 || positions) && <button type="button" aria-pressed={positions}
+        onClick={() => apply({ ...filters, outcome: positions ? '' : 'items' })}>
+        С позициями <b>{positions ? <X size={13} /> : itemCount}</b>
+      </button>}
+      {(reviewCount > 0 || reviewing) && <button type="button" className="jr-review-toggle" aria-pressed={reviewing}
+        onClick={() => apply({ ...filters, check: reviewing ? '' : 'review' })}>
+        Есть вопросы <b>{reviewing ? <X size={13} /> : reviewCount}</b>
+      </button>}
+    </div>}
     <div className="jr-line jr-options">
       <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <SlidersHorizontal size={15} />Фильтры{active.length ? ' · ' + active.length : ''}
@@ -133,7 +143,7 @@ export function JournalFilters({
         </select>
       </label>
     </div>
-    {!!chips.length && <div className="jr-chips">
+    {(chips.length > 0 || active.length > 1) && <div className="jr-chips">
       {chips.map(({ key, label }) => <button key={key} type="button" aria-label={'Убрать фильтр «' + label + '»'}
         onClick={() => apply({ ...filters, [key]: '' })}>{label}<X size={13} /></button>)}
       {active.length > 1 && <button type="button" className="jr-reset" onClick={() => apply(emptyFilter)}>Сбросить все</button>}

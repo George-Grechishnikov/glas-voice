@@ -21,6 +21,10 @@
     --jr-paper: var(--soft);
     --jr-dim: var(--muted);
     --jr-rule: var(--rule);
+    --jr-warning: var(--amber);
+    --jr-warning-bg: var(--amber-soft);
+    --jr-error: var(--red);
+    --jr-error-bg: var(--red-soft);
 
     :is(button, summary):focus-visible { outline-color: var(--signal) }
     .jr-compare { background: var(--surface); box-shadow: 0 20px 68px #0007 }
@@ -43,7 +47,7 @@
     .jr-scroll, .jr-plot, .jr-transcript { scrollbar-color: var(--line) transparent }
     .jr-call:is(:hover, :active) { background: var(--soft) }
     .jr-icon { color: var(--muted); background: var(--soft) }
-    .jr-call-outcome, .jr-reading, .jr-finding p { color: var(--jr-fg) }
+    .jr-reading, .jr-finding p { color: var(--jr-fg) }
     .jr-more, .jr-meta, .jr-finding p.jr-missing, .jr-offset { color: var(--muted) }
     .jr-meta span + span::before { background: var(--muted) }
     .jr-match mark { background: var(--call-glow); color: var(--ink) }

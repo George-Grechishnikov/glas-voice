@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArrowUpRight, Headphones, Undo2, AudioLines, Check, ChevronRight, Clock3, Wrench, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Archive, ArrowUpRight, Headphones, Undo2, AudioLines, Check, ChevronRight, Clock3, Wrench, X,
+  ChartNoAxesColumn, CalendarDays, Phone, FileCheck2, HeadphoneOff, RotateCw } from 'lucide-react'
 import type { Call, Campaign, Contact, ToolLog } from '../../shared.ts'
 import { analysisStatus } from '../analysis-status.ts'
 import { AnalysisProgress } from '../AnalysisProgress.tsx'
 import { Conversation, LocalReview, Reanalyze, Recording, type TranscriptView } from '../Conversation.tsx'
 import { ReplaySummary, sourceView } from './CallEvidence.tsx'
 import { Metrics } from './CallMetrics.tsx'
-import { count, duration, heading, callStatus, time, titleDate } from './presentation.ts'
+import { count, duration, heading, callStatus, outcomeText, time, titleDate } from './presentation.ts'
 import { describeRoute, technicalDetails } from './session-details.ts'
 
 const safeJSON = (obj: unknown) => JSON.stringify(obj, (key, value) =>
@@ -77,7 +78,9 @@ function SessionHeader({ call, contact, crmLink, pager, select, at, zone, info }
   const { voiceLabel } = info
   const progress = call.analysisProgress
   const analysis = analysisStatus(call)
-  const title = heading(call, contact)
+  const identity = heading(call, contact)
+  const title = !call.company && !contact?.company && call.result?.items.length && !progress
+    ? outcomeText(call, zone) : identity
   return <div className="jr-header">
     <div className="jr-line">
       <div className="jr-name"><h2>{title}</h2>
@@ -88,11 +91,11 @@ function SessionHeader({ call, contact, crmLink, pager, select, at, zone, info }
       {pager}
     </div>
     <div className="jr-meta">
-      <span>{titleDate(call.started, zone)} · {time(call.started, zone, true)}</span>
-      <span className="jr-duration"><Clock3 size={15} />{duration(call.durationMs)}</span>
-      {call.phone && call.phone !== title && <span>{call.phone}</span>}
+      <span><CalendarDays size={14} />{titleDate(call.started, zone)} · {time(call.started, zone, true)}</span>
+      <span className="jr-duration"><Clock3 size={14} />{duration(call.durationMs)}</span>
+      {call.phone && call.phone !== title && <span><Phone size={13} />{call.phone}</span>}
       {call.company && call.company !== title && <span>При звонке · {call.company}</span>}
-      {title !== voiceLabel && <span>{voiceLabel}</span>}
+      {title !== voiceLabel && <span><AudioLines size={15} />{voiceLabel}</span>}
       {crmLink && <a className="jr-crm-link" href={crmLink} onClick={() => select(call.id, at)} title="Открыть текущую карточку контакта">Карточка CRM <ArrowUpRight size={14} /></a>}
     </div>
     {progress && <div className="jr-job">
@@ -149,11 +152,40 @@ function EmptySummary({ call }: { call: Call }) {
   </section>
 }
 
+// One segment per transcribed turn in chronological order. The navigator
+// cues the text and player, but never starts playback.
+function TurnNavigator({ call, position, jump }: { call: Call, position?: number, jump: (ms: number) => void }) {
+  const lines = useMemo(() => call.transcript.filter(line => line.source !== 'local' && line.text.trim())
+    .sort((a, b) => a.ms - b.ms), [call.transcript])
+  if (lines.length < 2) return null
+  const seller = lines.filter(line => line.speaker === 'user').length
+  const active = position == null ? -1 : lines.findLastIndex(line => line.ms <= position)
+  const current = Math.max(0, active)
+  const line = lines[current]
+  return <div className="jr-map">
+    <div className="jr-map-legend">
+      <span>Собеседник <b>{seller}</b></span>
+      <span>ИИ-менеджер <b>{lines.length - seller}</b></span>
+      <span className="jr-map-time">{duration(line.ms)}</span>
+    </div>
+    <div className="jr-map-rail" title="Каждый штрих — одна реплика. Выберите, чтобы перейти к ней.">
+      <div className="jr-map-bars" aria-hidden="true">
+        {lines.map((turn, i) => <i key={i} data-speaker={turn.speaker} data-at={active === i} />)}
+      </div>
+      <input type="range" min={0} max={lines.length - 1} value={current} step={1}
+        aria-label="Перейти к реплике" aria-valuetext={`Реплика ${current + 1} из ${lines.length}, ${duration(line.ms)}, ${line.speaker === 'user' ? 'собеседник' : 'ИИ-менеджер'}`}
+        onChange={e => jump(lines[e.currentTarget.valueAsNumber].ms)}
+        onClick={e => { if (active < 0 && !e.currentTarget.valueAsNumber) jump(lines[0].ms) }} />
+    </div>
+  </div>
+}
+
 export function Session({ call, contact, crmLink, pager, campaign, at, select, refresh, latest, go, openTraining }: SessionProps) {
   const zone = campaign.config.phone.timezone
   type View = 'talk' | 'summary' | 'tools' | 'metrics'
   const [view, setView] = useState<View>(() => at != null ? 'talk' : call.source === 'sip-lab' ? 'metrics' : call.result ? 'summary' : 'talk')
-  const tabs = [['talk', 'Разговор'], ['summary', 'Итог'], ['tools', 'API'], ['metrics', 'Метрики']] as const
+  const tabs = [['talk', 'Разговор', Headphones], ['summary', 'Итог', FileCheck2],
+    ['tools', 'API', Wrench], ['metrics', 'Метрики', ChartNoAxesColumn]] as const
   const openTool = (id: string) => {
     setView('tools')
     requestAnimationFrame(() => {
@@ -184,6 +216,38 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
   const player = useRef<HTMLAudioElement>(null)
   const [position, setPosition] = useState(at)
   const [playing, setPlaying] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [httpCode, setHttpCode] = useState(0)
+  const [track, setTrack] = useState('')
+  const [recordingAttempt, retryRecording] = useState(0)
+  function reportAudioError(audio: HTMLAudioElement) {
+    setPlaying(false)
+    const src = audio.currentSrc || audio.src
+    if (!src) return
+    const channel = new URL(src).searchParams.get('channel')
+    setTrack(channel === 'user' ? 'Собеседник' : channel === 'assistant' ? 'ИИ-менеджер' : '')
+    setFailure(src)
+  }
+  useEffect(() => {
+    // The browser may finish loading before React has attached the media ref.
+    const audio = player.current
+    if (audio?.error) reportAudioError(audio)
+  }, [call.recording, recordingAttempt])
+  useEffect(() => {
+    setHttpCode(0)
+    if (!failure || new URL(failure).origin !== location.origin) return
+    // MediaError often reports a codec problem for HTTP 403. Read the status
+    // without fetching the audio again or logging any part of the URL.
+    const controller = new AbortController()
+    void fetch(failure, { method: 'HEAD', redirect: 'error', signal: controller.signal })
+      .then(response => {
+        if (!controller.signal.aborted && response.status >= 400 && response.status !== 405)
+          setHttpCode(response.status)
+      }).catch(() => { /* Keep the generic notice when no HTTP status is available. */ })
+    return () => controller.abort()
+  }, [failure])
+  const audioMessage = httpCode === 403 || httpCode === 401 ? 'Нет доступа к записи' :
+    httpCode === 404 ? 'Запись не найдена' : 'Не удалось загрузить запись'
   const [transcriptView, openTranscript] = useState<TranscriptView>(() => sourceView(call, at))
   const info = describeRoute(call)
   const { giga } = info
@@ -212,19 +276,44 @@ export function Session({ call, contact, crmLink, pager, campaign, at, select, r
   useEffect(() => {
     if (at != null) { setView('talk'); jump(at) }
   }, [at])
-  return <article ref={article} className="panel jr-session" data-view={view} data-playing={playing}>
+  return <article ref={article} className="panel jr-session" data-view={view} data-playing={playing}
+    data-audio-error={!!failure}
+    onErrorCapture={event => {
+      if (event.target instanceof HTMLAudioElement && event.target === player.current) reportAudioError(event.target)
+    }}
+    onLoadedMetadataCapture={event => { if (event.target === player.current) setFailure('') }}>
     <SessionHeader call={call} contact={contact} crmLink={crmLink} pager={pager} select={select} at={at} zone={zone} info={info} />
-    {call.recording && <Recording id={call.id} player={player} position={position} onTime={setPosition} onPlaying={setPlaying} />}
-    <div className="jr-views" role="group" aria-label="Данные звонка">
-      {tabs.map(([key, title]) => key === 'tools' && !call.tools.length && view !== 'tools' ? null :
+    {call.recording && failure && <div className="jr-audio-state">
+      <HeadphoneOff size={16} aria-hidden="true" />
+      <span role="status">{track && track + ' · '}{audioMessage}{httpCode > 0 && <small>HTTP {httpCode}</small>}</span>
+      <button type="button" title="Загрузить общую запись заново" onClick={() => {
+        setFailure('')
+        retryRecording(attempt => attempt + 1)
+      }}><RotateCw size={14} />{track ? 'Общая запись' : 'Повторить'}</button>
+    </div>}
+    <div className="jr-views" role="group" aria-label="Данные звонка" onKeyDown={event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      const controls = Array.from(event.currentTarget.querySelectorAll('button'))
+      const current = controls.indexOf(event.target as HTMLButtonElement)
+      const next = event.key === 'ArrowLeft' ? current - 1 : event.key === 'ArrowRight' ? current + 1 :
+        event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1 : null
+      if (next == null || current < 0) return
+      event.preventDefault()
+      const button = controls[(next + controls.length) % controls.length]
+      button.focus()
+      button.click()
+    }}>
+      {tabs.map(([key, title, Icon]) => key === 'tools' && !call.tools.length && view !== 'tools' ? null :
         <button type="button" key={key} aria-pressed={key === view} onClick={() => changeView(key)}
           title={key === 'talk' && call.recording ? 'Открыть запись и расшифровку' : undefined}>
-          {key === 'talk' && call.recording && <Headphones size={15} />}
+          {!(key === 'summary' && view === 'talk' && origin) && <Icon size={16} aria-hidden="true" />}
           {key === 'summary' && view === 'talk' && origin ? <><Undo2 size={14} />К итогу</> : title}
           {key === 'tools' && !!call.tools.length && <small> {call.tools.length}</small>}
           {key === 'talk' && call.ended && call.transcriptState?.complete === false && <i aria-label="Есть пропуски" />}
         </button>)}
     </div>
+    {call.recording && <Recording key={recordingAttempt} id={call.id} player={player} position={position} onTime={setPosition} onPlaying={setPlaying} />}
+    {view === 'talk' && <TurnNavigator call={call} position={position} jump={jump} />}
     {view === 'talk' && <Conversation call={call} position={position} at={at} playing={playing} pause={() => player.current?.pause()}
       initialView={transcriptView} seek={seek} refresh={refresh} latest={latest} go={go} openTraining={openTraining} />}
     {view === 'summary' && !showResult && <EmptySummary call={call} />}

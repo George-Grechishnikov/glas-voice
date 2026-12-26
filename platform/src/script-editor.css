@@ -1,11 +1,11 @@
 .builder .script-pane { gap:16px }
 .builder .script-pane .block-head { margin-bottom:0 }
-.script-basics { min-width:0; padding:0 16px; background:#efefea; border-radius:13px }
+.script-basics { min-width:0; padding:0 16px; background:var(--quiet); border-radius:13px }
 .script-basics > button { display:flex; align-items:center; justify-content:space-between; text-align:left; padding:13px 0; width:100%; gap:12px }
-.script-basics > button span:first-child { min-width:0; overflow-wrap:anywhere; font-size:15px }
+.script-basics > button .script-purpose { min-width:0; overflow-wrap:anywhere; font-size:15px }
 .script-basics > button b { font-weight:590 }
 .script-basics > button small {
-  color:#585a54;
+  color:var(--muted);
   font-size:14px;
   display:-webkit-box;
   -webkit-line-clamp:2;
@@ -14,20 +14,20 @@
   line-height:1.45;
   overflow:hidden;
 }
-.script-basics > button span:last-child { display:flex; align-items:center; gap:5px; flex:none; color:#245f46; font-size:13px; font-weight:550 }
-.script-basics > button[aria-expanded=true] svg { transform:rotate(180deg) }
+.script-basics > button span:last-child { display:flex; align-items:center; gap:5px; flex:none; color:var(--muted); font-size:13px; font-weight:550 }
+.script-basics > button[aria-expanded=true] span svg { transform:rotate(180deg) }
 #script-info { padding-block:6px 16px; gap:16px }
 #script-info[hidden] { display:none }
 #script-info textarea { min-height:74px; max-height:42vh }
 #full-script textarea { margin-top:10px; min-height:275px; max-height:58vh }
-.builder .script-block-body textarea { font-size:16px; line-height:1.58; min-height:152px }
+.builder .script-block-body textarea { font-size:16px; line-height:1.64; min-height:142px }
 .script-actions { display:flex; align-items:center; gap:3px }
 .script-search { display:grid; grid-template-columns:minmax(0, 1fr) auto repeat(3, 36px); align-items:center }
 .script-search input { min-width:0; height:42px }
 .script-search span { color:var(--muted); font-size:12px; padding-inline:6px; white-space:nowrap }
-.builder :is(.script-actions,.script-search) button { display:grid; place-items:center; color:#47544a; width:36px; height:36px; border-radius:9px }
+.builder :is(.script-actions,.script-search) button { display:grid; place-items:center; color:var(--muted); width:36px; height:36px; border-radius:9px }
 .builder :is(.script-actions,.script-search) button:disabled { opacity:.38 }
-.builder :is(.script-actions,.script-search) button:not(:disabled):is(:hover,[aria-expanded=true]) { color:#20573e; background:#e3eee6 }
+.builder :is(.script-actions,.script-search) button:not(:disabled):is(:hover,[aria-expanded=true]) { color:var(--ink); background:var(--quiet-hover) }
 .builder .script-toolbar small { margin-left:auto; font-variant-numeric:tabular-nums }
 @container draft (max-width:520px) {
   .builder .script-pane { gap:13px }
@@ -40,4 +40,37 @@
   .builder .block-links button { min-height:38px }
   .builder .script-toolbar { gap:4px }
   .script-actions { gap:0 }
+}
+
+.script-signal { width:37px; height:37px; flex:none; fill:none; stroke:var(--signal); stroke-width:3.5; stroke-linecap:round }
+.script-purpose { flex:1 }
+.script-basics > button:is(:hover,:focus-visible) span:last-child { color:var(--ink) }
+.script-basics:has(> button:hover) { background:var(--quiet-hover) }
+.builder .script-block[data-open=true] { box-shadow:var(--key-shadow) }
+.builder .script-block[data-open=true] .draft-index { background:var(--signal-wash); color:var(--signal-ink) }
+.builder .script-block-body textarea:not(:focus,:hover) {
+  box-shadow:none;
+  background:transparent;
+  border-color:transparent;
+}
+.builder .script-block-body textarea {
+  padding:8px;
+  margin-inline:-6px;
+  width:calc(100% + 12px);
+  border-radius:8px;
+  letter-spacing:-.009em;
+}
+.builder .script-block .block-links { padding-top:6px; border-top:1px solid var(--rule) }
+.builder .script-block .block-links button { color:var(--muted) }
+.builder .script-block .block-links button:not(:disabled):hover { color:var(--ink) }
+.builder .script-pane > .end { padding-top:3px }
+@media (prefers-reduced-motion:no-preference) {
+  .script-basics, .builder .script-block { transition:background-color .16s,border-color .16s }
+  .script-basics > button span svg { transition:transform .2s }
+  .script-basics button:is(:hover,:focus-visible) .script-signal { animation:signal-pulse .42s ease-in-out }
+}
+@keyframes signal-pulse { 35% { transform:scaleY(.62) } 70% { transform:scaleY(1.12) } }
+@container draft (max-width:590px) {
+  .script-signal { display:none }
+  .builder .script-pane > .end .btn { min-height:42px }
 }

@@ -1,46 +1,93 @@
-.modal:has(.campaign-wizard){width:min(540px,100%)}
-.campaign-wizard,.campaign-wizard form,.wizard-bases{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
-.wizard-steps{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:13px}
-.wizard-steps b{font-weight:530}
-.wizard-steps b[aria-current]{font-weight:640;color:var(--accent)}
-.wizard-steps i{flex:1;background:var(--rule);height:1px}
-.wizard-bases{gap:8px}
-.wizard-bases>button{display:flex;align-items:center;gap:13px;padding:14px 16px;border-radius:13px;border:1px solid var(--rule);font-size:15px;font-weight:580;line-height:1.38}
-.wizard-bases>button:hover{background:var(--paper)}
-.wizard-bases>button[aria-pressed=true]{border-color:#d45126;background:#fff7f1}
-.wizard-bases>button span{flex:1}
-.wizard-bases>button svg{width:19px;height:19px;color:#72716c}
-.wizard-bases>button[aria-pressed=true] svg{color:var(--accent)}
-.wizard-bases small,.campaign-wizard>small,.wizard-basis-label,.wizard-actions>span{display:block;color:var(--muted);font-size:13px;font-weight:440;margin-top:3px}
-.wizard-basis-label{margin:0;font-weight:600}
-.wizard-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.wizard-actions>span{max-width:215px}
-.campaign-wizard [role=alert]{color:#a02c0c}
-@media(max-width:480px){
- .wizard-bases>button{padding:12px;gap:10px}
- .wizard-actions .btn{padding:9px 14px;font-size:13px}
- .wizard-actions{flex-wrap:wrap}
- .wizard-actions>span{flex:1;min-width:100px}
+.modal:has(.campaign-wizard) { width: min(540px, 100%) }
+.campaign-wizard, .campaign-wizard form, .wizard-bases {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
 }
+.campaign-wizard :is(.wizard-basis-label, .check, .wizard-bases span, [role=alert]) {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.wizard-steps { display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 13px }
+.wizard-steps b { font-weight: 530 }
+.wizard-steps b[aria-current] { font-weight: 640; color: var(--signal-ink) }
+.wizard-steps i { flex: 1; background: var(--rule); height: 2px; border-radius: 2px }
+.wizard-steps i:has(+ [aria-current]) { background: var(--signal-edge) }
 
-.campaign-wizard :is(.wizard-basis-label, .check, .wizard-bases span, [role=alert]) { overflow-wrap:anywhere; min-width:0 }
-.campaign-wizard .wizard-bases > button[aria-pressed=true] { border-color:#84ab95; background:#eef7f1 }
-.campaign-wizard .wizard-bases > button[aria-pressed=true] svg { color:#23654b }
-.campaign-wizard .wizard-stale { display:grid; gap:8px; padding:12px; background:#fff5e9; border-radius:12px; color:#743f22; font-size:14px }
-.campaign-wizard .wizard-stale button { justify-self:start }
-.campaign-wizard textarea { resize:vertical; max-height:36vh }
-.campaign-wizard .wizard-goal{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.4;margin:4px 0 6px}
-.campaign-wizard .wizard-goal+small{font-size:12px;font-weight:510;color:#465049}
-.campaign-wizard .wizard-steps b[aria-current]{color:#185d41}
-.campaign-wizard .wizard-bases>button:focus-visible{outline:2px solid #1f7251;outline-offset:2px}
-.campaign-wizard .wizard-bases>button>svg{flex:none}
-.campaign-wizard select{min-width:0;text-overflow:ellipsis}
-.campaign-wizard .field small[role=alert]{font-size:13px;line-height:1.4}
-@media(max-width:480px){
- .campaign-wizard,.campaign-wizard form{gap:13px}
- .campaign-wizard .wizard-bases>button{font-size:14px}
- .campaign-wizard .wizard-goal{font-size:12px}
- .campaign-wizard .wizard-actions .btn{padding-inline:10px}
- .campaign-wizard .wizard-actions .btn:only-of-type{padding-inline:14px}
- .campaign-wizard .wizard-actions .btn svg{width:14px;height:14px}
+.wizard-bases { gap: 8px }
+.wizard-bases > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 18px;
+  text-align: left;
+  align-items: start;
+  gap: 12px;
+  padding: 15px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.38;
+}
+.wizard-bases > button:hover { background: var(--quiet) }
+.wizard-bases > button:focus-visible { outline: 2px solid var(--signal-ink); outline-offset: 2px }
+.wizard-bases > button svg { width: 18px; height: 18px; color: var(--muted); margin-top: 1px }
+.wizard-bases > button[aria-pressed=true] { border-color: var(--signal-edge); background: var(--signal-wash) }
+.wizard-bases > button[aria-pressed=true] svg { color: var(--signal-ink) }
+.wizard-bases > button svg:last-child { stroke-width: 2.5 }
+.wizard-bases small, .campaign-wizard > small, .wizard-basis-label, .wizard-actions > span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 440;
+  line-height: 1.45;
+  margin-top: 3px;
+}
+.wizard-bases [aria-pressed=true] small { color: color-mix(in srgb, var(--ink) 30%, var(--muted)) }
+.wizard-basis-label { margin: 0; font-weight: 600 }
+.campaign-wizard .wizard-goal {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 4px 0 6px;
+}
+.campaign-wizard .wizard-goal + small {
+  font-size: 12px;
+  font-weight: 540;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.wizard-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+.wizard-actions > span { max-width: 215px; margin: 0 }
+.campaign-wizard [role=alert] { color: var(--red, #a02c0c) }
+.campaign-wizard .wizard-stale {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--amber-soft, #fff5e9);
+  border-radius: 12px;
+  color: var(--amber, #743f22);
+  font-size: 14px;
+}
+.campaign-wizard .wizard-stale button { justify-self: start }
+.campaign-wizard textarea { resize: vertical; max-height: 36vh }
+.campaign-wizard select { min-width: 0; text-overflow: ellipsis }
+.campaign-wizard .field small[role=alert] { font-size: 13px; line-height: 1.4 }
+@media (max-width: 480px) {
+  .campaign-wizard, .campaign-wizard form { gap: 13px }
+  .wizard-bases > button { padding: 12px; gap: 9px; font-size: 14px }
+  .wizard-steps { gap: 9px }
+  .wizard-actions { flex-wrap: wrap }
+  .wizard-actions > span { flex: 1; min-width: 100px }
+  .wizard-actions .btn { padding: 9px 10px; font-size: 13px }
+  .wizard-actions .btn:only-of-type { padding-inline: 14px }
+  .wizard-actions .btn svg { width: 14px; height: 14px }
+}
+@media (max-height: 675px) {
+  .campaign-wizard { gap: 10px }
+  .wizard-bases { gap: 6px }
+  .wizard-bases > button { padding: 9px 10px }
+  .wizard-bases small { margin-top: 2px }
+  .campaign-wizard .wizard-goal { margin: 3px 0 4px; -webkit-line-clamp: 1 }
 }

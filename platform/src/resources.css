@@ -1,42 +1,69 @@
 .res-panel { container: res-panel / inline-size; min-width: 0 }
-.res-panel .res-head,.res-panel .res-actions {flex-wrap:wrap; gap:10px}
-.res-panel .res-head p,.res-panel .res-advanced p,.res-panel .muted {margin:4px 0 0;line-height:1.45;font-size:13px}
-.res-panel input[type=file][hidden] {display:none}
-.res-panel :is(input,textarea,select,.field,.form-grid,.subcard,.res-detail,.stack) {min-width:0;max-width:100%}
-.res-panel input[type=checkbox] {width:16px;height:16px;flex-shrink:0;accent-color:#4c4b4b;margin:0}
-.res-panel .res-toggle {min-width:0;display:flex;align-items:center;text-align:left;background:none;color:inherit;font-size:14px;font-weight:600;gap:8px;flex:1;padding:2px 0;cursor:pointer;border:none}
-.res-panel .res-toggle span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.res-panel .res-toggle svg {color:#4f4f4f;flex-shrink:0}
-.res-panel .res-toggle[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
-.res-panel .res-preview {white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;line-height:1.6;border-radius:10px;font-size:12px;padding:12px;background:#f7f6f5;color:#2b2a2a;margin:14px 0 8px}
-.res-panel .res-find input,.res-panel .res-help input:not([type=checkbox]) {min-width:0;flex:1;width:100%}
-.res-panel .res-find button {flex-shrink:0}
-.res-panel .res-hit {font-size:13px;overflow-wrap:anywhere;border-top:1px solid #e7e6e5;padding:12px 0 0}
-.res-panel .res-hit strong {color:#3f3f3e}
-.res-panel .res-hit p {white-space:pre-wrap;line-height:1.5;margin:6px 0 12px}
-.res-panel .res-state {font-size:12px;color:#696968}
-.res-panel .res-active {color:#464545}
-.res-panel .res-detail {margin-top:16px;padding-top:16px;border-top:1px solid #e5e4e3}
-.res-panel .res-params {font-size:14px;border:1px solid #e4e4e2;border-radius:12px;padding:14px;background:#faf9f7;display:grid;gap:10px}
-.res-panel .res-param {display:grid;gap:8px;border-top:1px solid #e5e4e3;padding-top:10px;min-width:0}
-.res-panel .res-paramrow {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;align-items:end;gap:10px}
-.res-panel .res-check {cursor:pointer;display:flex;align-items:center;gap:7px;line-height:1.4;font-weight:500;font-size:13px}
-.res-panel .res-meta {display:flex;gap:10px 18px;flex-wrap:wrap;padding:6px 0}
-.res-panel .res-actions {justify-content:space-between}
-.res-panel .res-note {font-size:13px;color:#3f3f3f;background:#f3f2f1;border-radius:10px;padding:10px 12px;line-height:1.45}
-.res-panel .res-advanced summary {font-size:13px;font-weight:600;color:#3e3e3d;cursor:pointer;overflow-wrap:anywhere}
-.res-panel .res-advanced summary svg {vertical-align:middle;margin-right:6px}
-.res-panel .res-advanced .form-grid {margin-top:12px}
-.res-panel .res-alert {display:flex;gap:6px;color:#a23a2d;font-size:13px;overflow-wrap:anywhere}
-.res-panel .res-alert svg {flex-shrink:0}
+.res-panel .res-head, .res-panel .res-actions { flex-wrap: wrap; gap: 10px }
+.res-panel .res-head p, .res-panel .res-advanced p, .res-panel .muted { margin: 4px 0 0; line-height: 1.45; font-size: 13px }
+.res-panel input[type=file][hidden] { display: none }
+.res-panel :is(input, textarea, select, .field, .form-grid, .subcard, .res-detail, .stack) { min-width: 0; max-width: 100% }
+.res-panel input[type=checkbox] { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--signal-ink); margin: 0 }
+.res-panel .res-toggle {
+  min-height: 36px;
+  scroll-margin-block: 100px 170px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 8px;
+  flex: 1;
+  padding: 2px 0;
+  cursor: pointer;
+  border: none;
+}
+.res-panel .res-toggle span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.res-panel .res-toggle svg { color: var(--muted); flex-shrink: 0 }
+.res-panel .res-toggle[aria-expanded=true] svg { color: var(--signal-ink) }
+.res-panel .res-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.res-panel .res-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 210px;
+  overflow: auto;
+  line-height: 1.6;
+  border-radius: 10px;
+  font-size: 12px;
+  padding: 12px;
+  background: var(--quiet);
+  color: var(--ink);
+  margin: 14px 0 8px;
+}
+.res-panel .res-find input, .res-panel .res-help input:not([type=checkbox]) { min-width: 0; flex: 1; width: 100% }
+.res-panel .res-find button { flex-shrink: 0 }
+.res-panel .res-hit { font-size: 13px; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding: 12px 0 0 }
+.res-panel .res-hit strong { color: var(--ink) }
+.res-panel .res-hit p { white-space: pre-wrap; line-height: 1.5; margin: 6px 0 12px }
+.res-panel .res-state { font-size: 12px; color: var(--muted) }
+.res-panel .res-detail { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
+.res-panel .res-params { font-size: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--paper); display: grid; gap: 10px }
+.res-panel .res-param { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; min-width: 0 }
+.res-panel .res-paramrow { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; align-items: end; gap: 10px }
+.res-panel .res-check { cursor: pointer; display: flex; align-items: center; gap: 7px; line-height: 1.4; font-weight: 500; font-size: 13px }
+.res-panel .res-actions { justify-content: space-between }
+.res-panel .res-note { overflow-wrap: anywhere; font-size: 13px; color: var(--ink); background: var(--quiet); border-radius: 10px; padding: 10px 12px; line-height: 1.45 }
+.res-panel .res-advanced summary { font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; overflow-wrap: anywhere }
+.res-panel .res-advanced summary svg { vertical-align: middle; margin-right: 6px }
+.res-panel .res-advanced .form-grid { margin-top: 12px }
+.res-panel .res-alert { display: flex; gap: 6px; font-size: 13px; overflow-wrap: anywhere }
+.res-panel .res-alert svg { flex-shrink: 0 }
 @container res-panel (max-width: 520px) {
-  .res-panel .form-grid {grid-template-columns: minmax(0,1fr)}
-  .res-panel .res-help {flex-direction:column;align-items:stretch}
-  .res-panel .res-help input:not([type=checkbox]) {flex:none}
-  .res-panel .res-paramrow {grid-template-columns:minmax(0,1fr) auto}
-  .res-panel .res-paramrow label:first-child {grid-column:1/-1}
-  .res-panel .res-tool .tag {display:none}
-  .res-panel .res-params {padding:10px}
+  .res-panel .form-grid { grid-template-columns: minmax(0, 1fr) }
+  .res-panel .res-help { flex-direction: column; align-items: stretch }
+  .res-panel .res-help input:not([type=checkbox]) { flex: none }
+  .res-panel .res-paramrow { grid-template-columns: minmax(0, 1fr) auto }
+  .res-panel .res-paramrow label:first-child { grid-column: 1/-1 }
+  .res-panel .res-tool .tag { display: none }
+  .res-panel .res-params { padding: 10px }
 }
 
 /* Local filters never change the source order used by the campaign. */
@@ -53,7 +80,9 @@
   overflow-wrap: anywhere;
 }
 .res-panel .res-capacity { font-variant-numeric: tabular-nums }
-.res-capacity progress { flex: 1 1 70px; height: 6px; max-width: 100%; accent-color: var(--draft-accent) }
+.res-capacity progress { flex: 1 1 70px; height: 6px; max-width: 100%; accent-color: var(--signal) }
+.res-capacity progress::-webkit-progress-bar { background: var(--line); border-radius: 3px }
+.res-capacity progress::-webkit-progress-value { background: var(--signal); border-radius: 3px }
 .res-undo { padding: 8px 14px; border-radius: 12px; background: var(--draft-wash) }
 .res-search { padding: 12px 15px; background: var(--surface); border-radius: 12px; border: 1px solid var(--line) }
 .res-search summary {
@@ -63,11 +92,12 @@
   list-style: none;
   min-height: 26px;
   font-weight: 550;
-  color: var(--draft-accent);
+  color: var(--ink);
   cursor: pointer;
 }
 .res-search summary::-webkit-details-marker { display: none }
-.res-search summary svg:last-child { margin-left: auto }
+.res-search summary svg:first-child { color: var(--signal-ink) }
+.res-search summary svg:last-child { margin-left: auto; color: var(--muted) }
 .res-search[open] summary svg:last-child { transform: rotate(180deg) }
 .res-search .res-find { margin: 12px 0 }
 .res-panel .res-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
@@ -79,24 +109,22 @@
 .res-panel .res-file-info { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap }
 .res-panel .res-pager input[type=number] { width: 78px; padding: 5px 8px; font-size: 14px }
 .res-panel .res-pager .row { gap: 6px }
-.res-panel .res-alert, .res-panel .res-invalid { color: #954321 }
-.res-panel .res-active { color: var(--draft-accent); font-weight: 550 }
+.res-panel .res-alert, .res-panel .res-invalid { color: var(--red, #954321) }
+.res-panel .res-active { color: var(--good); font-weight: 580 }
 .res-panel .res-issues {
   padding: 12px 14px;
   border-radius: 12px;
-  color: #743f22;
-  background: #fff5e9;
+  color: var(--amber, #743f22);
+  background: var(--amber-soft, #fff5e9);
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .res-panel .res-issues ul { padding-left: 18px; margin: 4px 0 0 }
-.res-panel input[type=checkbox] { accent-color: var(--draft-accent) }
-.res-panel .res-note { overflow-wrap: anywhere }
 @container res-panel (max-width: 590px) {
   .res-panel .res-capacity progress { order: 3; flex: 1 0 100% }
   .res-panel .res-filters input[type=search] { flex: 1 0 100% }
-  .res-panel .res-filters select { flex: 1 1 110px; padding-inline: 8px; font-size: 14px }
+  .res-panel .res-filters select { flex: 1 1 110px; padding-inline: 8px; font-size: 16px }
   .res-panel .res-doc > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px }
   .res-doc .res-file-info { grid-column: 1; font-size: 12px; margin-left: 25px }
   .res-doc .iconbtn.remove { grid-area: 1 / 2 / 3 / 3 }
@@ -116,7 +144,6 @@
 
 .res-panel .res-head > div { min-width: 0 }
 .res-panel .res-head .btn { flex-shrink: 0 }
-.res-panel .res-toggle { min-height: 36px; scroll-margin-block: 100px 170px }
 .res-panel :is(input, select, textarea) { scroll-margin-block: 90px 174px }
 .res-panel .res-start {
   display: grid;
@@ -139,28 +166,42 @@
   padding: 20px;
   font: inherit;
 }
-.res-panel .res-start button:is(:hover,:focus-visible) { background: var(--draft-wash); border-color: var(--draft-accent) }
-.res-panel .res-start svg { margin-bottom: 12px; color: var(--draft-accent) }
+.res-panel .res-start button:is(:hover,:focus-visible) { border-color: var(--signal-edge) }
+.res-panel .res-start button:is(:hover,:focus-visible) svg { background: var(--signal-wash); color: var(--signal-ink) }
+@media (prefers-reduced-motion: no-preference) {
+  .res-panel .res-start button, .res-panel .res-start svg { transition: border-color .16s, background-color .16s, color .16s }
+}
+.res-panel .res-start svg {
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border-radius: 11px;
+  margin-bottom: 8px;
+  background: var(--quiet);
+  color: var(--ink);
+}
 .res-panel .res-start b { font-size: 16px; font-weight: 600 }
 .res-panel .res-start span { color: var(--muted); line-height: 1.5; font-size: 14px }
-.res-panel .res-start small { margin-top: 12px; color: var(--draft-accent); font-weight: 550; font-size: 12px }
-.res-panel .res-issues.res-incomplete { background: var(--draft-wash); color: var(--draft-accent) }
+.res-panel .res-start small { margin-top: 12px; color: var(--signal-ink); font-weight: 600; font-size: 12px; letter-spacing: .015em }
+.res-panel .res-issues.res-incomplete { background: var(--quiet); color: var(--ink) }
 .res-panel .res-hit button { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere }
 .res-panel .res-presets { flex-wrap: wrap; gap: 6px 18px }
 .res-panel .res-presets button { white-space: normal; text-align: left }
 .res-panel .res-check { min-height: 32px }
-.res-panel .res-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(186px,100%),1fr)); gap: 4px 12px }
+.res-panel .res-meta { display: grid; padding: 6px 0; grid-template-columns: repeat(auto-fit, minmax(min(186px,100%),1fr)); gap: 4px 12px }
 .res-panel .res-check:has(input:disabled) { cursor: default }
 @container res-panel (max-width: 730px) {
-  .res-panel .res-start { grid-template-columns: minmax(0,1fr) }
+  .res-panel .res-start { grid-template-columns: minmax(0, 1fr) }
   .res-panel .res-start button { padding: 16px; grid-template-rows: auto auto auto; grid-template-columns: auto 1fr; gap: 6px 12px }
-  .res-panel .res-start svg { grid-row: 1 / 4; margin: 1px 0 0 }
+  .res-panel .res-start svg { grid-row: 1 / 4; margin: 1px 0 0; width: 32px; height: 32px; padding: 7px }
   .res-panel .res-start small { margin: 0 }
   .res-panel .res-start span { font-size: 13px }
+  .res-panel .res-start b { font-size: 15px }
   .res-panel .res-check { min-height: 40px }
   .res-panel .res-doc .iconbtn.remove { width: 40px; height: 40px }
 }
 @container res-panel (max-width: 390px) {
+  .res-panel .res-start button { padding: 14px; gap: 5px 10px }
   .res-panel .res-tool > .row:first-child { display: grid; grid-template-columns: auto 1fr; row-gap: 0 }
   .res-panel .res-tool .res-toggle { grid-column: 1 / -1 }
   .res-panel .res-tool .tag { display: inline-flex; margin-left: 24px; font-size: 11px }

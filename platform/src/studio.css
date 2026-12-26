@@ -6,24 +6,24 @@
   margin-bottom:14px;
 }
 .studio-head :is(button, .studio-actions, .studio-title) { display:flex; gap:7px; align-items:center; min-width:0 }
-.studio-head button { min-height:39px; color:#55564f; font-size:14px }
-.studio-head button:hover { color:#20563f }
+.studio-head button { min-height:39px; color:var(--muted); font-size:14px }
+.studio-head button:hover { color:var(--ink) }
 .studio-head .studio-back { justify-self:start; max-width:100%; margin-left:-4px; gap:4px }
 .studio-back svg { flex:none }
 .studio-back span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .studio-head .studio-actions { gap:18px; grid-row:1 / 3; grid-column:2 }
 .studio-head .studio-title { gap:12px; grid-column:1 }
 .studio-title h1 { font-size:clamp(28px,3vw,38px); line-height:1.12; letter-spacing:-.052em; font-weight:610; margin:0 }
-.studio-title span { background:#eeede9; padding:4px 9px; color:#595b55; font-size:12px; border-radius:7px; font-weight:520 }
-.studio-head .studio-summary { padding:0 14px; border:1px solid var(--line); border-radius:24px; background:white; font-weight:550; color:var(--ink) }
-.studio-summary:hover { border-color:#99ab9d }
+.studio-title span { background:var(--quiet); padding:4px 9px; color:var(--muted); font-size:12px; border-radius:7px; font-weight:520 }
+.studio-head .studio-summary { padding:0 14px; border:1px solid var(--line); border-radius:10px; box-shadow:var(--key-shadow); background:var(--surface); font-weight:550; color:var(--ink) }
+.studio-head .studio-summary:hover { border-color:var(--muted); background:var(--quiet) }
 .studio-status { overflow-wrap:anywhere }
 .studio-status p { font-size:14px; color:var(--muted); margin-top:4px }
 .studio-map { display:grid; grid-template-columns:minmax(0,1fr); border-block:1px solid var(--line) }
 .studio-map button { display:flex; text-align:left; align-items:center; justify-content:space-between; gap:10px; padding:10px 5px; font-weight:550; font-size:15px; overflow-wrap:anywhere }
 .studio-map button + button { border-top:1px solid var(--line) }
-.studio-map button:hover { background:#f3f5f1 }
-.studio-map svg { color:#73756e; flex:none }
+.studio-map button:hover { background:var(--quiet) }
+.studio-map svg { color:var(--muted); flex:none }
 .studio-map small { display:block; color:var(--muted); font-size:13px; line-height:1.4; font-weight:430; margin-top:3px }
 .studio-map [data-incomplete=true] :is(small, svg) { color:#9c4319 }
 .studio-diff > summary { font-size:15px; cursor:pointer; padding-block:8px; font-weight:550 }
@@ -46,14 +46,15 @@
   margin:0 0 -1px;
   min-height:48px;
   gap:7px;
-  color:#635f59;
+  color:var(--muted);
   font-weight:480;
   font-size:15px;
   letter-spacing:-.025em;
-  border-bottom:2px solid transparent;
+  position:relative;
+  border-bottom:0;
 }
-.editor-page .builder .section-tabs button:is(.on,:hover) { color:#235b44 }
-.editor-page .builder .section-tabs button.on { font-weight:610; border-color:#21694c }
+.editor-page .builder .section-tabs button:is(.on,:hover) { color:var(--ink) }
+.editor-page .builder .section-tabs button.on { font-weight:610 }
 .editor-page .builder .section-tabs button.on:after { content:none }
 .editor-page .builder .section-tabs button small { display:block; font-size:12px; color:inherit; font-variant-numeric:tabular-nums }
 .editor-page .builder .section-tabs button .mobile-title,
@@ -83,6 +84,31 @@
   .studio-back span:last-child { display:inline }
 }
 @media (min-width:1031px) {
-  .editor-page .builder .section-tabs button small { background:#edece8; padding:3px 6px; line-height:1.1; border-radius:6px }
-  .editor-page .builder .section-tabs button.on small { background:#e3eee6 }
+  .editor-page .builder .section-tabs button small { background:var(--quiet); padding:3px 6px; line-height:1.1; border-radius:6px }
+  .editor-page .builder .section-tabs button.on small { background:var(--quiet-hover) }
+}
+
+.studio-actions button:first-child { border-radius:9px; padding-inline:8px }
+.studio-actions button:first-child:hover { background:var(--quiet) }
+.studio-head .studio-actions { gap:8px }
+.editor-page .builder .section-tabs button { transition:color .16s }
+.editor-page .builder .section-tabs button.on svg:first-child { color:var(--signal) }
+@media(min-width:1120px) {
+  .editor-page .builder .section-tabs button > svg:first-child {
+    display:block;
+    width:16px;
+    height:16px;
+    color:var(--muted);
+  }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .editor-page .builder .section-tabs button > svg { transition:color .16s, transform .18s }
+  .editor-page .builder .section-tabs button:not(.on):hover > svg:first-child {
+    color:var(--ink);
+    transform:translateY(-1px);
+  }
+  .editor-page .builder .pane { animation:studio-in .18s ease-out }
+}
+@keyframes studio-in {
+  from { opacity:.65; transform:translateY(3px) }
 }

@@ -162,7 +162,10 @@ export function ScriptEditor({ config: c, change, next, ...session }: Session & 
     <div className="block-head"><h2>Сценарий разговора</h2></div>
     <section className="script-basics">
       <button type="button" aria-expanded={expanded} aria-controls="script-info" onClick={() => expand(!expanded)}>
-        <span><b>{expanded ? 'Название, роль и цель' : c.manager.trim() || 'Укажите роль менеджера'}</b>
+        <svg className="script-signal" viewBox="0 0 44 44" aria-hidden="true">
+          <path d="M6 20v4 M12 14v16 M18 6v32 M24 12v20 M30 17v10 M36 20v4" />
+        </svg>
+        <span className="script-purpose"><b>{expanded ? 'Название, роль и цель' : c.manager.trim() || 'Укажите роль менеджера'}</b>
           {!expanded && <small>{!c.name.trim() ? 'Укажите название кампании' : c.goal.trim() || 'Укажите цель звонка'}</small>}
         </span>
         <span>{expanded ? 'Свернуть' : missing ? 'Заполнить' : 'Изменить'}<ChevronDown size={16}/></span>
@@ -182,6 +185,6 @@ export function ScriptEditor({ config: c, change, next, ...session }: Session & 
     {standard && <div className="script-compatibility"><FileText size={16} />
       <p>Чтобы сохранить проверку адресата и подбор примеров стандартного сценария «Агроцентр», оставьте исходный текст и назначения основных полей.</p></div>}
     <Instructions {...session} value={c.instructions} change={instructions => change({ instructions })} />
-    <div className="end"><button className="btn small" onClick={next}>Настроить поля <ArrowRight size={15} /></button></div>
+    <div className="end"><button className="btn small primary" onClick={next}>Настроить поля <ArrowRight size={15} /></button></div>
   </div>
 }

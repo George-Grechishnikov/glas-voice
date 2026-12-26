@@ -1,28 +1,39 @@
-.crm-blocks-editor{display:grid;gap:9px;min-width:0;grid-template-columns:minmax(0,1fr);padding-block:12px;border-block:1px solid var(--rule)}
-.crm-blocks-editor p,.crm-block-choices small,.crm-block-heading>span{font-size:13px;color:var(--muted)}
-.crm-block-heading,.crm-block-heading b,.crm-block-chips,.crm-block-chips button,.crm-block-choices label{display:flex;align-items:center;gap:8px}
-.crm-block-heading{justify-content:space-between;flex-wrap:wrap}
-.crm-block-heading b{font-weight:600;font-size:14px}
-.crm-block-heading button:only-child{margin-left:auto}
-.crm-block-chips{flex-wrap:wrap;gap:6px}
-.crm-block-chips button{border-radius:9px;background:white;min-height:35px;max-width:100%;border:1px solid var(--rule);font-size:13px;font-weight:530;padding:6px 12px;overflow-wrap:anywhere}
-.crm-block-chips .blocks-edit{border:0;background:none;color:#525852}
-.crm-block-chips button:hover,.crm-block-chips button[aria-pressed=true]{color:#15583d;background:#edf6f1;border-color:#bfd9cb}
-.crm-block-choices{max-height:36dvh;overflow:auto;overscroll-behavior:contain}
-.crm-block-choices label{cursor:pointer;min-height:41px;padding:6px;border-bottom:1px solid var(--rule)}
-.crm-block-choices label:hover{background:var(--paper)}
-.crm-block-choices small{margin-left:auto;white-space:nowrap}
-.crm-block-choices input[type=checkbox]{margin:0;accent-color:#196544}
-.crm-block-choices label span{min-width:0;overflow-wrap:anywhere}
-@media(max-width:640px){.crm-block-chips button{min-height:39px}.crm-block-heading .btn{font-size:13px;padding:9px 12px}}
-.crm-block-order{display:grid;gap:3px;padding:0;margin:0;list-style:none}
-.crm-block-order li{display:flex;align-items:center;background:#f1f5f2;color:#214d3b;min-width:0;padding:2px 4px 2px 12px;border-radius:9px}
-.crm-block-order span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:530}
-.crm-block-order button{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:7px}
-.crm-block-order button:hover:not(:disabled){background:white}
-.crm-block-order button:disabled{opacity:.3}
-.crm-block-order button:focus-visible{outline:2px solid currentColor}
-@media(max-width:640px){.crm-block-order button{width:39px;height:39px}.crm-block-choices label{min-height:45px}}
+.crm-blocks-editor { display: grid; gap: 9px; min-width: 0; grid-template-columns: minmax(0, 1fr); padding-block: 12px; border-block: 1px solid var(--rule) }
+.crm-blocks-editor p, .crm-block-choices small, .crm-block-heading > span { font-size: 13px; color: var(--muted) }
+.crm-block-heading, .crm-block-heading b, .crm-block-chips, .crm-block-chips button, .crm-block-choices label { display: flex; align-items: center; gap: 8px }
+.crm-block-heading { justify-content: space-between; flex-wrap: wrap }
+.crm-block-heading b { font-weight: 600; font-size: 14px }
+.crm-block-heading button:only-child { margin-left: auto }
+.crm-block-chips { flex-wrap: wrap; gap: 6px }
+.crm-block-chips button {
+  border-radius: 9px;
+  background: var(--surface);
+  min-height: 35px;
+  max-width: 100%;
+  border: 1px solid var(--rule);
+  font-size: 13px;
+  font-weight: 530;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.crm-block-chips .blocks-edit { border: 0; background: none; color: var(--muted) }
+.crm-block-chips button:hover { color: var(--ink); background: var(--quiet); border-color: var(--line) }
+.crm-block-chips button[aria-pressed=true] { color: var(--signal-ink); background: var(--signal-wash); border-color: var(--signal-edge) }
+.crm-block-chips svg { flex: none }
+.crm-block-choices { display: grid; align-content: start; gap: 2px; grid-template-columns: minmax(0, 1fr) }
+.crm-block-choices label { cursor: pointer; min-height: 43px; padding: 7px 10px; border-radius: 9px }
+.crm-block-choices label:not(:has(:disabled,:checked)):hover { background: var(--quiet) }
+.crm-block-choices small { margin-left: auto; white-space: nowrap }
+.crm-block-choices input[type=checkbox] { margin: 0; flex: none; width: 16px; height: 16px; accent-color: var(--signal-ink) }
+.crm-block-choices label span { min-width: 0; overflow-wrap: anywhere }
+
+.crm-block-order { display: grid; gap: 3px; padding: 0; margin: 0; list-style: none }
+.crm-block-order li { display: flex; align-items: center; background: var(--quiet); color: var(--ink); min-width: 0; padding: 2px 4px 2px 12px; border-radius: 9px }
+.crm-block-order span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 530 }
+.crm-block-order button { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 7px }
+.crm-block-order button:hover:not(:disabled) { background: var(--surface) }
+.crm-block-order button:disabled { opacity: .3 }
+.crm-block-order button:focus-visible { outline: 2px solid currentColor }
 
 /* Selection and reordering share a viewport. Adding a column should never
    move the next checkbox from under the user's finger. */
@@ -31,7 +42,7 @@
   grid-template-columns: 1fr 1fr;
   gap: 4px;
   padding: 4px;
-  background: var(--soft);
+  background: var(--quiet);
   border-radius: 12px;
 }
 .crm-block-mode button {
@@ -42,8 +53,10 @@
   font-size: 14px;
   font-weight: 540;
 }
-.crm-block-mode button[aria-pressed=true] { background: white; color: #18583f; box-shadow: 0 1px 3px #161a1810 }
-.crm-block-mode span { margin-left: 4px; white-space: nowrap; font-size: 13px }
+.crm-block-mode button:not([aria-pressed=true]):hover { color: var(--ink) }
+.crm-block-mode button[aria-pressed=true] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px #161a1810 }
+.crm-block-mode button[aria-pressed=true] span { color: var(--signal-ink) }
+.crm-block-mode span { margin-left: 4px; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums }
 .crm-block-picker {
   height: clamp(138px, calc(100dvh - 419px), 328px);
   display: flex;
@@ -59,12 +72,20 @@
   overscroll-behavior: contain;
   align-content: start;
 }
-.crm-block-choices label:has(:checked) { background: #f1f6f3; color: #18583f }
+.crm-block-choices label:has(:checked) { background: var(--signal-wash); color: var(--ink) }
+.crm-block-choices label:has(:checked) small { color: color-mix(in srgb, var(--ink) 28%, var(--muted)) }
+.crm-block-choices label:has(:checked) span { font-weight: 540 }
 .crm-block-choices label:has(:disabled) { color: var(--muted); cursor: default }
-.crm-block-choices label:focus-within { outline: 2px solid #287958; outline-offset: -2px }
-.crm-block-choices label span b { font-weight: 590; font-variant-numeric: tabular-nums }
+.crm-block-choices label:has(:focus-visible) { outline: 2px solid var(--signal-ink); outline-offset: -2px }
+.crm-block-choices label span b { color: var(--signal-ink); font-weight: 610; font-variant-numeric: tabular-nums }
 .crm-block-status { min-height: 2.8em; font-size: 13px; color: var(--muted); overflow-wrap: anywhere }
 .crm-block-order li:only-child { min-height: 44px }
+@media (max-width: 640px) {
+  .crm-block-chips button { min-height: 42px }
+  .crm-block-heading .btn { font-size: 13px; padding: 9px 12px }
+  .crm-block-order button { width: 42px; height: 42px }
+  .crm-block-choices label { min-height: 45px }
+}
 @media (max-width: 420px) {
   .crm-block-mode button { min-height: 42px; font-size: 13px }
   .crm-block-picker > input[type=search] { font-size: 16px }

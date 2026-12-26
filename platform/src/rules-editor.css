@@ -23,7 +23,7 @@
   grid-area: note;
   font-weight: 400;
   font-size: 14px;
-  color: #565e58;
+  color: var(--muted);
   min-height: 32px;
 }
 .builder .rules-editor .stage-core textarea:is(:hover,:placeholder-shown) { border-color: var(--line); background: var(--surface) }
@@ -38,10 +38,14 @@
   overflow-wrap: anywhere;
 }
 .builder .rules-editor .related-rules .draft-link {
-  padding: 4px 9px;
-  background: var(--draft-wash);
+  padding: 5px 10px;
+  min-height: 34px;
+  color: var(--ink);
+  background: var(--quiet);
   border-radius: 8px;
 }
+.builder .rules-editor .related-rules .draft-link svg { color: var(--signal-ink) }
+.builder .rules-editor .related-rules .draft-link:hover { background: var(--quiet-hover) }
 .builder .rules-editor .draft-link svg { flex: none }
 .builder .rules-editor .rule-editor, .builder .rules-editor .remove-stage { grid-template-columns: minmax(0,1fr) }
 .builder .rules-editor .remove-stage select { max-width: 100%; min-width: 0; text-overflow: ellipsis }
@@ -51,19 +55,20 @@
   flex-wrap: wrap;
   gap: 3px 10px;
   padding: 8px 12px;
-  background: var(--draft-wash);
+  background: var(--quiet);
   border-radius: 10px;
-  color: #334d40;
+  color: var(--ink);
   font-size: 14px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .builder .rules-editor .rule-route .draft-link { font-size: inherit; font-weight: 630 }
-.builder .rules-editor .rule-outcome { margin-inline-start: auto; font-size: 13px }
+.builder .rules-editor .rule-route > svg { color: var(--signal-ink) }
+.builder .rules-editor .rule-outcome { margin-inline-start: auto; font-size: 13px; color: var(--muted) }
 .builder .rules-editor .rule-overlap {
-  border-left: 3px solid #d19b52;
-  background: #fff8eb;
-  color: #705322;
+  border-left: 3px solid var(--amber, #d19b52);
+  background: var(--amber-soft, #fff8eb);
+  color: var(--amber, #705322);
   padding: 10px 14px 6px;
   border-radius: 0 8px 8px 0;
 }
@@ -75,7 +80,8 @@
     grid-template-areas: 'num title title' 'note note note' 'add add tools';
     gap: 3px 5px;
   }
-  .builder .rules-editor .stage-core textarea.stage-description { font-size: 16px }
+  .builder .rules-editor .stage-core textarea.stage-description { font-size: 16px; line-height: 1.45 }
+  .builder .rules-editor .related-rules .draft-link { min-height: 40px }
   .builder .rules-editor .stage-add-rule { justify-self: start; min-height: 40px }
   .builder .rules-editor .stage-edit .related-rules { padding-left: 0 }
   .builder .rules-editor .stage-core .editor-controls .iconbtn { width: 37px; height: 40px }

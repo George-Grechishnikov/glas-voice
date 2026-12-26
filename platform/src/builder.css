@@ -1,5 +1,5 @@
 /* Scope layout to the campaign editor. Width depends on the app sidebar. */
-.builder .editor { container: draft / inline-size; --draft-accent: #23654b; --draft-wash: #edf5f0 }
+.builder .editor { container: draft / inline-size; --draft-accent: var(--ink); --draft-wash: var(--quiet) }
 .builder .pane :is(.field-edit, .stage-edit, .script-block, .rule-editor, .list-options > div) {
   scroll-margin-block: 96px;
   min-width: 0;
@@ -8,9 +8,9 @@
 .builder .editor-note { color: var(--muted) }
 .builder .editor-issue, .builder .draft-link.invalid, .builder .field-warning { color: #9b412e }
 .builder .editor-controls { display: flex; align-items: center; flex: none }
-.builder .editor-controls .iconbtn { width: 32px; height: 34px; color: #626862 }
+.builder .editor-controls .iconbtn { width: 32px; height: 34px; color: var(--muted) }
 .builder .editor-controls button:disabled { opacity: .32 }
-.builder .editor-controls button:not(:disabled):hover { background: #eef2ee; color: var(--draft-accent) }
+.builder .editor-controls button:not(:disabled):hover { background: var(--quiet-hover); color: var(--draft-accent) }
 .builder .editor-controls .remove:not(:disabled):hover { background: #fff3ec; color: #973c2f }
 .builder .draft-index {
   display: inline-grid;
@@ -37,14 +37,12 @@
 }
 .builder :is(.block-links button, .draft-link):not(:disabled):hover { text-decoration: underline; text-underline-offset: 3px }
 .builder .block-links { justify-content: space-between }
-.builder .section-tabs button.on { border-bottom-color: var(--draft-accent, #23654b) }
-.builder .tabs .active { color: #20563f }
 .builder :is(.script-block, .rule-editor) {
   border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--surface);
 }
-.builder :is(.script-block[data-open=true], .rule-editor:focus-within) { border-color: #aec6b9 }
+.builder :is(.script-block, .rule-editor):focus-within { border-color:var(--signal-edge) }
 .builder .script-compatibility {
   display: flex;
   gap: 9px;
@@ -99,7 +97,7 @@
 .builder .stage-core { grid-template-columns: auto minmax(0, 1fr) auto }
 .builder .field-core .check { font-size: 13px; gap: 6px }
 .builder :is(.field-core textarea, .stage-core textarea) { font-weight: 535 }
-.builder .stage-edit > textarea { color: #525853; background: transparent; border-color: transparent; box-shadow: none; font-size: 14px; padding: 6px 10px; min-height: 35px }
+.builder .stage-edit > textarea { color: var(--muted); background: transparent; border-color: transparent; box-shadow: none; font-size: 14px; padding: 6px 10px; min-height: 35px }
 .builder .stage-edit > textarea:is(:hover,:focus) { border-color: var(--line); background: var(--surface) }
 .builder .stage-edit .related-rules { padding-left: 10px }
 .builder .related-rules:empty { display: none }
@@ -157,7 +155,7 @@
   scroll-margin-bottom: calc(var(--bottom, 0px) + 90px);
 }
 .builder :is(button, summary):focus-visible {
-  outline: 2px solid #287958;
+  outline: 2px solid var(--signal-ink);
   outline-offset: 2px;
 }
 .builder .section-tabs button:focus-visible { outline-offset: -3px }

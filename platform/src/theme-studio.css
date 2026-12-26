@@ -1,134 +1,41 @@
-/* The Studio uses green for selections and links. Amber indicates work still
-   needed before publication. Reserve red for invalid and destructive states. */
 :root[data-theme="dark"] {
-  --studio-edge: color-mix(in srgb, var(--green) 46%, var(--line));
-  --studio-wash: color-mix(in srgb, var(--green-soft) 58%, var(--surface));
-
-  .studio-head button, .studio-map svg { color: var(--muted) }
-  .studio-title span { background: var(--soft); color: var(--muted) }
-  .studio-head .studio-summary {
-    background: var(--raised);
-    border-color: var(--line);
-    color: var(--ink);
-  }
-  .studio-head button:hover, .studio-map button:hover svg { color: var(--green) }
-  .studio-head .studio-summary:hover { border-color: var(--studio-edge); background: var(--studio-wash) }
-  .studio-head .studio-summary .lucide-circle-alert { stroke: var(--amber) }
+  .studio-head .studio-summary .lucide-circle-alert { stroke:var(--amber) }
   .studio-map [data-incomplete=true] :is(small, svg) { color: var(--amber) }
   .studio-map button:hover { background: var(--soft) }
   .studio-map button:hover span { color: var(--ink) }
   .studio-map [data-incomplete=true]:hover svg { color: var(--amber) }
-  .studio-diff > summary:hover { color: var(--green) }
-
-  .editor-page .builder .section-tabs {
-    background: var(--paper);
-    button { color: var(--muted) }
-    button:hover { color: var(--ink) }
-    button.on { color: var(--green); border-color: var(--green) }
-    button small { background: var(--soft) }
-    button.on small { color: var(--green); background: var(--green-soft) }
-    button:is(:hover, .on) > svg:first-child { color: inherit }
-  }
 
   .builder {
-    .editor { --draft-accent: var(--green); --draft-wash: var(--green-soft) }
-    :is(button, summary):focus-visible { outline-color: var(--green) }
-    .tabs button.active { color: var(--green); background: var(--green-soft); box-shadow: none }
-    .editor-controls .iconbtn, :is(.script-actions, .script-search) button { color: var(--muted) }
-    .editor-controls button:not(:disabled):hover,
-    :is(.script-actions, .script-search) button:not(:disabled):is(:hover, [aria-expanded=true]) {
-      color: var(--green);
-      background: var(--green-soft);
-    }
     .editor-controls .remove:not(:disabled):hover { background: var(--red-soft); color: var(--red) }
     .editor-issue, .draft-link.invalid, .field-warning, .field-summary-error { color: var(--red) }
     .draft-invalid-dot { background: var(--red) }
     .pane .rule-editor[data-invalid=true],
     .pane .field-edit[data-invalid=true] .field-label { border-color: var(--red) }
-    .check input { accent-color: var(--green) }
-    .script-basics {
-      background: var(--raised);
-      box-shadow: inset 0 0 0 1px var(--rule);
-      > button small { color: var(--muted) }
-      > button span:last-child { color: var(--green) }
-    }
-    .script-block[data-open=true], .rule-editor:focus-within { border-color: var(--studio-edge) }
-    .script-block[data-open=true] .script-block-title > button svg { color: var(--green) }
-    .script-block-body textarea { background: var(--paper) }
-    .field-settings .field-options, .list-options { background: var(--surface) }
-    .field-settings details[open] summary { color: var(--green) }
-    .field-settings details[open] .field-binding { color: var(--muted) }
+    .list-options { background:var(--surface) }
   }
 
   .builder .rules-editor {
     .stage-core textarea { background: transparent; border-color: transparent }
     .stage-core textarea.stage-description { color: var(--muted) }
     .stage-core textarea:is(:hover, :placeholder-shown) { border-color: var(--line); background: var(--surface) }
-    .stage-core textarea:focus { border-color: var(--green); background: var(--surface); color: var(--ink) }
-    .rule-route { color: var(--ink); background: var(--green-soft) }
-    .rule-outcome { color: var(--green) }
-    .rule-overlap { background: var(--amber-soft); border-color: var(--amber); color: var(--amber) }
-    .rule-overlap .draft-link { color: var(--ink) }
+    .stage-core textarea:focus { border-color: var(--signal-ink); background: var(--surface); color: var(--ink) }
     .remove-stage { background: var(--red-soft); color: var(--ink) }
   }
 
-  /* The field picker can be opened outside the editor, in a portal. */
-  .crm-block-chips button { background: var(--surface); border-color: var(--line) }
-  .crm-block-chips .blocks-edit { background: transparent; color: var(--muted) }
-  .crm-block-chips button:is(:hover, [aria-pressed=true]),
-  .crm-block-mode button[aria-pressed=true],
-  .crm-block-choices label:has(:checked),
-  .crm-block-order li {
-    background: var(--green-soft);
-    color: var(--green);
-    border-color: var(--studio-edge);
-    box-shadow: none;
-  }
-  .crm-block-choices input[type=checkbox] { accent-color: var(--green) }
-  .crm-block-choices label:focus-within { outline-color: var(--green) }
-  .crm-block-choices label:has(:disabled) { color: var(--muted) }
-  .crm-block-order button:hover:not(:disabled) { background: var(--hover) }
-
-  .schema-preview[open], .schema-preview-result section { border-color: var(--line) }
-  .schema-preview p[role=alert] { color: var(--red) }
-  .schema-preview-result { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line) }
-  .schema-preview-result details[open] > summary { color: var(--green) }
-
   .res-panel {
     .drop-doc { background: var(--surface); border-color: var(--line); color: var(--muted) }
-    .drop-doc b, .res-hit strong, .res-advanced summary { color: var(--ink) }
-    .drop-doc:is(:hover, .over) { background: var(--studio-wash); border-color: var(--green) }
+    .drop-doc b { color: var(--ink) }
+    .drop-doc:is(:hover, .over) { background: var(--signal-wash); border-color: var(--signal-ink) }
     .paper-icon {
       color: var(--orange);
       background: var(--raised);
       box-shadow: inset 0 0 0 1px #505966, 0 4px 12px #0005;
     }
     .paper-icon::before { background: var(--soft); box-shadow: inset 0 0 0 1px var(--line) }
-    .drop-doc:is(:hover, .over) :is(svg, .paper-icon) { color: var(--green) }
-    .tag { background: var(--soft); color: var(--ink) }
-    .res-capacity progress { color: var(--green); accent-color: var(--green) }
-    .res-capacity progress::-webkit-progress-bar { background: var(--line); border-radius: 3px }
-    .res-capacity progress::-webkit-progress-value { background: var(--green); border-radius: 3px }
-    .res-toggle svg, .res-state { color: var(--muted) }
-    .res-toggle[aria-expanded=true] svg, .res-active, .res-undo { color: var(--green) }
-    .res-hit, .res-detail, .res-param, .res-params { border-color: var(--line) }
-    .res-preview { background: var(--surface); color: var(--ink) }
-    .res-params { background: var(--paper) }
-    .res-note { color: var(--muted); background: var(--soft) }
-    .res-alert, .res-invalid { color: var(--red) }
+    .drop-doc:is(:hover, .over) :is(svg, .paper-icon) { color: var(--signal-ink) }
   }
 
-  /* Creation, publishing and reconciling two edits to the same campaign. */
-  .campaign-wizard {
-    .wizard-steps b[aria-current], .wizard-bases > button[aria-pressed=true] svg { color: var(--green) }
-    .wizard-bases > button { background: var(--raised); border-color: var(--line) }
-    .wizard-bases > button:hover { background: var(--hover) }
-    .wizard-bases > button:focus-visible { outline-color: var(--green) }
-    .wizard-bases > button[aria-pressed=true] { border-color: var(--studio-edge); background: var(--green-soft) }
-    .wizard-bases > button svg, .wizard-goal + small { color: var(--muted) }
-    [role=alert] { color: var(--red) }
-  }
-  .campaign-wizard .wizard-stale, .revision-warning, .publish-checks, .res-panel .res-issues {
+  .revision-warning, .publish-checks {
     color: var(--amber);
     background: var(--amber-soft);
   }
@@ -136,11 +43,7 @@
   .publish-checks button { color: var(--ink) }
   .publish-checks small { color: var(--amber) }
   .publish-checks button:hover { background: color-mix(in srgb, var(--amber) 9%, transparent) }
-  .draft-diff section { background: var(--paper) }
-  .draft-choices label:hover { background: var(--hover) }
-  .draft-choices label:has(:checked) { background: var(--green-soft); border-color: var(--studio-edge) }
-  .draft-choices input[type=radio] { accent-color: var(--green) }
-  .changes summary { color: var(--green) }
+  .changes summary { color: var(--ink) }
   .changes p { background: var(--soft) }
   .changes .change-before { color: var(--muted) }
 

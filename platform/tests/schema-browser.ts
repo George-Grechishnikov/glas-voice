@@ -109,6 +109,34 @@ export async function exerciseSchemaPreview(port: number, call: Call, campaign: 
       assert.ok((await reading.locator('summary').innerText()).includes(String(value.value)))
       await reading.locator('summary').click()
       assert.ok((await reading.locator('p').innerText()).includes(value.quote))
+      const slider = output.getByRole('slider', { name: 'Реплика разговора' })
+      const linked = call.transcript.findIndex(line => line.ms === value.ms)
+      if (linked >= 0) {
+        await page.waitForFunction((n: number) => document.querySelector<HTMLInputElement>(
+          '.transcript-strip input')?.valueAsNumber === n, linked)
+      }
+      if (call.transcript.length > 1) {
+        const bars = output.locator('.strip-track i')
+        const length = call.transcript.length
+        if (await bars.count() === length) {
+          await slider.evaluate((el: HTMLElement) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+          // The thumb must match the turn width, especially on small screens.
+          for (const turn of [0, Math.floor(length / 2), length - 1]) {
+            const box = await bars.nth(turn).boundingBox()
+            assert.ok(box)
+            await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+            assert.equal(await slider.inputValue(), String(turn))
+          }
+        }
+        await slider.press('End')
+        assert.equal(await slider.inputValue(), String(call.transcript.length - 1))
+        const previous = output.getByRole('button', { name: 'Предыдущая реплика' })
+        await previous.click()
+        assert.equal(await slider.inputValue(), String(call.transcript.length - 2))
+        await slider.press('Home')
+        assert.ok(await previous.isDisabled())
+        assert.ok((await output.locator('.strip-caption').textContent()).includes(call.transcript[0].text))
+      }
       assert.ok(await output.evaluate((node: HTMLElement) => {
         const rect = node.getBoundingClientRect()
         return rect.left >= -1 && rect.right <= innerWidth + 1 &&

@@ -1,4 +1,5 @@
-import { hasProvisionalFacts, type Call, type Campaign, type Contact } from './shared.ts'
+import { fieldRole } from './field-roles.ts'
+import { hasProvisionalFacts, provisionalFact, type Call, type Campaign, type Contact } from './shared.ts'
 import { belongsToContact, manualStage, nextStep, permitted, workingAt } from './contact-state.ts'
 export { blockedNumbers } from './contact-state.ts'
 
@@ -6,11 +7,11 @@ export { blockedNumbers } from './contact-state.ts'
 // integration feed. The plan is observational. No entry authorizes a call.
 const reasons = {
   overdue: 'Время перезвона прошло. Выберите новое время',
-  schedule: 'Проверьте дату и условия перезвона',
+  schedule: 'План приостановлен. Уточните условия перезвона',
   time: 'Уточните время перезвона',
-  conflict: 'Сверьте спорные значения по записи',
-  review: 'Проверьте данные разговора',
-  error: 'Проверьте результат последней попытки',
+  conflict: 'Разбор сохранён. Часть значений осталась в черновике',
+  review: 'Разбор сохранён. Часть данных осталась неясной',
+  error: 'Последняя попытка завершилась ошибкой',
   stage: 'Выберите этап для карточки',
   analysis: 'Идёт обработка разговора',
   live: 'Разговор ещё не завершён',
@@ -76,23 +77,50 @@ function decide(c: Campaign, p: Contact, call: Call | undefined, banned: boolean
       return item('schedule', 'manager', scheduled <= now + 15 * 60_000 ? 1 : 3, due)
   }
 
-  if (call?.analysis?.status === 'failed' || (call?.ended && call.status === 'answered' && !call.result && !r))
-    return item('error', 'manager', 2, due)
-  if (r && hasProvisionalFacts(r)) return item('conflict', 'manager', 2, due)
+  if (call?.analysis?.status === 'failed')
+    return { ...item('error', 'manager', 2, due), reason: 'Не удалось завершить разбор разговора' }
+  if ((call?.ended && call.status === 'answered' && !call.result) || (!r && p.status === 'answered'))
+    return { ...item('error', 'manager', 2, due), reason: 'Разговор завершён без результата разбора' }
+  // A scheduling problem must survive an incomplete extraction. Conversely,
+  // a valid retry or callback never becomes a manual review of CRM fields.
+  if (!due && (action === 'schedule_date' || action === 'callback_evening' || action === 'retry' ||
+      p.callbackJob || p.retryJob)) return item('time', 'manager', 3)
+  const fields = call?.schema?.fields ?? c.config.fields
+  if (!due && !manual && call?.status === 'answered' && r && (r.callbackAt ||
+      r.evidence?.callback?.quote || fields.some(f => fieldRole(f) === 'callback_words' &&
+        r.fields[f.id]?.value && !provisionalFact(r.fields[f.id]))))
+    return item('time', 'manager', 3)
   if (manualStage(p)?.id === null) return item('stage', 'manager', 3, due)
-  if (action === 'manager_review' || r?.action === 'manager_review') {
-    const failed = ['busy', 'no_answer', 'failed', 'rejected'].includes(p.status)
-    return item(failed ? 'error' : 'review', 'manager', 3, due)
-  }
-  // Pausing automatic processing must not hide review work.
+  if (!due && (p.status === 'failed' || p.status === 'rejected')) return item('error', 'manager', 2)
+  if (!due && !manual && (p.status === 'busy' || p.status === 'no_answer') && action === 'manager_review')
+    return { ...item('time', 'manager', 3), reason: 'Нет ответа. Решите, нужен ли повторный звонок' }
+
+  // manager_review also describes missing commercial facts. Only an
+  // explicit request for a quote, or a rule deliberately routing a case
+  // to the manager, requires a business decision.
+  const request = fields.find(f => fieldRole(f) === 'buyer_quote_request')
+  if (request && r?.items.some(it => {
+    const fact = it.fields[request.id]
+    return typeof fact?.value === 'string' && fact.value.trim() && !provisionalFact(fact)
+  })) return { ...item('review', 'manager', 3, due), reason: 'Продавец просит назвать нашу цену. Подготовьте предложение' }
+  if (r?.action === 'manager_review' && call?.version === c.version && c.config.rules.some(rule =>
+    rule.action === 'manager_review' && !(rule.id === 'check_price' && rule.field === 'price' && rule.op === 'empty') &&
+    r.reason === 'Правило ' + rule.id))
+    return { ...item('review', 'manager', 3, due), reason: 'По правилу кампании нужно решение менеджера' }
+
   if (due && c.paused) return item('paused', 'pending', 7, due)
   if (due) return item('planned', 'system', 6, due)
-  if (action === 'schedule_date' || action === 'callback_evening' || action === 'retry' || p.callbackJob || p.retryJob)
-    return item('time', 'manager', 3)
   if (p.status === 'queued') return item('waiting', 'pending', 8)
-  if (r?.acceptance?.card) return item('accepted', 'closed', 9)
-  if (!r && p.status === 'answered') return item('error', 'manager', 2)
-  return item('done', 'closed', 9)
+  if (!r) return item('done', 'closed', 9)
+  if (hasProvisionalFacts(r)) return item('conflict', 'closed', 9)
+  if (r.acceptance?.card) return item('accepted', 'closed', 9)
+  const populated = [r, ...r.items].some(row => Object.values(row.fields).some(f =>
+    f.value != null && (typeof f.value !== 'string' || f.value.trim())))
+  if (!populated) return { ...item('review', 'closed', 9), reason: 'Разбор завершён. Значений для полей CRM нет' }
+  if (r.action === 'manager_review' && r.items.some(it => r.acceptance?.terms.includes(it.itemId)))
+    return { ...item('review', 'closed', 9), reason: 'Есть принятые условия по позициям. Остальные данные неполные' }
+  if (r.action === 'manager_review') return item('review', 'closed', 9)
+  return { ...item('done', 'closed', 9), reason: 'Результат разговора сохранён в CRM' }
 }
 
 // One current decision per contact. A subsequent snapshot can reveal the
@@ -129,7 +157,7 @@ export function workPlan(campaign: Campaign, contacts: Contact[], calls: Call[],
     const item = decide(campaign, contact, attempt, false, now)
     // A technical attempt can preserve the previous conversation in CRM.
     // Only point to a transcript when its result is the one under review.
-    if ((item.kind === 'review' || item.kind === 'conflict') && contact.result && contact.result !== attempt?.result) {
+    if (['review', 'conflict', 'accepted', 'done'].includes(item.kind) && contact.result && contact.result !== attempt?.result) {
       const signature = JSON.stringify(contact.result)
       const source = own.filter(a => JSON.stringify(a.result) === signature).sort((a, b) => b.started.localeCompare(a.started))[0]
       item.callId = source?.id

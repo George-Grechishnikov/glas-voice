@@ -24,7 +24,7 @@ export function stageId(p?:Contact,r=p?.result){
 
 export const actionText:Record<Action,string> = {
   complete:'Завершено', retry:'Повторить', callback_evening:'Перезвонить вечером',
-  schedule_date:'Звонок по дате', manager_review:'На проверку'
+  schedule_date:'Звонок по дате', manager_review:'Есть вопросы'
 }
 export function nextStep(contact?:Contact,result=contact?.result):Action|undefined {
   if(result && result.refusal!=='active') return 'manager_review'

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { cardsFor, contactForCall } from '../src/activity.ts'
 import { blockedNumbers, workPlan } from '../work-plan.ts'
-import type { Contact, State } from '../shared.ts'
+import { hasProvisionalFacts, type Contact, type State } from '../shared.ts'
 import { setPausedPlan } from '../server/contact-stage.ts'
 import { planCallback } from '../server/follow-up.ts'
 import { agro, campaign } from '../server/domain.ts'
@@ -143,4 +143,55 @@ test('Карточка и журнал не связывают запись бе
     const rows = cardsFor([contact], [invalid])
     assert.ok(rows.every(row => !row.result && !row.call && !row.attempt))
   }
+})
+
+test('Автоматический итог доступен без ручной приёмки, отсутствие результата остаётся ошибкой', {
+  skip: !path && 'Требуется GLAS_JOURNAL_SNAPSHOT'
+}, async t => {
+  const state: State = JSON.parse(await readFile(path!, 'utf8'))
+  const before = JSON.stringify(state)
+  let automatic = 0, drafts = 0, failures = 0, empty = 0
+  for (const call of state.calls) {
+    if (call.source !== 'platform' || !call.ended) continue
+    const campaign = state.campaigns.find(c => c.id === call.campaignId)
+    const owner = state.contacts.find(c => c.id === call.contactId && c.phone === call.phone)
+    if (!owner || !campaign) continue
+    const result = call.result
+    const p: Contact = { ...owner, status: call.status, lastCallId: call.id, result,
+      nextAction: result?.action, scheduled: null }
+    const time = Date.parse(call.ended)
+    const [row] = workPlan(campaign, [p], [call], blockedNumbers([p], [call]), time)
+    if (call.status === 'failed' || call.analysis?.status === 'failed') {
+      assert.equal(row.kind, 'error')
+      assert.equal(row.owner, 'manager')
+      failures++
+      continue
+    }
+    if (call.status !== 'answered' || call.analysis?.status !== 'completed' ||
+        result?.action !== 'manager_review' || result.refusal !== 'active' || result.conversationDeclined ||
+        result.callbackAt || result.evidence?.callback || result.reason.startsWith('Правило ') ||
+        result.items.some(i => i.fields.buyer_quote_request?.value)) continue
+    assert.equal(row.owner, 'closed')
+    assert.equal(row.callId, call.id)
+    if (hasProvisionalFacts(result)) {
+      assert.equal(row.kind, 'conflict')
+      // A removed CRM stage takes precedence over a preliminary field.
+      const moved = { ...p, stageOverride: { id: null, version: campaign.version, callId: call.id, updatedAt: call.ended } }
+      assert.equal(workPlan(campaign, [moved], [call], new Set(), time)[0].kind, 'stage')
+      drafts++
+    } else if (!result.items.length && Object.values(result.fields).every(f => f.value == null)) {
+      assert.equal(row.kind, 'review')
+      assert.match(row.reason, /значений для полей CRM нет/iu)
+      empty++
+    }
+    // Simulate an interrupted write by withholding just the result.
+    const [lost] = workPlan(campaign, [{ ...p, result: null }], [{ ...call, result: null }], new Set(), time)
+    assert.equal(lost.owner, 'manager')
+    assert.equal(lost.kind, 'error')
+    automatic++
+  }
+  assert.ok(automatic && failures, 'Нужны реальные разговоры и неудачные попытки')
+  assert.equal(JSON.stringify(state), before)
+  t.diagnostic('Автоматических итогов ' + automatic + ', с черновиками ' + drafts +
+    ', без извлечённых полей ' + empty + ', сбоев ' + failures)
 })

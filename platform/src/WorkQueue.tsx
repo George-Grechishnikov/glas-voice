@@ -1,11 +1,12 @@
-import { useId, useMemo, useState } from 'react'
-import { ArrowUpRight, ChevronDown, ChevronRight, FileAudio2, ListChecks } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ArrowUpRight, ChevronDown, ChevronRight, FileAudio2, Search } from 'lucide-react'
 import type { Contact } from '../shared.ts'
 import type { WorkItem } from '../work-plan.ts'
+import { normalize, phoneDigits } from './filter-utils.ts'
 import './work-queue.css'
 
 type Props = {
-  initiallyOpen?: boolean
+  campaignId: string
   items: WorkItem[]
   contacts: Contact[]
   timezone: string
@@ -14,35 +15,60 @@ type Props = {
   openSource: (callId: string) => void
 }
 
-type Owner = WorkItem['owner']
+type Owner = WorkItem['owner'] | 'results'
+function group(item: WorkItem): Owner {
+  return item.owner === 'closed' && (item.kind === 'review' || item.kind === 'conflict' ||
+    item.kind === 'accepted' || item.kind === 'done' && !!item.callId) ? 'results' : item.owner
+}
+function initialOwner(items: WorkItem[]): Owner {
+  const owners = new Set(items.map(group))
+  return categories.find(([id]) => owners.has(id))?.[0] ?? 'manager'
+}
 const categories = [
   ['manager', 'Менеджер', 'Сейчас нет задач, требующих вашего участия.'],
-  ['system', 'Автоматически', 'Нет задач в автоматической обработке.'],
+  ['results', 'Итоги ИИ', 'Завершённых разборов пока нет.'],
+  ['system', 'В работе', 'Нет задач в автоматической обработке.'],
   ['pending', 'Ожидают', 'Нет задач в ожидании.'],
   ['closed', 'Закрыто', 'Закрытых задач пока нет.']
 ] as const
-const pageSize = 5
+const pageSize = 15
+type View = { owner: Owner, query: string, limit: number }
+const views = new Map<string, View>()
 const urgent = (item: WorkItem) => item.owner === 'manager' && item.priority <= 1
 
-export function WorkQueue({ initiallyOpen = false, items, contacts, timezone, open, sources, openSource }: Props) {
-  const id = useId()
-  const [expanded, setExpanded] = useState(initiallyOpen)
-  const [owner, setOwner] = useState<Owner>('manager')
-  const [limit, setLimit] = useState(pageSize)
+export function WorkQueue({ campaignId, items, contacts, timezone, open, sources, openSource }: Props) {
+  const [view, setView] = useState<View>(() => views.get(campaignId) ?? { owner: initialOwner(items), query: '', limit: pageSize })
+  const { owner, limit, query } = view
+  function change(update: Partial<View>) {
+    const next = { ...view, limit: pageSize, ...update }
+    views.set(campaignId, next)
+    setView(next)
+  }
+  const term = normalize(query)
+  const digits = /^[+()\s\d-]+$/u.test(query) && phoneDigits(query)
 
   // Keep the plan's priority order. Drop stale tasks as soon as their
   // contact disappears, including the shortcut to the first open task.
-  const groups = useMemo(() => {
-    const people = new Map(contacts.map(c => [c.id, c]))
-    const tasks = items.flatMap(item => {
-      const contact = item.contactId && people.get(item.contactId)
+  const { groups, managerTotal, urgentTotal } = useMemo(() => {
+    const people = new Map(contacts.filter(c => c.campaignId === campaignId).map(c => [c.id, c]))
+    const current = items.flatMap(item => {
+      const contact = people.get(item.contactId)
       return contact ? [{ item, contact }] : []
     })
-    return Map.groupBy(tasks, row => row.item.owner)
-  }, [items, contacts])
+    const matches = !term ? current : current.filter(({ item, contact }) =>
+      normalize([contact.company, contact.phone, item.reason].join(' ')).includes(term) ||
+      digits && phoneDigits(contact.phone).includes(digits))
+    return {
+      groups: Map.groupBy(matches, row => group(row.item)),
+      managerTotal: current.filter(row => row.item.owner === 'manager').length,
+      urgentTotal: current.filter(row => urgent(row.item)).length
+    }
+  }, [campaignId, items, contacts, term, digits])
   const manager = groups.get('manager') ?? []
   const first = manager[0]?.item
   const urgentCount = manager.filter(row => urgent(row.item)).length
+  const hidden = managerTotal - (owner === 'manager' ? manager.length : 0)
+  const hiddenUrgent = urgentTotal - (owner === 'manager' ? urgentCount : 0)
   const selected = groups.get(owner) ?? []
   const visible = selected.slice(0, limit)
   const remaining = selected.length - visible.length
@@ -53,34 +79,36 @@ export function WorkQueue({ initiallyOpen = false, items, contacts, timezone, op
 
   return <section className="work-queue" aria-label="Задачи менеджера">
     <div className="wq-head">
-      <button type="button" className="wq-toggle" aria-expanded={expanded} aria-controls={id}
-        onClick={() => setExpanded(!expanded)}>
-        <ListChecks size={17} />
-        <span>Задачи<span className="wq-long"> менеджера</span></span>
-        <b>{manager.length}</b>
-        {urgentCount > 0 && <span className="wq-urgent">Срочно · {urgentCount}</span>}
-        <ChevronDown size={15}/>
-      </button>
-      {first && <button type="button" className="wq-first" onClick={() => open(first)}
+      <label className="wq-search"><Search size={17}/>
+        <input type="search" placeholder="Контакт, номер или задача" aria-label="Поиск в задачах"
+          value={query} onChange={e => change({ query: e.target.value })}/>
+      </label>
+      {owner === 'manager' && first && <button type="button" className="wq-first" onClick={() => open(first)}
         title={'Открыть первую задачу менеджера · ' + first.reason}>
+        {urgentCount > 0 && <span className="wq-urgent">Срочно · {urgentCount}</span>}
         Открыть первую <ArrowUpRight size={14}/>
       </button>}
     </div>
-    <div id={id} hidden={!expanded}>
-      {expanded && <>
+    <div>
         <div className="wq-groups" role="group" aria-label="Группы задач">
           {categories.map(([key, label]) => <button type="button" key={key} aria-pressed={owner === key}
-            onClick={() => { setOwner(key); setLimit(pageSize) }}>
+            onClick={() => change({ owner: key })}>
             {label}<b>{groups.get(key)?.length ?? 0}</b>
           </button>)}
         </div>
-        {!visible.length && <p className="wq-empty" role="status">{categories.find(([key]) => key === owner)?.[2]}</p>}
+        {hidden > 0 && (hiddenUrgent > 0 || term) && <button type="button" className="wq-hidden"
+          onClick={() => change({ owner: 'manager', query: '' })}>
+          {hiddenUrgent ? <span className="wq-urgent">Срочно · {hiddenUrgent}</span> :
+            <span>Вне поиска · {hidden}</span>}
+          Все задачи менеджера <ArrowUpRight size={14}/>
+        </button>}
+        {!visible.length && <p className="wq-empty" role="status">{query ? <>В этой группе совпадений нет. <button onClick={() => change({query: ''})}>Очистить поиск</button></> : categories.find(([key]) => key === owner)?.[2]}</p>}
         {!!visible.length && <ol className="wq-list">
           {visible.map(({ item, contact }) => {
             const at = item.dueAt ? Date.parse(item.dueAt) : NaN
-            const source = item.owner === 'manager' && item.kind !== 'error' &&
+            const source = (item.owner === 'manager' && item.kind !== 'error' || owner === 'results') &&
               item.callId && sources.has(item.callId) ? item.callId : undefined
-            return <li key={item.id}>
+            return <li key={item.id} data-kind={item.kind}>
               <button type="button" className="wq-task" onClick={() => open(item)}>
                 <strong>{contact.company || contact.phone || 'Без названия'}</strong>
                 <span className="wq-reason">{urgent(item) && <span className="wq-urgent">Срочно</span>}{item.reason}</span>
@@ -94,12 +122,11 @@ export function WorkQueue({ initiallyOpen = false, items, contacts, timezone, op
           })}
         </ol>}
         {(remaining > 0 || showZone) && <div className="wq-footer">
-          {remaining > 0 && <button type="button" onClick={() => setLimit(n => n + pageSize)}>
+          {remaining > 0 && <button type="button" onClick={() => change({ limit: limit + pageSize })}>
             Показать ещё {Math.min(remaining, pageSize)} <ChevronDown size={14}/>
           </button>}
           {showZone && <small>Время кампании · {timezone}</small>}
         </div>}
-      </>}
     </div>
   </section>
 }

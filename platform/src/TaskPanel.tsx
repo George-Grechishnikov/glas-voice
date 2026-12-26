@@ -1,21 +1,18 @@
 import { useState } from 'react'
 import type { Call, Campaign, Contact, PhoneStatus } from '../shared.ts'
-import { workPlan, type WorkItem } from '../work-plan.ts'
+import type { WorkItem } from '../work-plan.ts'
 import { ContactPlan } from './ContactPlan.tsx'
 import { WorkQueue } from './WorkQueue.tsx'
 
 type Props = {
-  initiallyOpen?: boolean
+  items: WorkItem[]
   campaign: Campaign, contacts: Contact[], calls: Call[], phoneStatus: PhoneStatus,
   bans: ReadonlySet<string>, openCall: (id: string) => void, refresh: () => void
 }
 
-export function TaskPanel({ initiallyOpen, campaign, contacts, calls, phoneStatus, bans, openCall, refresh }: Props) {
+export function TaskPanel({ items, campaign, contacts, calls, phoneStatus, bans, openCall, refresh }: Props) {
   const [selection, select] = useState<{ contact: Contact, task: WorkItem }>()
   const [notice, setNotice] = useState('')
-  // Use the same snapshot as the board, including its permission and stop-list updates.
-  const items = workPlan(campaign, contacts, calls, bans, Date.now())
-
   const sources = new Set(calls.filter(call => call.ended && call.status === 'answered' &&
     call.source === 'platform' && call.campaignId === campaign.id).map(call => call.id))
 
@@ -30,6 +27,8 @@ export function TaskPanel({ initiallyOpen, campaign, contacts, calls, phoneStatu
       case 'overdue':
         select({ contact, task: item })
         return
+      case 'accepted':
+      case 'done':
       case 'conflict':
       case 'review':
         location.hash = (contact.result || item.callId && sources.has(item.callId) ? '#results/task/' : '#phone/contacts/') + contact.id
@@ -41,7 +40,7 @@ export function TaskPanel({ initiallyOpen, campaign, contacts, calls, phoneStatu
   }
 
   return <>
-    <WorkQueue initiallyOpen={initiallyOpen} items={items} contacts={contacts} timezone={campaign.config.phone.timezone}
+    <WorkQueue key={campaign.id} campaignId={campaign.id} items={items} contacts={contacts} timezone={campaign.config.phone.timezone}
       open={open} sources={sources} openSource={openCall}/>
     {notice && <div className="kb-message" role="status">{notice}</div>}
     {selection && <ContactPlan initial={selection.contact}

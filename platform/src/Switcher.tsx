@@ -5,9 +5,9 @@ import type {Section} from './Builder.tsx'
 import {Dialog} from './ui.tsx'
 
 export const targets=[
- ['script','Сценарий разговора',AlignLeft],['fields','Поля данных',Layers3],['rules','Этапы и правила',GitFork],
+ ['script','Сценарий разговора',AlignLeft],['fields','Поля CRM',Layers3],['rules','Этапы и правила',GitFork],
  ['knowledge','База знаний',Database],['tools','Инструменты',Workflow],
- ['phone','Телефония и очередь',Phone],['results','Воронка и отказы',Columns3],['history','Журнал звонков',FileClock]
+ ['phone','Телефония и очередь',Phone],['results','CRM и отказы',Columns3],['history','Журнал звонков',FileClock]
 ] as const
 export type Jump=Section|'phone'|'results'|'history'
 type Props={campaigns:Campaign[],id:string,choose:(key:string)=>void,create:()=>void,jump:(target:Jump)=>void,close:()=>void}

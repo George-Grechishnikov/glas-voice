@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, History, CheckCircle2, ArrowRight, UploadCloud, AlertCircle, Radio, ChevronRight, ChevronLeft, X, Undo2, Save } from 'lucide-react'
 import { Switcher, targets, type Jump } from './Switcher.tsx'
+import { workspaceHash, campaignFromHash } from './workspace-link.ts'
+import type { CampaignTarget } from './CampaignDirectory.tsx'
 import { CampaignWizard, type Creation } from './CampaignWizard.tsx'
 import { Overview } from './Overview.tsx'
 import { CallLaunchDialog } from './CallLaunchDialog.tsx'
@@ -21,7 +23,7 @@ import Journal from './Journal.tsx'
 import './main.css'
 import './workspace.css'
 
-const pages = [['campaigns', 'Кампании'], ['phone', 'Телефония'], ['results', 'Воронка'], ['history', 'Журнал звонков']] as const
+const pages = [['campaigns', 'Кампании'], ['phone', 'Телефония'], ['results', 'CRM'], ['history', 'Журнал звонков']] as const
 type Page = typeof pages[number][0]
 const icons = { campaigns: LayoutGrid, phone: Phone, results: ChartNoAxesColumn, history: FileClock }
 type Modal = 'resume' | 'new' | 'test' | 'help' | 'history' | 'publish' | 'pick' | 'discard' | 'menu' | 'config' | null
@@ -34,6 +36,10 @@ function contactLink(s: State) {
   const id = /^#(?:phone\/contacts|results\/board)\/([a-z0-9-]+)$/i.exec(location.hash)?.[1]
   return id ? s.contacts.find(p => p.id === id) : undefined
 }
+function resultCampaign(s: State) {
+  const id = campaignFromHash(location.hash)
+  return id && s.campaigns.find(c => c.id === id)?.id || undefined
+}
 function journalLink(s: State) {
   const parsed = /^#history\/([a-z0-9-]+)(?:\/(\d{1,8}))?$/i.exec(location.hash)
   if (!parsed) return
@@ -43,7 +49,7 @@ function journalLink(s: State) {
   return { campaignId: call.campaignId, id: call.id, ms }
 }
 const callHash = (id: string, ms?: number) => '#history/' + id + (ms == null ? '' : '/' + Math.round(ms))
-const sectionOf = () => targets.slice(0, 5).find(([key]) => location.hash === '#campaigns/' + key)?.[0] as Section | undefined
+const sectionOf = () => targets.slice(0, 5).find(([key]) => pageOf() === 'campaigns' && detailOf() === key)?.[0] as Section | undefined
 const narrow = matchMedia('(max-width: 800px)')
 const listen = (f: () => void) => { narrow.addEventListener('change', f); return () => narrow.removeEventListener('change', f) }
 function App() {
@@ -89,7 +95,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   function toggle() {
     localStorage.setItem('glas.compact', String(!compact)); shrink(!compact)
   }
-  const [cid, setCid] = useState(() => initialLink?.campaignId ?? contactLink(s)?.campaignId ?? s.campaigns.find(a => a.id === localStorage.getItem('glas.campaign'))?.id ?? s.campaigns[0].id)
+  const [cid, setCid] = useState(() => initialLink?.campaignId ?? contactLink(s)?.campaignId ?? resultCampaign(s) ?? s.campaigns.find(a => a.id === localStorage.getItem('glas.campaign'))?.id ?? s.campaigns[0].id)
   const [section, setSection] = useState<Section>(() => sectionOf() || 'script')
   const [modal, open] = useState<Modal>(null)
   const [selection, selectCall] = useState<{ id: string, ms?: number }>(initialLink ?? { id: '' })
@@ -150,10 +156,12 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     if (!edits) setRevision(c.updated)
     setEdits(current => updateDraft(current, p, c.draft, busy))
   }
-  function navigate(next: Page, sub?: Destination) {
+  function navigate(next: Page, sub?: Destination, id = c.id) {
     setFocusId(undefined); setDetail(sub ?? '')
-    if (next !== 'history') setFocusCall(0)
-    location.hash = next + (sub ? '/' + sub : ''); setPage(next); setPanel(sectionOf()); window.scrollTo(0, 0)
+    setFocusCall(0)
+    const hash = workspaceHash(next, sub, id)
+    if (location.hash !== hash) history.pushState(null, '', hash)
+    setPage(next); setPanel(sectionOf()); window.scrollTo(0, 0)
   }
   function show(m: Modal) {
     if (m === 'test' || m === 'resume') setApproval({ id: c.id, version: c.version })
@@ -183,11 +191,18 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
       await refresh()
     })
   }
-  function choose(id: string) {
+  function choose(id: string, target?: CampaignTarget) {
     if (busy) return
     if (id !== c.id && edits && !confirm('Перейти без сохранения текущих изменений?')) return
     if (id !== c.id) { setFocusCall(0); setEdits(null); setCid(id); localStorage.setItem('glas.campaign', id); selectCall({ id: '' }); setSection('script') }
-    if (page === 'campaigns' && (!editing || id !== c.id)) navigate('campaigns', 'overview')
+    if (target === 'script') { setSection('script'); navigate('campaigns', 'script', id) }
+    else if (target === 'history') { selectCall({ id: '' }); navigate('history', undefined, id) }
+    else if (target === 'review' || target === 'results') navigate('results', target === 'review' ? 'review' : undefined, id)
+    else if (page === 'campaigns' && (!editing || id !== c.id)) navigate('campaigns', 'overview', id)
+    else if (id !== c.id && page !== 'campaigns') {
+      const tab = page === 'results' && (detail === 'table' || detail === 'review' || detail === 'refusals') ? detail : undefined
+      navigate(page, tab, id)
+    }
     close()
     return true
   }
@@ -213,7 +228,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     await busyAction(async () => {
       const saved = await api<Campaign>('campaigns', input)
       await refresh(); setCommitted(saved); setEdits(null); setCid(saved.id); localStorage.setItem('glas.campaign', saved.id); setSection('script')
-      close(); navigate('campaigns', 'script'); setNote('Кампания создана в черновике')
+      close(); navigate('campaigns', 'script', saved.id); setNote('Кампания создана в черновике')
     })
   }
   function newCampaign() { setCopyId(undefined); show('new') }
@@ -223,7 +238,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     function back(event: HashChangeEvent) {
       const route = pageOf(), sub = sectionOf()
       const contact = contactLink(s), link = journalLink(s)
-      const destination = link?.campaignId ?? contact?.campaignId
+      const destination = link?.campaignId ?? contact?.campaignId ?? resultCampaign(s)
       if (destination && destination !== c.id) {
         // A history entry can belong to a different campaign with the
         // same version. Never carry a dial consent or a draft across.
@@ -232,11 +247,11 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
           return
         }
         close()
-        setCid(destination); setEdits(null); selectCall({ id: '' }); setSection('script')
+        setCid(destination); localStorage.setItem('glas.campaign', destination); setEdits(null); selectCall({ id: '' }); setSection('script')
       }
       setFocusId(contact?.id)
       if (link) { selectCall(link); setFocusCall(n => n + 1) }
-      if (route !== 'history') setFocusCall(0)
+      if (!link) { setFocusCall(0); if (route === 'history') selectCall({ id: '' }) }
       setDetail(detailOf()); setPage(route); setPanel(sub); if (sub) setSection(sub); window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', back)
@@ -280,7 +295,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
   const info = (modal && issue) ? <div role="alert" className="notice error"><AlertCircle size={18} />{issue}</div> : null
   return <>
     <header className="app-rail">
-      <a href="#campaigns" className="brand" onClick={goHome}><img src="/mark.svg" alt="" />Глас{(t2 || s.phone.vpnHost) && <span className="server-mark" title="Изменения сохраняются только на сервере">Сервер</span>}</a>
+      <a href="#campaigns" className="brand" onClick={e => { e.preventDefault(); goHome() }}><img src="/mark.svg" alt="" />Глас{(t2 || s.phone.vpnHost) && <span className="server-mark" title="Изменения сохраняются только на сервере">Сервер</span>}</a>
       {(!mobile || page !== 'campaigns' || editing) && picker}
       <nav className="app-tabs" aria-label="Основная навигация">{pages.map(([key, title]) => {
         const Icon = icons[key]
@@ -321,7 +336,7 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
       {!modal && issue && <div className="notice error save-error" role="alert">{issue}<button className="iconbtn" onClick={() => warn('')}><X size={15} /></button></div>}
       {page === 'campaigns' && !editing &&
         <Overview list={list} all={() => navigate('campaigns', 'all')} campaign={c} state={s} busy={busy} dirty={dirty} compact={compact} pausedMotion={paused}
-          activate={choose} edit={() => jump('script')} create={newCampaign} more={() => show('menu')}
+          activate={choose} duplicate={duplicate} edit={() => jump('script')} create={newCampaign} more={() => show('menu')}
           launch={() => test(true)} pause={() => setPause(true)} resume={() => { show('resume') }}
           phone={() => navigate('phone', contacts.length ? 'contacts' : 'import')}
           results={view => navigate('results', view)} history={filter => navigate('history', filter)} openCall={openCall} />}
@@ -333,7 +348,9 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
               ? <SchemaPreview campaignId={c.id} config={d} calls={calls} /> : null} />
       </section>}
       {page !== 'campaigns' && <section className="pagebody" key={page}>
-        <div className="page-title"><h1>{page === 'phone' ? 'Телефония' : page === 'results' ? 'Воронка' : 'Журнал звонков'}</h1>{page === 'phone' && (!mobile ? action : <button className="round-call" aria-label="Тестовый звонок" onClick={() => test()} disabled={!!active}><PhoneOutgoing size={18} /></button>)}</div>
+        {(page === 'history' || page === 'results') && <button className="campaign-parent" onClick={() => navigate('campaigns', 'overview')}>
+          <ChevronLeft size={15}/><span>{nameOnCover}</span></button>}
+        <div className="page-title"><h1>{page === 'phone' ? 'Телефония' : page === 'results' ? 'CRM' : 'Журнал звонков'}</h1>{page === 'phone' && (!mobile ? action : <button className="round-call" aria-label="Тестовый звонок" onClick={() => test()} disabled={!!active}><PhoneOutgoing size={18} /></button>)}</div>
         {answeredOnly && <div className="history-scope"><span>Только звонки кампании с ответом</span><button onClick={() => navigate('history')}>Весь журнал <X size={15} /></button></div>}
         {page === 'phone' && <PhoneView
           key={c.id + (focusId ?? '')}
@@ -395,7 +412,8 @@ function Workspace({ state: s, refresh, offline }: { state: State, refresh: () =
     </Dialog>}
     {modal === 'config' && <Dialog title="Настройки кампании" onClose={close}>
       <div className="simple-menu"><div className="menu-items">{targets.slice(0, 5).map(([key, title]) =>
-        <button onClick={() => jump(key)} key={key}>{title}<ChevronRight /></button>)}</div></div>
+        <button onClick={() => jump(key)} key={key}>{title}<ChevronRight /></button>)}
+        <button onClick={versions}>История версий <History /></button></div></div>
     </Dialog>}
     {modal === 'pick' && <Switcher campaigns={s.campaigns} id={c.id} choose={choose} create={newCampaign} jump={jump} close={close} />}
     {modal === 'discard' && <Dialog title="Отменить изменения?" onClose={close}>

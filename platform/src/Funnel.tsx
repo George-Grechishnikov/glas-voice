@@ -23,6 +23,7 @@ type View = 'board'|'table'|'review'|'refusals'
 
 // Keep a manager's view when returning from the journal. No search text or
 // customer data is persisted to the device, URL or server.
+const expandedCards=new Map<string,string|null>()
 const views=new Map<string,{filters:Filters,columns?:string[]}>()
 const lotCount=(cards:Card[])=>cards.reduce((n,c)=>n+(c.result?.items.length||1),0)
 const hasRows=(c:Card,campaign:Campaign)=>!!c.result &&
@@ -179,7 +180,11 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
     views.set(campaign.id,next)
     setPreferences(next)
   }
-  const [expanded,expand]=useState<string|null>()
+  const [expanded,setExpanded]=useState<string|null|undefined>(()=>expandedCards.get(campaign.id))
+  function expand(key:string|null){
+    expandedCards.set(campaign.id,key)
+    setExpanded(key)
+  }
   const [edit,setEdit]=useState<Edit|null>(null)
   const activeCall=edit&&contacts.some(p=>p.id===edit.call.contactId&&p.lastCallId===edit.call.id)
     ?calls.find(call=>call.id===edit.call.id):undefined
@@ -194,6 +199,7 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
   const review=cards.filter(needsReview)
   const lots=cards.filter(c=>hasRows(c,campaign))
   const visible=view==='refusals'?refusals:view==='review'?review:view==='table'?lots:cards
+  const effective=expanded && !visible.some(card=>card.key===expanded) ? undefined : expanded
   const total=view==='refusals'?blocked.length:view==='review'?all.filter(needsReview).length:
     view==='table'?lotCount(all.filter(c=>hasRows(c,campaign))):all.length
   const searching=!!filters.query.trim()||!!filterCount(filters)
@@ -271,7 +277,7 @@ export default function Funnel({phoneStatus,bans,focusId,view,setView,campaign,c
       const why=reviewReason(c,campaign)
       const schema=c.call?.schema?.fields??fields
       const canInspect=view==='review'&&!!c.result
-      const opened=canInspect&&(expanded===undefined?c===visible[0]:expanded===c.key)
+      const opened=canInspect&&(effective===undefined?c===visible[0]:effective===c.key)
       const unattached=opened?unassignedMentions(c.call,schema):[]
       return <article className={'panel fn-list'+(view==='review'?' pos-review':'')} key={c.key}>
         <div className="fn-details">

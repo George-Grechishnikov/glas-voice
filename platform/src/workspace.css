@@ -39,9 +39,7 @@ html{scroll-padding-top:24px}
 .workspace .page-title h1{font-size:clamp(38px,4vw,58px);letter-spacing:-.065em;font-weight:610}
 .workspace .create-campaign{font-size:14px;gap:7px;padding:10px 19px}
 .workspace .create-campaign svg{width:18px;height:18px}
-.find-campaign,.project-status,.project-actions,.overview-links button,.recent-calls>div,.recent-calls>div button{display:flex;align-items:center}
-.find-campaign{position:relative;max-width:210px;flex-shrink:0}
-.find-campaign svg{position:absolute;left:12px;color:var(--muted)}
+.project-status,.project-actions,.overview-links button,.recent-calls>div,.recent-calls>div button{display:flex;align-items:center}
 .current-project{--inset:clamp(26px,3vw,44px);background:white;position:relative;border:1px solid var(--rule);border-radius:24px;overflow:hidden;isolation:isolate;padding:var(--inset) var(--inset) 0;box-shadow:0 3px 6px #28241903;animation:reveal .36s ease}
 .project-info{width:56%;overflow-wrap:anywhere}
 .plain-project .project-info{width:calc(100% - 46px)}
@@ -185,14 +183,7 @@ html{scroll-padding-top:24px}
 }
 .app-rail .current-campaign{margin:28px 0 -29px;border:1px solid #dfded8;padding:0 12px;border-radius:11px;min-height:42px}
 .app-rail .current-campaign:hover{background:#fff}
-.campaign-list .find-campaign{max-width:380px;margin-bottom:24px}
-.campaign-list .find-campaign input[type=search]{padding-left:36px}
-.project-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) repeat(3,minmax(0,1fr)) 18px;gap:12px;width:100%;align-items:center;min-height:76px;border-bottom:1px solid var(--rule);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.project-row b{font-size:17px;font-weight:555;overflow-wrap:anywhere;letter-spacing:-.04em}
-.project-row small{display:none}
-.project-row svg{color:var(--muted)}
-.row-legend{min-height:46px;color:var(--muted);font-size:13px;border-color:#cfcec8}
-button.project-row:hover b,button.project-row:hover svg,.history-scope button:hover,.back-to-list:hover{color:var(--accent)}
+.history-scope button:hover,.back-to-list:hover{color:var(--accent)}
 .history-scope,.history-scope button,.back-to-list{display:flex;align-items:center;gap:8px;font-size:14px}
 .history-scope,.back-to-list{margin:-8px 0 16px;color:#686761}
 .history-scope button,.back-to-list{min-height:40px}
@@ -203,15 +194,14 @@ button.project-row:hover b,button.project-row:hover svg,.history-scope button:ho
  .app-rail .current-campaign:hover{background:none}
  .history-scope,.history-scope button{font-size:13px}
 }
-@media(max-width:1000px){
- .project-row{grid-template-columns:minmax(0,1.7fr) minmax(0,1.45fr) repeat(3,minmax(0,1fr)) 16px;gap:7px}
-}
-@media(max-width:720px){
- .row-legend{display:none}
- button.project-row{display:grid;grid-template-columns:1fr 1fr 1fr 16px;gap:5px 8px;padding:20px 0}
- .project-row b{grid-column:1/4;font-size:20px}
- .project-row .project-status{grid-column:1/4;font-size:13px;margin-bottom:9px}
- .project-row small{display:block;color:var(--muted);font-size:12px}
- .project-row svg{grid-column:4;grid-row:1/4}
- .project-row span:not(.project-status){font-size:13px}
+
+.workspace .campaign-parent{display:inline-flex;align-items:center;gap:4px;max-width:100%;font-size:13px;color:#67655f;min-height:34px;margin:-12px 0 8px}
+.campaign-parent span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.campaign-parent:hover{color:var(--accent)}
+.workspace .pagebody:has(.campaign-parent) .page-title{padding-bottom:24px}
+.workspace .pagebody:has(.campaign-parent) h1{font-size:clamp(31px,3vw,44px);letter-spacing:-.05em}
+@media(max-width:800px){
+ .workspace .campaign-parent{display:none}
+ .workspace .pagebody:has(.campaign-parent) .page-title{padding-bottom:16px}
+ .workspace .pagebody:has(.campaign-parent) h1{font-size:29px}
 }

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PhoneOff, PhoneOutgoing, Plus, ChevronDown, ArrowUpRight, History, CheckCircle2, ArrowRight, UploadCloud, AlertCircle, Radio, ChevronRight, ChevronLeft, X, Undo2, Save } from 'lucide-react'
 import { Switcher, targets, type Jump } from './Switcher.tsx'
+import { WorkspaceGuide } from './WorkspaceGuide.tsx'
 import { workspaceHash, campaignFromHash } from './workspace-link.ts'
 import type { CampaignTarget } from './CampaignDirectory.tsx'
 import { DraftMerge } from './DraftMerge.tsx'
@@ -26,6 +27,7 @@ import PhoneView from './Phone.tsx'
 import './journal.css'
 import './main.css'
 import './workspace.css'
+import './crm-space.css'
 
 const pages = [['campaigns', 'Кампании'], ['phone', 'Телефония'], ['results', 'CRM'], ['history', 'Журнал звонков']] as const
 type Page = typeof pages[number][0]
@@ -224,15 +226,16 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
     if (busy) return
     if (id !== c.id && edits && !confirm('Перейти без сохранения текущих изменений?')) return
     if (id !== c.id) { setFocusCall(0); setEdits(null); setCid(id); setPreference('glas.campaign', id); selectCall({ id: '' }); setSection('script') }
-    if (target === 'script' || target === 'fields' || target === 'rules') {
+    if (target === 'script' || target === 'fields' || target === 'rules' || target === 'tools' || target === 'knowledge') {
       setSection(target); navigate('campaigns', target, id)
     } else if (target === 'history' || target === 'answered') {
       selectCall({ id: '' }); navigate('history', target === 'answered' ? target : undefined, id)
     } else if (target === 'contacts') navigate('phone', 'contacts', id)
+    else if (target === 'phone') navigate('phone', undefined, id)
     else if (target === 'review' || target === 'results' || target === 'table' || target === 'tasks') navigate('results', target === 'results' ? undefined : target, id)
     else if (page === 'campaigns' && (!editing || id !== c.id)) navigate('campaigns', 'overview', id)
     else if (id !== c.id && page !== 'campaigns') {
-      const tab = page === 'results' && (detail === 'table' || detail === 'review' || detail === 'refusals') ? detail : undefined
+      const tab = page === 'results' && (detail === 'table' || detail === 'review' || detail === 'refusals' || detail === 'tasks') ? detail : undefined
       navigate(page, tab, id)
     }
     close()
@@ -341,7 +344,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
       })}</nav>
       <div className="rail-foot">
         <button className="line-indicator" onClick={() => navigate('phone')}><i className={'dot ' + (s.phone.registered && s.phone.online ? '' : 'off')} />{phoneText}</button>
-        <button onClick={() => show('help')}><CircleHelp size={17} />Как провести тест</button>
+        <button onClick={() => show('help')}><CircleHelp size={17} />Как работать</button>
       </div>
     </header>
     <main className="workspace">
@@ -370,7 +373,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
       })}
       {!modal && issue && !outdated && <div className="notice error save-error" role="alert">{issue}<button className="iconbtn" aria-label="Закрыть сообщение об ошибке" onClick={() => warn('')}><X size={15} /></button></div>}
       {page === 'campaigns' && !editing &&
-        <Overview list={list} all={() => navigate('campaigns', 'all')} campaign={c} state={s} busy={busy} dirty={dirty} compact={compact} pausedMotion={paused}
+        <Overview draft={d} reviewDraft={() => show('publish')} list={list} all={() => navigate('campaigns', 'all')} campaign={c} state={s} busy={busy} dirty={dirty} compact={compact} pausedMotion={paused}
           activate={choose} duplicate={duplicate} edit={() => jump('script')} create={newCampaign} more={() => show('menu')}
           launch={() => test(true)} pause={() => setPause(true)} resume={() => { show('resume') }}
           phone={() => navigate('phone', contacts.length ? 'contacts' : 'import')}
@@ -385,7 +388,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
       {page !== 'campaigns' && <section className="pagebody" key={page}>
         {(page === 'history' || page === 'results') && <button className="campaign-parent" onClick={() => navigate('campaigns', 'overview')}>
           <ChevronLeft size={15}/><span>{nameOnCover}</span></button>}
-        <div className="page-title"><h1>{page === 'phone' ? 'Телефония' : page === 'results' ? 'CRM' : 'Журнал звонков'}</h1>{page === 'phone' && (!mobile ? action : <button className="round-call" aria-label="Тестовый звонок" onClick={() => test()} disabled={!!active}><PhoneOutgoing size={18} /></button>)}</div>
+        {page !== 'results' && <div className="page-title"><h1>{page === 'phone' ? 'Телефония' : 'Журнал звонков'}</h1>{page === 'phone' && (!mobile ? action : <button className="round-call" aria-label="Тестовый звонок" onClick={() => test()} disabled={!!active}><PhoneOutgoing size={18} /></button>)}</div>}
         {answeredOnly && <div className="history-scope"><span>Только звонки кампании с ответом</span><button onClick={() => navigate('history')}>Весь журнал <X size={15} /></button></div>}
         {page === 'phone' && <PhoneView
           key={c.id + (focusId ?? '')}
@@ -402,6 +405,8 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
         />}
         {page === 'results' && <Funnel
           showTasks={detail === 'tasks'}
+          help={() => show('help')}
+          contactsPage={() => navigate('phone','contacts')}
           key={c.id + (focusId ?? '')}
           focusId={focusId}
           phoneStatus={s.phone}
@@ -444,7 +449,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
         <div className="menu-items">
           {page === 'campaigns' && !editing && <button onClick={() => { toggle(); close() }}>{compact ? 'Показать трубку' : 'Скрыть трубку'}</button>}
           {page === 'campaigns' && !editing && !compact && <button onClick={pauseMotion}>{paused ? 'Включить анимацию' : 'Приостановить анимацию'}</button>}
-          <button onClick={() => show('help')}>Как провести тест <ArrowUpRight /></button>
+          <button onClick={() => show('help')}>Как работать <ArrowUpRight /></button>
         </div>
       </div>
     </Dialog>}
@@ -501,7 +506,12 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
       close={close}
       onStarted={id => launchMode ? navigate('campaigns', 'overview') : openCall(id)}
     />}
-    {modal === 'help' && <Dialog title="Как провести тест" onClose={close}>
+    {modal === 'help' && <Dialog title={page === 'results' ? 'Как работать в CRM' : 'Как работать в Гласе'} onClose={close}>
+      <WorkspaceGuide crm={page === 'results'} hasContacts={!!contacts.length}
+        board={() => { close(); navigate('results') }} table={() => { close(); navigate('results','table') }}
+        review={() => { close(); navigate('results','review') }} tasks={() => { close(); navigate('results','tasks') }}
+        history={() => { close(); navigate('history') }} campaigns={() => { close(); navigate('campaigns','all') }}/>
+      <details className="guide-test"><summary>Как провести тестовый звонок</summary><div className="stack">
       {[
         'Настройте цель, вопросы и данные, которые нужно собрать. Сохраните и опубликуйте версию.',
         t2 ? 'Подключите iPhone с SIM Т2 к серверу по Bluetooth. В разделе «Телефония» обновите статус линии.' : (s.phone.vpnHost ? '' : 'Запустите Asterisk. ') + zoiperSetup(s.phone),
@@ -509,7 +519,7 @@ function Workspace({ state: s, refresh, notify, offline }: { state: State, refre
           : 'Когда в разделе «Телефония» появится «Zoiper на связи», нажмите «Тестовый звонок» и подтвердите условия. Вызов поступит на внутреннюю линию. Для набора обычных номеров нужно подключить SIP-транк.',
         'В журнале проверьте запись и источники. В воронке проверьте позиции и дату следующего контакта.'
       ].map((t, i) => <div className="row help-row" key={t}><b className="stepnum">{i + 1}</b><p>{t}</p></div>)}
-      <button className="btn primary" onClick={() => { close(); navigate('phone') }}>Перейти к телефонии <ArrowRight /></button></Dialog>}
+      <button className="btn primary" onClick={() => { close(); navigate('phone') }}>Перейти к телефонии <ArrowRight /></button></div></details></Dialog>}
   </>
 }
 createRoot(document.getElementById('root')!).render(<App />)

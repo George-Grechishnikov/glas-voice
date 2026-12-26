@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Check, Copy, FilePlus2, Sprout, Wheat } from 'lucide-react'
+import { normalize as searchKey } from './filter-utils.ts'
 import { api, Dialog, err, Spin } from './ui.tsx'
 import type { Campaign } from '../shared.ts'
 import type { creationInput, templateCatalog } from '../server/campaign-creation.ts'
@@ -29,6 +30,8 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
   const [error, setError] = useState('')
   const [retry, reload] = useState(0)
   const [choice, choose] = useState<Creation['template'] | undefined>(source ? 'copy' : undefined)
+  const [query, setQuery] = useState('')
+  const start = useRef<HTMLDivElement>(null)
   const [basis, setBasis] = useState(source ?? campaigns[0]?.id)
   const [draft, setDraft] = useState(false)
   const [input, setInput] = useState<Creation>()
@@ -42,12 +45,18 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
     const controller = new AbortController()
     setError('')
     api<Preset[]>('campaign-templates', undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]))
-      .then(setTemplates).catch(e => { if (!controller.signal.aborted) setError(err(e)) })
+      .then(list => {
+        if (!Array.isArray(list) || !list.length) throw new Error('Список шаблонов недоступен.')
+        setTemplates(list)
+      }).catch(e => { if (!controller.signal.aborted) setError(err(e)) })
     return () => controller.abort()
   }, [retry])
 
   const selected = choice ?? templates[0]?.template
+  const matches = campaigns.filter(c => !query.trim() ||
+    [c.config.name, c.draft.name].some(title => searchKey(title).includes(searchKey(query))))
   const from = campaigns.find(c => c.id === basis)
+  const matched = matches.some(c => c.id === basis)
   const usePublished = !!from?.version && (!draft || !from.dirty)
   const config = usePublished ? from?.config : from?.draft
   const taken = new Set(campaigns.flatMap(c => c.version ? [normalize(c.config.name), normalize(c.draft.name)] : [normalize(c.draft.name)]))
@@ -87,27 +96,38 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
     } else {
       const preset = templates.find(t => t.template === selected)
       if (!preset) return
+      baseline.current = { manager: preset.manager, goal: preset.goal }
       setInput({ name, template: preset.template, manager: preset.manager, goal: preset.goal })
       if (!customName) rename('')
       setSummary(preset.name)
     }
   }
-  const back = () => { keep(input); setInput(undefined) }
+  const back = () => {
+    keep(input)
+    setInput(undefined)
+    requestAnimationFrame(() => start.current?.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus())
+  }
   const closeDraft = () => {
-    if ((!name.trim() && !input && !previous) || confirm('Закрыть окно? Кампания ещё не создана.')) close()
+    const current = input ?? previous
+    const touched = customName || current && (current.manager !== baseline.current.manager ||
+      current.goal !== baseline.current.goal || current.includeKnowledge || current.includeTools)
+    if (!touched || confirm('Закрыть окно и потерять введённые данные?')) close()
   }
   return <Dialog title="Новая кампания" onClose={closeDraft} locked={busy}>
     <div className="campaign-wizard">
       <div className="wizard-steps"><b aria-current={!input ? 'step' : undefined}>1. Основа</b><i/>
         <b aria-current={input ? 'step' : undefined}>2. Параметры</b></div>
       {!input ? <>
-        <div className="wizard-bases" role="group" aria-label="Основа кампании">
+        <div ref={start} className="wizard-bases" role="group" aria-label="Основа кампании">
           {!error && !templates.length && <div role="status"><Spin/> Загружаем шаблоны</div>}
           {error && <div role="alert">{error} <button className="btn small" onClick={() => reload(retry + 1)}>Повторить</button></div>}
           {templates.map(t => {
             const Icon = t.template === 'empty' ? FilePlus2 : t.template === 'agro' ? Sprout : Wheat
             return <button key={t.template} aria-pressed={selected === t.template} onClick={() => choose(t.template)}>
-              <Icon/><span>{t.name}<small>{t.template === 'empty' ? 'Свой сценарий, поля и этапы CRM' : format(t.fields,t.stages,t.rules)}</small></span>
+              <Icon/><span>{t.name}
+                {t.template !== 'empty' && t.goal && <small className="wizard-goal">{t.goal}</small>}
+                <small>{t.template === 'empty' ? 'Свой сценарий, поля и этапы CRM' : format(t.fields,t.stages,t.rules)}</small>
+              </span>
               {selected === t.template && <Check/>}</button>
           })}
           {campaigns.length > 0 && <button aria-pressed={selected === 'copy'} onClick={() => choose('copy')}>
@@ -115,19 +135,22 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
             {selected === 'copy' && <Check/>}</button>}
         </div>
         {selected === 'copy' && <>
+          {(campaigns.length > 8 || !!query) && <label className="field"><span>Поиск по названию</span>
+            <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Найти кампанию"/>
+          </label>}
           <label className="field"><span>Кампания-источник</span>
-            <select value={from ? basis : ''} onChange={e => { setBasis(e.target.value); setDraft(false) }}>
-              {!from && <option value="" disabled>Выберите доступную кампанию</option>}
-              {campaigns.map(c => <option key={c.id} value={c.id}>{(c.version ? c.config.name : c.draft.name)?.trim() || 'Без названия · ' + c.id.slice(0, 8)}</option>)}
+            <select disabled={!matches.length} value={matched ? basis : ''} onChange={e => { setBasis(e.target.value); setDraft(false) }}>
+              {!matched && <option value="" disabled>{matches.length ? 'Выберите кампанию' : 'Ничего не найдено'}</option>}
+              {matches.map(c => <option key={c.id} value={c.id}>{(c.version ? c.config.name : c.draft.name)?.trim() || 'Без названия · ' + c.id.slice(0, 8)}</option>)}
             </select></label>
-          {!!from?.version && from.dirty && <label className="field"><span>Настройки для копии</span>
+          {matched && !!from?.version && from.dirty && <label className="field"><span>Настройки для копии</span>
             <select value={draft ? 'draft' : 'published'} onChange={e => setDraft(e.target.value === 'draft')}>
               <option value="published">Версия {from.version} · опубликована</option>
               <option value="draft">Сохранённый черновик</option></select></label>}
-          {config && <small>{format(config.fields.length, config.stages.length, config.rules.length)}</small>}
+          {matched && config && <small>{format(config.fields.length, config.stages.length, config.rules.length)}</small>}
         </>}
-        <div className="wizard-actions"><span>Контакты и история будут пустыми.</span>
-          <button className="btn primary" disabled={!selected || selected === 'copy' && !from} onClick={next}>Дальше <ArrowRight/></button></div>
+        <div className="wizard-actions"><span>Новый черновик без контактов и звонков.</span>
+          <button className="btn primary" disabled={!selected || selected === 'copy' && !matched} onClick={next}>Дальше <ArrowRight/></button></div>
       </> : <form onSubmit={e => { e.preventDefault(); void submit() }}>
         <p className="wizard-basis-label">{summary}</p>
         {stale && <div className="wizard-stale" role="alert">
@@ -137,10 +160,11 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
         </div>}
         <label className="field"><span>Название кампании</span>
           <input autoFocus required value={name} disabled={busy} onChange={e => { rename(e.target.value); setCustomName(!!e.target.value.trim()) }}
-            maxLength={100} placeholder="Как отличить эту кампанию от других?" aria-invalid={invalid}/>
-          {invalid && <small role="alert">Кампания с таким названием уже есть.</small>}</label>
+            maxLength={100} placeholder="Как отличить эту кампанию от других?" aria-invalid={invalid || name.length > 0 && !name.trim()}/>
+          {invalid && <small role="alert">Кампания с таким названием уже есть.</small>}
+          {!!name && !name.trim() && <small role="alert">Название не может состоять из пробелов.</small>}</label>
         <label className="field"><span>Роль менеджера</span><input maxLength={150} disabled={busy}
-          value={input.manager} onChange={e => setInput({ ...input, manager: e.target.value })} /></label>
+          placeholder="Кто звонит от имени компании?" value={input.manager} onChange={e => setInput({ ...input, manager: e.target.value })} /></label>
         <label className="field"><span>Цель звонка</span><textarea rows={3} maxLength={2000} disabled={busy}
           value={input.goal} onChange={e => setInput({ ...input, goal: e.target.value })} placeholder="Что важно узнать у собеседника?" /></label>
         {input.template === 'copy' && !stale && <>
@@ -149,7 +173,7 @@ export function CampaignWizard({ campaigns, source, busy, info, create, close }:
           {counts.tools > 0 && <label className="check"><input type="checkbox" checked={input.includeTools} disabled={busy}
             onChange={e => setInput({ ...input, includeTools: e.target.checked })}/>Скопировать инструменты выключенными, без привязки секретов ({counts.tools})</label>}
         </>}
-        <p className="muted">Откроется черновик сценария. Вы сможете изменить настройки до публикации.</p>
+        <p className="muted">{!input.manager?.trim() || !input.goal?.trim() ? 'Роль и цель можно заполнить в редакторе до публикации.' : 'После создания откроется редактор. Обзвон запускается отдельно.'}</p>
         {info}
         <div className="wizard-actions"><button className="btn" disabled={busy} type="button" onClick={back}><ArrowLeft/>Назад</button>
           <button className="btn primary" type="submit" disabled={busy || stale || invalid || !name.trim()}>{busy && <Spin/>}Создать черновик</button></div>

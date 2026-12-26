@@ -110,9 +110,18 @@ export function BlockSwitcher({ config, columns, setColumns, edit }: {
   const byId = new Map(config.fields.map(f => [f.id, columnKey(f)]))
   const blocks = (config.crmBlocks ?? []).map(b => ({ ...b, keys: b.fields.flatMap(id => byId.get(id) ?? []) }))
   if (!blocks.length && !edit) return null
-  return <div className="crm-block-chips" role="group" aria-label="Блоки CRM">
-    {blocks.length > 0 && <button type="button" aria-pressed={!columns.length} onClick={() => setColumns()}>Основные</button>}
-    {blocks.map(b => <button key={b.id} aria-pressed={sameKeys(b.keys, columns)} type="button" onClick={() => setColumns(b.keys)}>{b.title}</button>)}
+  const active = blocks.find(b => sameKeys(b.keys, columns))
+  return <div className="crm-block-chips cf-block-choices" role="group" aria-label="Блоки CRM">
+    {blocks.length > 0 && <label>Блок CRM
+      <select value={active?.id ?? (columns.length ? ':custom' : '')}
+        onChange={e => setColumns(blocks.find(b => b.id === e.target.value)?.keys)}>
+        <option value="">Основные</option>
+        {columns.length > 0 && !active && <option disabled value=":custom">Свои столбцы</option>}
+        {blocks.map(b => <option key={b.id} value={b.id} disabled={!b.keys.length || b.keys.length !== b.fields.length}>
+          {b.title}
+        </option>)}
+      </select>
+    </label>}
     {edit && <button type="button" className="blocks-edit" onClick={edit}><Settings2 size={15}/>Настроить блоки</button>}
   </div>
 }

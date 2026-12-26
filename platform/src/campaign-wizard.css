@@ -29,3 +29,18 @@
 .campaign-wizard .wizard-stale { display:grid; gap:8px; padding:12px; background:#fff5e9; border-radius:12px; color:#743f22; font-size:14px }
 .campaign-wizard .wizard-stale button { justify-self:start }
 .campaign-wizard textarea { resize:vertical; max-height:36vh }
+.campaign-wizard .wizard-goal{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.4;margin:4px 0 6px}
+.campaign-wizard .wizard-goal+small{font-size:12px;font-weight:510;color:#465049}
+.campaign-wizard .wizard-steps b[aria-current]{color:#185d41}
+.campaign-wizard .wizard-bases>button:focus-visible{outline:2px solid #1f7251;outline-offset:2px}
+.campaign-wizard .wizard-bases>button>svg{flex:none}
+.campaign-wizard select{min-width:0;text-overflow:ellipsis}
+.campaign-wizard .field small[role=alert]{font-size:13px;line-height:1.4}
+@media(max-width:480px){
+ .campaign-wizard,.campaign-wizard form{gap:13px}
+ .campaign-wizard .wizard-bases>button{font-size:14px}
+ .campaign-wizard .wizard-goal{font-size:12px}
+ .campaign-wizard .wizard-actions .btn{padding-inline:10px}
+ .campaign-wizard .wizard-actions .btn:only-of-type{padding-inline:14px}
+ .campaign-wizard .wizard-actions .btn svg{width:14px;height:14px}
+}

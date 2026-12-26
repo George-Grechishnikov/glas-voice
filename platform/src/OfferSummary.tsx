@@ -8,9 +8,9 @@ type Props = { result: Result, fields: Field[], seek?: (ms: number) => void }
 type Reading = ReturnType<typeof offerSummary>[number]['price']
 
 function Term({ value, label, seek }: { value: Reading, label: string, seek: Props['seek'] }) {
-  if (!value) return <span className="offer-blank">Нет данных</span>
+  if (!value) return <span className="offer-blank">Не заполнено</span>
   const { text, ms, provisional } = value
-  const content = <span>{text}{provisional && <small>Сверить</small>}</span>
+  const content = <span>{text}{provisional && <small>Вариант</small>}</span>
   if (!seek || ms == null) return content
   const time = [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60].map(n => String(n).padStart(2, '0')).join(':')
   const action = [label, text, provisional && 'сверить', 'к записи', time].filter(Boolean).join(' · ')
@@ -48,7 +48,7 @@ function ManagerNote({ text }: { text: string }) {
 
 export function OfferSummary({ result, fields, seek }: Props) {
   const items = offerSummary(result, fields)
-  if (!items.some(it => it.price || it.tax || it.weight)) return null
+  if (!items.some(it => it.price || it.tax || it.weight && !it.weight.provisional)) return null
   const accepted = items.filter(it => it.accepted).length
   const text = managerSummary(result, fields)
   return <section className="offer-summary" aria-label="Объём, цена и НДС">

@@ -228,3 +228,65 @@
   .pos-wrap .pos-more{margin:0;padding:12px 16px}
   .pos-table .pos-rate .pos-audio{min-height:35px}
 }
+
+/* A single scrolling surface lets the column labels stay in view. */
+.fn-root .fn-list:has(>.pos-wrap){overflow:clip}
+.pos-table>thead>tr>th{
+  position:sticky;top:0;z-index:2;background:#f5f6f3;
+  color:#4a554c;box-shadow:0 1px #e4e8e2;font-size:12.5px;font-weight:560
+}
+.pos-table .pos-overview{scroll-margin-top:55px}
+.pos-wrap .pos-overview .pos-check-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.pos-table .pos-overview .pos-value.pos-empty{font-weight:430;color:#848d86}
+.pos-table .pos-overview [data-role=price][data-amount=false] .pos-value.pos-saved{
+  font-weight:650;font-size:15px;color:#17583e;letter-spacing:-.015em
+}
+.pos-overview .pos-peek small:not(.pos-amount-label){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pos-overview .pos-index{border-radius:5px;padding:1px 4px;background:#eeefeb}
+.pos-overview .pos-contact-name{flex-wrap:wrap;row-gap:2px}
+.pos-table .pos-overview .pos-expand button{width:32px;min-height:32px;background:transparent;color:#69736d}
+.pos-table .pos-overview:is(:hover,.pos-selected) .pos-expand button{background:#dfede5;color:#17583e}
+.pos-table .pos-overview .pos-audio{color:#52645a;font-size:12px;font-weight:480}
+.pos-table .pos-overview .pos-audio:hover{color:#155d40;text-decoration:underline;text-underline-offset:3px}
+.pos-table .pos-more strong{color:#25332c;font-size:14px;font-weight:600}
+@container(min-width:901px){
+  .pos-table .pos-overview[data-continuation=true]>*{border-top:1px dashed #e7eae6}
+  .pos-table .pos-overview:not(.pos-selected)[data-continuation=true]:not(:hover){background:#fcfcfa}
+  .pos-table .pos-overview>.pos-contact{padding-left:18px}
+  .pos-table .pos-contact small{font-size:11.75px}
+  .pos-table .pos-contact b{font-size:13.5px}
+  .pos-table .pos-preview,.pos-table .pos-contact>button{padding-block:15px}
+  .pos-table .pos-overview .pos-rate .pos-preview{padding-bottom:0}
+  .pos-table .pos-overview .pos-rate .pos-audio{margin-bottom:7px}
+  .pos-table>thead [data-type=number],.pos-overview [data-type=number] :is(.pos-preview,.pos-value){text-align:right}
+  .pos-table .pos-overview [data-type=number]>.pos-audio{margin-left:auto}
+  .pos-table>thead [data-type=number]+[data-type=text],.pos-overview [data-type=number]+[data-type=text]{padding-left:10px}
+  .pos-table>thead [data-type=number]+[data-type=text]{padding-left:20px}
+  .pos-table .pos-overview .pos-value.pos-check:before{margin-right:4px}
+  .pos-wide .pos-contact-col{width:17%}
+  .pos-wide .pos-col-volume{width:10%}
+  .pos-wide .pos-col-vat{width:15%}
+  .pos-wide .pos-expand-col{width:42px}
+}
+@container(max-width:900px){
+  .pos-table .pos-overview{gap:10px 14px;padding:16px}
+  .pos-table .pos-overview:not(:first-child){border-top:1px solid #dde1dc}
+  .pos-table .pos-overview .pos-contact{padding-bottom:0;border-bottom:0}
+  .pos-table .pos-overview .pos-contact>button{gap:2px 10px;min-height:28px}
+  .pos-table .pos-overview .pos-contact b{font-size:14px}
+  .pos-table .pos-overview .pos-contact small{font-size:12px}
+  .pos-table .pos-overview .pos-expand{right:6px;top:6px}
+  .pos-table .pos-overview .pos-expand button{width:42px;min-height:42px}
+  .pos-table .pos-overview .pos-preview{min-height:40px}
+  .pos-table .pos-overview:not(.pos-selected) .pos-audio{display:none}
+  .pos-table .pos-overview .pos-name{margin-bottom:1px;line-height:1.3}
+  .pos-table .pos-overview .pos-peek .pos-value{font-size:14px}
+  .pos-table .pos-overview :is([data-role=culture],[data-role=item_anchor]) .pos-value{font-weight:620;font-size:15px}
+  .pos-table .pos-overview .pos-preview .pos-value.pos-empty{font-size:13px}
+  .pos-table .pos-overview .pos-preview .pos-value.pos-empty:after{content:' Нет данных';font-size:12px}
+  .pos-table .pos-overview .pos-value.pos-check:before{display:inline-block;margin-right:4px}
+}
+@container(max-width:380px){
+  .pos-table .pos-overview{padding:14px 13px;gap:8px 10px}
+  .pos-table .pos-overview .pos-contact-name{font-size:13px}
+}

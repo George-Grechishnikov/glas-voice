@@ -1,13 +1,17 @@
 import { preference, setPreference } from './preferences.ts'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Copy, FileClock, Search, SlidersHorizontal, Star, X } from 'lucide-react'
 import type { State } from '../shared.ts'
 import { campaignIndex, directoryRows, initialDirectory, orders, scopes, type DirectoryFilter } from './campaign-directory.ts'
 import './campaign-directory.css'
 
-export type CampaignTarget = 'script' | 'fields' | 'rules' | 'results' | 'history' | 'review' | 'tasks' | 'table' | 'answered' | 'contacts'
+export type CampaignTarget = 'script' | 'fields' | 'rules' | 'phone' | 'knowledge' | 'tools' | 'results' | 'history' | 'review' | 'tasks' | 'table' | 'answered' | 'contacts'
 export type DirectoryActions = {
   activate: (id: string, target?: CampaignTarget) => void, duplicate: (id: string) => void
+}
+const goTo = {
+  script: 'К сценарию', fields: 'К полям CRM', rules: 'К этапам и правилам',
+  tools: 'К инструментам', knowledge: 'К базе знаний', phone: 'К телефонии'
 }
 const favoriteKey = 'glas.campaign.favorites'
 function loadFavorites() {
@@ -20,15 +24,38 @@ function loadFavorites() {
 
 // Keep the previous view while visiting a campaign. Search strings stay in this tab.
 let lastView = initialDirectory
+let returnTo: string | undefined
 const options = (entries: Record<string, string>) =>
   Object.entries(entries).map(([id, name]) => <option key={id} value={id}>{name}</option>)
 
-export function CampaignDirectory({ state, activate, duplicate }: DirectoryActions & { state: State }) {
+export function CampaignDirectory({ state, activate: visit, duplicate }: DirectoryActions & { state: State }) {
   const [filters, show] = useState(lastView)
   const [favorites, setFavorites] = useState(loadFavorites)
   const rows = useMemo(() => campaignIndex(state), [state])
   const visible = directoryRows(rows, filters, favorites)
   const filtered = filters.search.trim() || filters.scope !== 'all'
+  const attention = rows.filter(r => r.tasks > 0)
+  const urgent = attention.filter(r => r.urgent).length
+  const drafts = rows.filter(r => r.dirty).length
+  const list = useRef<HTMLElement>(null)
+  function activate(id: string, target?: CampaignTarget) {
+    returnTo = id
+    visit(id, target)
+  }
+  useEffect(() => {
+    // Re-find the same campaign even if new calls have changed the order.
+    if (!returnTo) return
+    const frame = requestAnimationFrame(() => {
+      const row = Array.from(list.current?.querySelectorAll<HTMLElement>('.dir-card') ?? [])
+        .find(r => r.dataset.id === returnTo)
+      returnTo = undefined
+      if (!row) return
+      row.querySelector<HTMLButtonElement>('.dir-title')?.focus({ preventScroll: true })
+      const box = row.getBoundingClientRect()
+      if (box.bottom > innerHeight - 85 || box.top < 0) row.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
   function change(patch: Partial<DirectoryFilter>) {
     lastView = { ...filters, ...patch }
     show(lastView)
@@ -40,7 +67,17 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
     setFavorites(next)
     setPreference(favoriteKey, JSON.stringify([...next]))
   }
-  return <section className="directory" aria-label="Список кампаний">
+  return <section ref={list} className="directory" aria-label="Список кампаний">
+    <div className="dir-quick" role="group" aria-label="Быстрый отбор кампаний">
+      <button aria-pressed={filters.scope === 'all'} onClick={() => change({ scope: 'all' })}>Все <b>{rows.length}</b></button>
+      {(attention.length > 0 || filters.scope === 'attention') && <button className="dir-attention"
+        aria-pressed={filters.scope === 'attention'} data-urgent={!!urgent}
+        title={urgent ? 'Кампаний со срочными задачами · ' + urgent : 'Кампании с задачами менеджера'}
+        onClick={() => change({ scope: 'attention' })}>
+        {urgent > 0 && <i/>}С задачами <b>{attention.length}</b></button>}
+      {(drafts > 0 || filters.scope === 'draft') && <button aria-pressed={filters.scope === 'draft'}
+        onClick={() => change({ scope: 'draft' })}>Черновики <b>{drafts}</b></button>}
+    </div>
     <div className="dir-tools">
       <label><Search size={17}/><input aria-label="Поиск кампаний" placeholder="Название, цель или роль" type="search"
         value={filters.search} onChange={e => change({ search: e.target.value })}/></label>
@@ -49,15 +86,16 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
       <select aria-label="Сортировка кампаний" value={filters.sort} onChange={e => change({ sort: e.target.value as DirectoryFilter['sort'] })}>
         {options(orders)}</select>
     </div>
-    <div className="dir-summary"><span role="status">{filtered ? 'Найдено ' + visible.length + ' из ' + rows.length : 'Всего кампаний · ' + rows.length}</span>
-      {(filtered || filters.sort !== initialDirectory.sort) && <button onClick={() => change(initialDirectory)}>Сбросить <X size={14}/></button>}
-    </div>
+    {(filtered || filters.sort !== initialDirectory.sort) && <div className="dir-summary">
+      <span role="status">{filtered ? 'Найдено ' + visible.length + ' из ' + rows.length : orders[filters.sort]}</span>
+      <button onClick={() => change(initialDirectory)}>Сбросить <X size={14}/></button>
+    </div>}
     {!visible.length && <div className="dir-empty">{filters.scope === 'favorites' && !rows.some(row => favorites.has(row.id))
       ? 'Отметьте нужные кампании звёздочкой, чтобы быстро вернуться к ним.' : 'По этим условиям кампаний нет.'}</div>}
     {visible.map(row => {
       const pinned = favorites.has(row.id)
       const star = pinned ? 'Убрать из избранного' : 'В избранное'
-      return <article className="dir-card" aria-label={row.name} key={row.id}>
+      return <article className="dir-card" data-id={row.id} aria-label={row.name} key={row.id}>
         <div className="dir-id">
           <button className="dir-star" title={star} aria-label={star + ' · ' + row.name} aria-pressed={pinned} onClick={() => toggle(row.id)}>
             <Star size={17} fill={pinned ? 'currentColor' : 'none'}/></button>
@@ -82,14 +120,18 @@ export function CampaignDirectory({ state, activate, duplicate }: DirectoryActio
           </>}
         </div>
         <div className="dir-actions">
-          {!row.version && <button className="dir-resume" onClick={() => activate(row.id, 'script')}>Продолжить настройку</button>}
+          {!row.version && <button className="dir-resume" onClick={() => activate(row.id, row.steps[0]?.area)}
+            title={row.steps[0]?.message ?? 'Открыть обзор перед публикацией'}>
+            {row.steps.length ? goTo[row.steps[0].area] : 'Проверить черновик'}
+            <ChevronRight size={14}/></button>}
           {!!row.version && <button onClick={() => activate(row.id, 'results')}>CRM</button>}
           {row.tasks > 0 ? <button className="dir-review" data-urgent={row.urgent > 0}
             title="Задачи менеджера" onClick={() => activate(row.id, 'tasks')}>
             {row.urgent ? 'Срочно · ' + row.urgent : 'Задачи · ' + row.tasks}
-          </button> : row.review > 0 && <button className="dir-review" onClick={() => activate(row.id, 'review')}>На проверку · {row.review}</button>}
+            <span className="dir-reason">{row.next}</span>
+          </button> : row.results > 0 && <button className="dir-review" onClick={() => activate(row.id, 'review')}>Разборы · {row.results}</button>}
           {!!row.version && <button aria-label="Журнал" title="Журнал" onClick={() => activate(row.id, 'history')}><FileClock size={16}/><span>Журнал</span></button>}
-          {!!row.version && <button aria-label="Настройки" title="Настройки" onClick={() => activate(row.id, 'script')}><SlidersHorizontal size={16}/><span>Настройки</span></button>}
+          {!!row.version && <button aria-label="Настройки" title="Настройки" onClick={() => activate(row.id, row.steps[0]?.area ?? 'script')}><SlidersHorizontal size={16}/><span>{row.dirty ? 'Черновик' : 'Настройки'}</span></button>}
           <button aria-label="Создать копию" title="Создать копию" onClick={() => duplicate(row.id)}><Copy size={16}/></button>
         </div>
       </article>

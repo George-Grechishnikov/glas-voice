@@ -1,3 +1,4 @@
+import { readingText, readingNote } from './indicator-copy.ts'
 import {Fragment,useState} from 'react'
 import {ArrowUpRight,ChevronDown,Headphones,Pencil} from 'lucide-react'
 import type {ReactNode} from 'react'
@@ -6,11 +7,13 @@ import type {ProjectedCard as Card} from './position-export.ts'
 import {fieldRole} from '../field-roles.ts'
 import {cell,indicators,isPrice,itemAmount,positionTitle,type Indicator} from './position-data.ts'
 import {columnKey,itemFact,positionNumber} from './position-fields.ts'
+import { limit, selectedPosition, type Selection } from './shortlist.ts'
 import './positions.css'
 
 export type Edit={call:Call,itemId:string|null,field:Field,fact:Fact}
 type Options={openCall:(id:string,ms?:number)=>void,edit:(v:Edit)=>void}
 type ListProps=Options&{
+  comparing?: Selection[], togglePosition: (target: Selection) => void
   fields:Field[],visible:Field[],cards:Card[],caption:(c:Card)=>string,details:(c:Card)=>ReactNode
 }
 const stamp=(ms:number)=>[Math.floor(ms/60000),Math.floor((ms%60000)/1000)].map(n=>String(n).padStart(2,'0')).join(':')
@@ -26,11 +29,12 @@ export function IndicatorList({card,item,rows,openCall,edit}:{card:Card,item:Ite
   const [unfolded,toggle]=useState<string>()
   const open=(ms:number)=>call&&openCall(call.id,ms)
   if(!rows.length)return null
-  return <table className="pos-audit" aria-label="Проверка показателей">
+  return <table className="pos-audit" aria-label="Показатели и их источники">
     <colgroup><col/><col/><col/><col/></colgroup>
     <thead><tr><th>Показатель</th><th>Значение</th><th>Статус</th><th>Источник</th></tr></thead>
     <tbody>{rows.map(row=>{
-      const {id,field,kind,text,ms,clips,note}=row
+      const {id,field,kind,ms,clips}=row
+      const text=readingText(row), note=readingNote(row)
       const expanded=unfolded===id
       const value=<span className={'pos-value pos-'+kind}>{text}</span>
       return <Fragment key={id}>
@@ -80,23 +84,25 @@ export function PositionDetails(props:Parameters<typeof IndicatorList>[0]){
 }
 
 function Preview({row,extra}:{row?:Indicator,extra?:Indicator}){
-  if(!row)return <span className="pos-value pos-empty">—</span>
+  if(!row||row.kind==='empty'&&!extra)return <span className="pos-value pos-empty"
+    aria-label={row?'Нет значения':'В версии звонка нет такого поля'} title={row?'Нет значения':'В версии звонка нет такого поля'}>—</span>
   return <div className="pos-peek">
     {row.basis&&<small className="pos-stated pos-amount-label">{row.label}</small>}
-    <span className={'pos-value pos-'+row.kind} title={row.text}>{row.text}</span>
-    {row.basis&&<small className={row.basis==='unclear'?undefined:'pos-stated'}>{row.note}</small>}
-    {row.kind==='check'&&<small title={row.note}>Сверить</small>}
-    {extra&&<small title={extra.note}>{extra.text.startsWith(extra.label)?extra.text:extra.label+' · '+extra.text}</small>}
+    {row.kind!=='empty'&&<span className={'pos-value pos-'+row.kind} title={row.kind==='check'?readingText(row)+' · '+readingNote(row):row.text}>{readingText(row)}</span>}
+    {row.basis&&<small className={row.basis==='unclear'?undefined:'pos-stated'}>{readingNote(row)}</small>}
+    {row.kind==='check'&&<span className="pos-check-label">Черновик</span>}
+    {extra&&(!row||readingText(extra)!==readingText(row))&&<small title={readingNote(extra)}>{readingText(extra).startsWith(extra.label)?readingText(extra):extra.label+' · '+readingText(extra)}</small>}
   </div>
 }
 
 // Show one concrete quality reading when the general comment is empty.
 // A reading already visible in another column must not appear twice.
 function qualityPreview(rows:Indicator[],visible:Set<string>){
-  return rows.find(row=>{
+  const candidates=rows.filter(row=>{
     if(!row.field||row.kind==='empty'||visible.has(columnKey(row.field)))return false
     return ['protein','moisture','gluten','wheat_class'].includes(fieldRole(row.field)??'')
   })
+  return candidates.find(row=>row.kind!=='check') ?? candidates.find(row=>readingText(row)!=='Есть упоминание') ?? candidates[0]
 }
 
 export function defaultColumns(fields:Field[]){
@@ -104,16 +110,17 @@ export function defaultColumns(fields:Field[]){
   return [...primary,...fields.filter(f=>!primary.includes(f))].slice(0,6).map(columnKey)
 }
 
-export function Positions({fields,visible,cards,caption,details,openCall,edit}:ListProps){
+export function Positions({fields,visible,cards,caption,details,openCall,edit,comparing,togglePosition}:ListProps){
   const [opened,setOpen]=useState<string>()
   const withAmounts=cards.some(c=>c.result?.items.some(it=>itemAmount(c.call,it,c.call?.schema?.fields??fields)))
   const visibleKeys=new Set(visible.map(columnKey))
   const labels:Record<string,string>={price:withAmounts?'Цена и сумма':'Цена',volume:'Объём',vat:'НДС',quality:'Качество',shipping:'Отгрузка'}
+  const heading=(f:Field)=>fieldRole(f)===f.id?labels[f.id]??f.label:f.label
   return <div className="pos-wrap">
     <table className={'pos-table'+(visible.length===6?' pos-wide':visible.length<4?' pos-narrow':'')} aria-label="Позиции из разговоров">
       <colgroup><col className="pos-contact-col"/>{visible.map(f=><col key={columnKey(f)} className={'pos-col-'+(fieldRole(f)??'custom')}/>)}<col className="pos-expand-col"/></colgroup>
-      <thead><tr><th>Контакт</th>
-        {visible.map(f=><th key={columnKey(f)} title={f.label}>{fieldRole(f)===f.id?labels[f.id]??f.label:f.label}</th>)}
+      <thead><tr><th scope="col">Контакт</th>
+        {visible.map(f=><th scope="col" key={columnKey(f)} title={f.label} data-type={f.type}>{heading(f)}</th>)}
         <th aria-label="Все показатели"/></tr></thead>
       <tbody>{cards.map(card=>{
         const {result:r,call}=card
@@ -129,16 +136,22 @@ export function Positions({fields,visible,cards,caption,details,openCall,edit}:L
           const displayName=card.company||card.phone||'Без названия'
           const ordinal=card.originalResult&&item ? positionNumber(card.originalResult,item)??0 : batch.length>1 ? index+1 : 0
           const tag=ordinal ? ' · № '+ordinal : ''
+          const target=item && { key:card.key, itemId:item.itemId }
+          const checked=!!target && !!comparing?.some(ref=>selectedPosition(ref,target))
           const toggle=()=>setOpen(expanded?undefined:key)
           return <Fragment key={key}>
-            <tr className={'pos-overview'+(expanded?' pos-selected':'')}>
+            <tr className={'pos-overview'+(expanded?' pos-selected':'')} data-continuation={index>0} data-picked={checked}>
               <th scope="row" className="pos-contact">
+                {comparing && target && item && <label className="pos-pick">
+                  <input type="checkbox" aria-label={'Сравнить · '+displayName+' · '+positionLabel(item,ordinal?ordinal-1:index,schema)}
+                    checked={checked} disabled={!checked && comparing.length>=limit} onChange={()=>togglePosition(target)}/>
+                </label>}
                 <button type="button" onClick={toggle} aria-expanded={expanded} title={displayName+tag}>
                   <span className="pos-contact-name">
                     <b>{displayName}</b>
                     {ordinal>0&&<span className="pos-index">№ {ordinal}</span>}
                   </span>
-                  <small>{r?.action==='manager_review'&&termsSaved?'Карточка на проверке':caption(card)}</small>
+                  <small>{termsSaved?'Условия сохранены':r?.action==='manager_review'?'Не все условия получены':caption(card)}</small>
                 </button>
               </th>
               {visible.map(f=>{
@@ -152,9 +165,10 @@ export function Positions({fields,visible,cards,caption,details,openCall,edit}:L
                 const jump=call&&shown?.kind!=='empty'&&(isPrice(f)||role==='vat')?shown?.ms:undefined
                 const optional=role==='quality'||role==='shipping'
                 const style=optional?'is-'+role+(!extra&&(!shown||shown.kind==='empty')?' is-empty':''):jump!=null?'pos-rate':''
-                return <td key={columnKey(f)} className={style}>
+                return <td key={columnKey(f)} className={style} data-role={role} data-type={f.type}
+                  data-kind={shown?.kind??'empty'} data-amount={!!amount}>
                   <button type="button" className="pos-preview" aria-expanded={expanded} onClick={toggle}>
-                    <span className="pos-name">{amount?.label??(role===f.id?labels[role]:undefined)??row?.label??f.label}</span>
+                    <span className="pos-name">{amount?.label??(role==='price'&&f.id==='price'?'Цена':heading(f))}</span>
                     {shown&&shown!==row&&!amount&&shown.field&&fieldRole(shown.field)!=='wheat_class'&&<small>{shown.label}</small>}
                     {calculation?<span className="pos-value">На расчёт</span>:<Preview row={shown} extra={extra}/>}
                   </button>
@@ -170,7 +184,7 @@ export function Positions({fields,visible,cards,caption,details,openCall,edit}:L
             </tr>
             {expanded&&<tr className="pos-expanded"><td colSpan={visible.length+2}>
               <section className="pos-drill">
-                <div className="pos-more">{details(card)}
+                <div className="pos-more">{item && <strong>{positionLabel(item,ordinal?ordinal-1:index,schema)}</strong>}{details(card)}
                   {call&&<button className="fn-link" onClick={()=>openCall(call.id)}>К разговору <ArrowUpRight size={14}/></button>}
                 </div>
                 <PositionDetails card={card} item={item} rows={rows} edit={edit} openCall={openCall}/>

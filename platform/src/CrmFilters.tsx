@@ -1,19 +1,22 @@
-import { useId, useState } from 'react'
-import { ArrowDownWideNarrow, Check, Columns3, Download, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
+import { ArrowDownWideNarrow, Check, Columns3, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
 import type { Campaign, Field } from '../shared.ts'
 import { fieldRole } from '../field-roles.ts'
+import type { Card } from './activity.ts'
+import { BlockSwitcher } from './CrmBlocks.tsx'
 import { columnKey } from './position-fields.ts'
 import {
   callLabels, conditionLabels, conditionProblem, filterCount, initialFilters,
-  fieldProblem, modes, operatorsFor, resultLabels, sortLabels, taxField, type Condition, type Filters
+  fieldProblem, isProduct, modes, operatorsFor, productGroups, resultLabels, sortLabels, taxField, type Condition, type Filters
 } from './crm-filters.ts'
-import { recentDates } from './filter-utils.ts'
+import { normalize, recentDates } from './filter-utils.ts'
 import { SavedFilters } from './SavedFilters.tsx'
 import './crm-filters.css'
 
 type Props = {
   value: Filters, change: (filters: Filters) => void, campaign: Campaign,
-  fields: Field[], count: number, total: number, exportTable: () => void, columns?: string[], setColumns: (keys?: string[]) => void
+  fields: Field[], count: number, total: number, positionCards?: Card[],
+  picked?: string[], editFields?: () => void, columns?: string[], setColumns: (keys?: string[]) => void
 }
 
 const options = (labels: Record<string, string>) =>
@@ -29,6 +32,7 @@ function summary(condition: Condition) {
   if (conditionProblem(condition)) return 'проверьте условие'
   if ((mode === 'range' || mode === 'contains') && !value.trim() && !upper.trim()) return 'заполнено'
   if (mode === 'range') return rangeText(value, upper)
+  if (mode === 'product') return value
   return conditionLabels[mode].toLowerCase() + (value ? ' ' + value : '')
 }
 
@@ -39,7 +43,7 @@ function ConditionRow({ condition, field, update, remove }: RowProps) {
   const operators = operatorsFor(field)
   const id = useId()
   const label = field ? fieldLabel(field) : 'Поле отсутствует в текущей версии'
-  const values = field?.type === 'boolean' ? ['Да', 'Нет'] : field?.type === 'enum' ? field.options ?? [] : undefined
+  const values = mode === 'product' ? undefined : field?.type === 'boolean' ? ['Да', 'Нет'] : field?.type === 'enum' ? field.options ?? [] : undefined
   return <div className="cf-rule" role="group" aria-labelledby={id}>
     <span id={id}>{label}</span>
     <select disabled={!field} value={mode} aria-label={'Условие · ' + label}
@@ -55,7 +59,7 @@ function ConditionRow({ condition, field, update, remove }: RowProps) {
         <input inputMode="decimal" placeholder="До" aria-label={label + ' до'} value={upper}
           onChange={e => update({ ...condition, upper: e.target.value })}/>
       </>}
-      {(mode === 'equals' || mode === 'contains') && (values ?
+      {(mode === 'equals' || mode === 'contains' || mode === 'product') && (values ?
         <select aria-label={label + ' · значение'} value={value} onChange={e => update({ ...condition, value: e.target.value })}>
           <option value="">Выберите значение</option>
           {value && !values.includes(value) && <option disabled value={value}>{value} · недоступно</option>}
@@ -69,9 +73,51 @@ function ConditionRow({ condition, field, update, remove }: RowProps) {
   </div>
 }
 
-export function CrmFilters({ value, change, campaign, fields, count, total, exportTable, columns, setColumns }: Props) {
+function ProductBar({ cards, campaign, fields, conditions, update }: {
+  cards: Card[], campaign: Campaign, fields: Field[], conditions: Condition[], update: (next: Condition[]) => void
+}) {
+  const product = fields.find(isProduct)
+  const groups = useMemo(() => product ? productGroups(cards, campaign, product) : [], [cards, campaign, product])
+  const key = product && columnKey(product)
+  const current = conditions.find(c => c.field === key && c.mode === 'product')
+  const rate = fields.find(f => fieldRole(f) === 'price')
+  const price = rate && columnKey(rate)
+  const priceRule = conditions.find(c => c.field === price)
+  const withPrice = priceRule?.mode === 'saved'
+  function select(title: string) {
+    if (!key) return
+    const next = conditions.filter(c => c !== current)
+    if (title) next.push({ field: key, mode: 'product', value: title, upper: '' })
+    update(next)
+  }
+  if (!groups.length || !product) return null
+  return <div className="cf-products" role="group" aria-label="Товары по всей кампании">
+    <select aria-label="Товар · число позиций в кампании" value={current?.value ?? ''}
+      data-active={!!current} onChange={e => select(e.target.value)}>
+      <option value="">Все товары</option>
+      {current && !groups.some(g => g.title === current.value) && <option value={current.value}>{current.value}</option>}
+      {groups.map(g => <option key={g.title} value={g.title}>{g.title} · всего {g.count}</option>)}
+    </select>
+    {groups.slice(0, 3).map(g => <button type="button" key={g.title} aria-pressed={g.title === current?.value}
+      title={g.title + ' · позиций в кампании ' + g.count} onClick={() => select(g.title === current?.value ? '' : g.title)}>
+      <span>{g.title}</span><b>{g.count}</b>
+    </button>)}
+    {price && (!priceRule || withPrice) && <button type="button" className="cf-price" aria-pressed={withPrice}
+      title="Только сохранённые цены с места в ₽/т"
+      onClick={() => update(withPrice ? conditions.filter(c => c !== priceRule) :
+        [...conditions, { field: price, mode: 'saved', value: '', upper: '' }])}>
+      {withPrice && <Check size={14}/>}С ценой
+    </button>}
+  </div>
+}
+
+export function CrmFilters({ value, change, campaign, fields, count, total, positionCards, picked, editFields, columns, setColumns }: Props) {
   const [open, setOpen] = useState<'filters' | 'columns'>()
   const id = useId()
+  const [columnSearch, setColumnSearch] = useState('')
+  const columnOptions = fields.length > 9 && columnSearch.trim()
+    ? fields.filter(field => normalize(fieldLabel(field)).includes(normalize(columnSearch)))
+    : fields
   const { stages, phone } = campaign.config
   const { query, stage, status, outcome, from, to, sort, conditions } = value
   const active = filterCount(value)
@@ -95,38 +141,52 @@ export function CrmFilters({ value, change, campaign, fields, count, total, expo
     aria-label={'Снять фильтр · ' + label} onClick={() => changeSome(reset)}><span>{label}</span><X size={13}/></button>
   const quick = fields.filter(f => ['price', 'volume', 'vat', 'culture'].includes(fieldRole(f) ?? '') &&
     !conditions.some(c => c.field === columnKey(f)))
-  const toggle = (panel: 'filters' | 'columns') => setOpen(open === panel ? undefined : panel)
+  function toggle(panel: 'filters' | 'columns') {
+    setColumnSearch('')
+    setOpen(open === panel ? undefined : panel)
+  }
   const showFilters = open === 'filters'
+  const sorting = <label className="cf-sort" title={sortLabels[sort]}>
+    <ArrowDownWideNarrow size={16}/>
+    <select aria-label="Сортировка CRM" value={sort} onChange={e => changeSome({ sort: e.target.value as Filters['sort'] })}>
+      {Object.entries(sortLabels).map(([key, label]) =>
+        !allowPrice && key !== sort && (key === 'priceLow' || key === 'priceHigh') ? null :
+          <option key={key} value={key}>{label}</option>)}
+    </select>
+  </label>
   return <section className="cf-tools" aria-label="Поиск и фильтры CRM">
-    <div className="cf-toolbar">
+    <div className="cf-toolbar" data-table={!!columns}>
       <label className="fn-search"><Search size={16}/>
-        <input type="search" value={query} placeholder="Контакт, телефон, заметка" aria-label="Поиск по контакту и условиям"
+        <input type="search" value={query} placeholder="Товар, цена, контакт" aria-label="Поиск по товару, показателям и контакту"
           onChange={e => changeSome({ query: e.target.value })}/></label>
       <button type="button" className="btn cf-toggle" aria-expanded={showFilters} aria-controls={id}
-        data-active={!!active} onClick={() => toggle('filters')}>
-        <SlidersHorizontal size={16}/>Фильтры{active > 0 && <b>{active}</b>}
+        aria-label={active ? 'Фильтры · ' + active : 'Фильтры'} data-active={!!active} onClick={() => toggle('filters')}>
+        <SlidersHorizontal size={16}/><span>Фильтры</span>{active > 0 && <b>{active}</b>}
       </button>
       {columns && <button type="button" className="btn cf-columns" aria-expanded={open === 'columns'}
-        aria-label="Столбцы" title="Столбцы" onClick={() => toggle('columns')}>
-        <Columns3 size={16}/><span>Столбцы</span>
+        aria-label="Вид таблицы и столбцы" title="Вид таблицы, сортировка и столбцы" onClick={() => toggle('columns')}>
+        <Columns3 size={16}/><span>Вид</span>
       </button>}
-      <label className="cf-sort" title={sortLabels[sort]}>
-        <ArrowDownWideNarrow size={16}/>
-        <select aria-label="Сортировка CRM" value={sort} onChange={e => changeSome({ sort: e.target.value as Filters['sort'] })}>
-          {Object.entries(sortLabels).map(([key, label]) =>
-            !allowPrice && key !== sort && (key === 'priceLow' || key === 'priceHigh') ? null :
-              <option key={key} value={key}>{label}</option>)}
-        </select>
-      </label>
+      {sorting}
     </div>
+    {positionCards && columns && <ProductBar cards={positionCards} campaign={campaign} fields={fields}
+      conditions={conditions} update={conditions => changeSome({ conditions })}/>}
 
-    {open === 'columns' && columns && <div className="cf-panel panel">
+    {open === 'columns' && columns && <div className="cf-panel cf-appearance panel">
+      <div className="cf-order"><strong>Сортировка</strong>{sorting}</div>
+      <BlockSwitcher config={campaign.config} columns={picked ?? []} edit={editFields} setColumns={setColumns}/>
       <div className="cf-row">
         <strong>Столбцы таблицы · {columns.length} из 6</strong>
         <button type="button" className="cf-text" onClick={() => setColumns()}>По умолчанию</button>
       </div>
+      {fields.length > 9 && <label className="cf-find-column">
+        <Search size={15}/>
+        <input type="search" placeholder="Найти столбец" aria-label="Найти столбец"
+          value={columnSearch} onChange={e => setColumnSearch(e.target.value)}/>
+      </label>}
       <div className="cf-pick">
-        {fields.map(f => {
+        {!columnOptions.length && <small role="status">Нет столбцов по этому запросу.</small>}
+        {columnOptions.map(f => {
           const key = columnKey(f)
           const selected = columns.includes(key)
           return <label key={key}>
@@ -136,9 +196,9 @@ export function CrmFilters({ value, change, campaign, fields, count, total, expo
           </label>
         })}
       </div>
-      <small>В короткий CSV попадут контакт, номер позиции и сохранённые значения выбранных полей. Для полной выгрузки с источниками используйте CSV над таблицей.</small>
+      <small>{columns.length === 6 && 'Чтобы добавить новый столбец, снимите один из выбранных. '}
+        В «Таблицу CSV» попадут контакт, номер позиции и выбранные столбцы.</small>
       <div className="cf-end">
-        <button type="button" className="cf-text cf-csv" disabled={!count} onClick={exportTable}><Download size={15}/>Короткий CSV</button>
         <button type="button" className="btn small" onClick={() => setOpen(undefined)}><Check size={15}/>Готово</button>
       </div>
     </div>}
@@ -201,13 +261,13 @@ export function CrmFilters({ value, change, campaign, fields, count, total, expo
     </button>}
     {(filtering || sort !== 'latest') && <div className="cf-active">
       {sort !== 'latest' && chip(sortLabels[sort], { sort: 'latest' })}
-      <strong role="status">Найдено {count} из {total}</strong>
+      <strong role="status">{columns ? 'Позиций' : 'Найдено'} {count} из {total}</strong>
       {stage && chip(stageLabel, { stage: '' })}
       {outcome && chip(resultLabels[outcome], { outcome: '' })}
       {status && chip(callLabels[status], { status: '' })}
       {(from || to) && chip(rangeText(shortDate(from), shortDate(to)), { from: '', to: '', recent: undefined })}
       {conditions.map((c, index) => <span key={index}>{chip(
-        (fields.find(f => columnKey(f) === c.field)?.label ?? 'Прежнее поле') + ' · ' + summary(c), without(index)
+        (c.mode === 'product' ? '' : (fields.find(f => columnKey(f) === c.field)?.label ?? 'Прежнее поле') + ' · ') + summary(c), without(index)
       )}</span>)}
       {!showFilters && <button type="button" className="cf-text" onClick={() => change(initialFilters)}>Сбросить всё</button>}
     </div>}
